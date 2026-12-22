@@ -2,7 +2,8 @@
 do assinador de verdade (autospdf/assinador.py) e a conferência pelo validador do núcleo.
 
 Regras conferidas:
-- a administração da instalação vê o token e cadastra cada certificado numa organização, com o titular;
+- a administração propõe o titular, que confere os dados e confirma em uma sessão nova antes do uso;
+- remover e recadastrar não troca o titular conhecido, e quem propõe não pode confirmar o próprio vínculo;
 - só o titular autoriza outras contas (da mesma organização) a assinar em nome dele, e pode revogar;
 - assinar exige sessão na interface (nem chave de API, nem MCP); quem não é titular nem autorizado recebe 404, com
   registro na auditoria;
@@ -62,14 +63,23 @@ def assinador_no_ar(estado, token_hw, tmp_path):
 
 
 @pytest.fixture()
-def cadastrado(admin, contas, token_hw, assinador_no_ar):
-    """Certificado do token cadastrado na organização principal, com a Ana como titular."""
+def cadastrado(app, admin, contas, token_hw, assinador_no_ar):
+    """Certificado do token confirmado pela Ana depois da proposta da administração."""
     r = admin.post("/api/v1/admin/token/certificados", json={"sha256": _sha(token_hw["cert"]), "titular_id": contas["ana"].id,
                                                              "apelido": "Token do escritório"})
     if r.status_code == 409:  # já cadastrado por um teste anterior deste módulo
-        return next(c for c in admin.get("/api/v1/admin/token").json()["cadastrados"] if c["sha256"] == _sha(token_hw["cert"]))
-    assert r.status_code == 201, r.text
-    return r.json()
+        cad = next(c for c in admin.get("/api/v1/admin/token").json()["cadastrados"] if c["sha256"] == _sha(token_hw["cert"]))
+    else:
+        assert r.status_code == 201, r.text
+        cad = r.json()
+    if not cad["confirmado"]:
+        from conftest import Usuario
+        ana_nova = Usuario(app, contas["ana"].email, contas["ana"].senha)
+        r = ana_nova.post(f"/api/v1/token/certificados/{cad['id']}/confirmar",
+                          json={"sha256": cad["sha256"], "confirmo_titularidade": True})
+        assert r.status_code == 200, r.text
+        cad = r.json()
+    return cad
 
 
 def _doc(u, nome="Contrato para o token.pdf"):
@@ -94,7 +104,8 @@ def test_catalogo_e_desligado_sem_assinador(contas):
     assert r.status_code == 409 and r.json()["erro"]["codigo"] == "funcao_desativada", r.text
 
 
-def test_administracao_ve_o_token_e_cadastra_com_titular(admin, contas, token_hw, assinador_no_ar, estado):
+def test_administracao_propoe_e_titular_confirma_em_nova_sessao(app, admin, contas, token_hw, assinador_no_ar, estado):
+    from conftest import Usuario
     ana = contas["ana"]
     assert ana.get("/api/v1/admin/token").status_code == 403
     r = admin.get("/api/v1/admin/token")
@@ -118,16 +129,85 @@ def test_administracao_ve_o_token_e_cadastra_com_titular(admin, contas, token_hw
     r = admin.post("/api/v1/admin/token/certificados", json={"sha256": _sha(token_hw["cert"]), "titular_id": "00000000-0000-0000-0000-000000000000"})
     assert r.status_code == 404
     assert ana.post("/api/v1/admin/token/certificados", json={"sha256": _sha(token_hw["cert"]), "titular_id": ana.id}).status_code == 403
+    r = admin.post("/api/v1/admin/token/certificados", json={"sha256": _sha(token_hw["cert"]), "titular_id": admin.id})
+    assert r.status_code == 409 and r.json()["erro"]["codigo"] == "duas_pessoas_necessarias"
     r = admin.post("/api/v1/admin/token/certificados", json={"sha256": _sha(token_hw["cert"]), "titular_id": ana.id, "apelido": "Token"})
     assert r.status_code == 201, r.text
     cad = r.json()
     assert cad["titular"] == "Ana Teste" and cad["titular_conta"]["id"] == ana.id and cad["autorizados"] == []
+    assert cad["confirmado"] is False and cad["numero_serie"] and cad["sha256"] == _sha(token_hw["cert"])
+    lista = ana.get("/api/v1/token/certificados").json()
+    assert lista["certificados"] == [] and [p["id"] for p in lista["pendentes"]] == [cad["id"]]
+    assert ana.post(f"/api/v1/token/certificados/{cad['id']}/autorizacoes", json={"usuario_id": contas["carla"].id}).status_code == 404
+    doc = _doc(ana, "Cadastro pendente.pdf")
+    r, _ = ana.operar("assinar_token", [doc["versao_atual"]["id"]], None, certificado_token=cad["id"])
+    assert r.status_code == 404
+    r = ana.post(f"/api/v1/token/certificados/{cad['id']}/confirmar",
+                 json={"sha256": cad["sha256"], "confirmo_titularidade": True})
+    assert r.status_code == 409 and r.json()["erro"]["codigo"] == "nova_sessao_necessaria"
+    ana_nova = Usuario(app, ana.email, ana.senha)
+    r = ana_nova.post(f"/api/v1/token/certificados/{cad['id']}/confirmar",
+                      json={"sha256": cad["sha256"], "confirmo_titularidade": True})
+    assert r.status_code == 200, r.text
+    cad = r.json()
+    assert cad["confirmado"] is True and cad["papel"] == "titular"
     assert admin.post("/api/v1/admin/token/certificados", json={"sha256": _sha(token_hw["cert"]), "titular_id": ana.id}).status_code == 409
     v = admin.get("/api/v1/admin/token").json()
-    assert next(x for x in v["assinador"]["certificados"] if x["sha256"] == _sha(token_hw["cert"]))["cadastrado_id"] == cad["id"]
+    no_token = next(x for x in v["assinador"]["certificados"] if x["sha256"] == _sha(token_hw["cert"]))
+    assert no_token["cadastrado_id"] == cad["id"] and no_token["cadastrado_confirmado"] is True
     with estado.banco.conexao() as cx:
         acoes = {r["acao"] for r in cx.execute("SELECT acao FROM auditoria WHERE objeto_id::text = %s", (cad["id"],)).fetchall()}
-    assert "token.cadastrar" in acoes
+    assert {"token.cadastrar", "token.confirmar_titular"} <= acoes
+
+
+def test_remover_nao_permite_trocar_titular(app, admin, contas, token_hw, assinador_no_ar, executor):
+    """O histórico da impressão digital bloqueia a troca; o mesmo titular ainda pode confirmar novo cadastro."""
+    from conftest import Usuario
+    cert, chave = gerar_certificado("Ana Teste Reposição")
+    sha = _sha(cert)
+    token_hw["token"].objetos.append((cert, chave, b"\x0a"))
+    ativos: list[str] = []
+    try:
+        assinador_no_ar["servidor"].fechar()
+        r = admin.post("/api/v1/admin/token/certificados", json={"sha256": sha, "titular_id": contas["ana"].id})
+        assert r.status_code == 201, r.text
+        primeiro = r.json()
+        ativos.append(primeiro["id"])
+        ana_nova = Usuario(app, contas["ana"].email, contas["ana"].senha)
+        assert ana_nova.post(f"/api/v1/token/certificados/{primeiro['id']}/confirmar",
+                             json={"sha256": sha, "confirmo_titularidade": True}).status_code == 200
+        assert admin.delete(f"/api/v1/admin/token/certificados/{primeiro['id']}").status_code == 200
+        ativos.remove(primeiro["id"])
+
+        r = admin.post("/api/v1/admin/token/certificados", json={"sha256": sha, "titular_id": contas["bruno"].id})
+        assert r.status_code == 409 and r.json()["erro"]["codigo"] == "titular_imutavel"
+        r = admin.post("/api/v1/admin/token/certificados", json={"sha256": sha, "titular_id": contas["ana"].id})
+        assert r.status_code == 201, r.text
+        segundo = r.json()
+        ativos.append(segundo["id"])
+        vista = contas["ana"].get("/api/v1/token/certificados").json()
+        assert segundo["id"] not in {c["id"] for c in vista["certificados"]}
+        assert segundo["id"] in {c["id"] for c in vista["pendentes"]}
+        ana_outra_sessao = Usuario(app, contas["ana"].email, contas["ana"].senha)
+        r = ana_outra_sessao.post(f"/api/v1/token/certificados/{segundo['id']}/confirmar",
+                                  json={"sha256": sha, "confirmo_titularidade": True})
+        assert r.status_code == 200 and r.json()["confirmado"] is True
+        doc = _doc(contas["ana"], "Confirmação retirada na fila.pdf")
+        na_fila = contas["ana"].post("/api/v1/operacoes/assinar_token", json={"entradas": [doc["versao_atual"]["id"]],
+                                                                              "parametros": {"certificado_token": segundo["id"]}})
+        assert na_fila.status_code == 202, na_fila.text
+        antes = assinador_no_ar["token"].assinaturas
+        assert admin.delete(f"/api/v1/admin/token/certificados/{segundo['id']}").status_code == 200
+        ativos.remove(segundo["id"])
+        executor.executar_pendentes()
+        trabalho = contas["ana"].get(f"/api/v1/trabalhos/{na_fila.json()['id']}").json()
+        assert trabalho["estado"] == "falhou" and trabalho["erro"]["codigo"] == "certificado_removido"
+        assert assinador_no_ar["token"].assinaturas == antes
+    finally:
+        for cid in ativos:
+            admin.delete(f"/api/v1/admin/token/certificados/{cid}")
+        token_hw["token"].objetos.pop()
+        assinador_no_ar["servidor"].fechar()
 
 
 def test_so_o_titular_autoriza_e_revoga(contas, cadastrado, estado):
@@ -248,10 +328,15 @@ def test_titular_de_outra_organizacao_nao_e_aceito(admin, app, token_hw, assinad
         assinador_no_ar["servidor"].fechar()   # relê os objetos do token
         r = admin.post("/api/v1/admin/token/certificados", json={"sha256": _sha(c2), "titular_id": chefe.id})
         assert r.status_code == 201, r.text
-        cid = r.json()["id"]
+        cad = r.json()
+        cid = cad["id"]
+        chefe_nova = Usuario(app, chefe.email, chefe.senha)
+        r = chefe_nova.post(f"/api/v1/token/certificados/{cid}/confirmar",
+                            json={"sha256": cad["sha256"], "confirmo_titularidade": True})
+        assert r.status_code == 200, r.text
         # o titular da outra organização não autoriza conta da organização principal (404 e, no banco, o gatilho)
         principal = admin.get("/api/v1/eu").json()["id"]
-        assert chefe.post(f"/api/v1/token/certificados/{cid}/autorizacoes", json={"usuario_id": principal}).status_code == 404
+        assert chefe_nova.post(f"/api/v1/token/certificados/{cid}/autorizacoes", json={"usuario_id": principal}).status_code == 404
         import psycopg
         with pytest.raises(psycopg.errors.CheckViolation):
             with estado.banco.conexao() as cx:
@@ -269,6 +354,8 @@ def test_rotas_de_administracao_do_token_exigem_login_na_interface(app, admin, c
     assert c.get("/api/v1/admin/token", headers=h).status_code == 403
     assert c.post("/api/v1/admin/token/certificados", headers=h, json={"sha256": "0" * 64, "titular_id": contas["ana"].id,
                                                                         "apelido": "x"}).status_code == 403
+    assert c.post(f"/api/v1/token/certificados/{cadastrado['id']}/confirmar", headers=h,
+                  json={"sha256": cadastrado["sha256"], "confirmo_titularidade": True}).status_code == 403
     assert c.delete(f"/api/v1/admin/token/certificados/{cadastrado['id']}", headers=h).status_code == 403
     assert c.post("/api/v1/admin/token/liberar-tentativa", headers=h, json={"confirmo_risco": True}).status_code == 403
 

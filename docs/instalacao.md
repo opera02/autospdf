@@ -204,7 +204,7 @@ Toda alteração fica na auditoria com o valor anterior e o novo. Downloads de q
 
 Com o token no USB do servidor, as pessoas autorizadas assinam pelo navegador, de qualquer computador, sem instalar nada nem digitar o PIN. Só o serviço `assinador` abre o token; ele recebe o resumo do que vai ser assinado, nunca o documento.
 
-**Antes de ligar, decida com o titular do certificado.** O PIN fica num arquivo do servidor, e quem administra o servidor consegue lê-lo. Quem o titular autorizar assina **em nome dele**. Confira as regras da autoridade certificadora e a orientação jurídica do escritório sobre a guarda do PIN e o uso por outras pessoas. A plataforma não afirma validade jurídica nem conformidade com a ICP-Brasil.
+**Antes de ligar, decida com o titular do certificado.** O PIN fica num arquivo do servidor, e quem administra o servidor consegue lê-lo. Quem o titular autorizar assina **em nome dele**. Confira as regras da autoridade certificadora e a orientação jurídica do escritório sobre a guarda do PIN e o uso por outras pessoas. A plataforma não afirma validade jurídica nem conformidade com a ICP-Brasil. A administração apenas propõe a conta titular; essa pessoa precisa entrar numa sessão nova, conferir titular, emissor, número de série e impressão digital e confirmar o vínculo.
 
 **1. No servidor (Ubuntu ou Debian), o leitor de cartões:**
 
@@ -261,7 +261,7 @@ read -rsp 'PIN do token: ' P && printf %s "$P" > segredos/token_pin.txt; unset P
 docker compose -f compose.yaml -f compose.token.yaml up -d
 ```
 
-**6. Na plataforma.** Administração → **Token A3** mostra a situação e os certificados. Cadastre o que tem chave, com a conta do **titular**. Depois, só o titular autoriza e revoga pessoas, em Conta → Certificados. Quem está autorizado usa a ferramenta **Assinar com o token do servidor**; a ferramenta não existe para chaves de API, MCP nem automações. Cada uso fica na auditoria com quem pediu e em nome de quem.
+**6. Na plataforma.** Administração → **Token A3** mostra a situação e os certificados. Proponha a conta do **titular** para o certificado que tem chave. O titular deve sair, entrar novamente e, em Conta → Certificados, conferir titular, emissor, número de série e impressão digital antes de confirmar. Só então ele pode usar o certificado, autorizar e revogar pessoas. Retirar e cadastrar de novo não permite à administração trocar o titular conhecido; uma correção excepcional exige o operador confiável do servidor. Quem está autorizado usa a ferramenta **Assinar com o token do servidor**; a ferramenta não existe para chaves de API, MCP nem automações. Cada uso fica na auditoria com quem pediu e em nome de quem.
 
 **No dia a dia:**
 

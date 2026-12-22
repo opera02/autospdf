@@ -164,6 +164,9 @@ As 14 tabelas da migração inicial, mais `conexoes_nextcloud` (002), `certifica
 
 Migrações seguintes: 004 (troca obrigatória da senha provisória), 005 (correção da pasta raiz gravada como "/_"), 006 (automações e lotes), 007 (comentários), 008 (retenção e âncoras da auditoria), 009 (conexões e estados OAuth do Google e do Microsoft), 010 (propostas do assistente de IA), 011 (papel no compartilhamento), 012 (`pedidos_assinatura` e `pedido_signatarios`) e 013 (`envios_celular` e `envio_celular_documentos`), 014 (`identidades_sso`, `fluxos_sso`, `bilhetes_sso`, `assercoes_sso` e `sessoes.metodo`) 015 (`tokens_scim` e as colunas de origem SCIM em `usuarios` e `equipes`) 016 (`nos`, `conjunto` e o índice `blobs_kek_id`, ADR 60), 017 (`trabalhos.rastro` e `nos.metricas`, ADR 61), 018 (`organizacoes` e `organizacao_id` em contas, equipes, tokens SCIM, documentos e objetos, com `blobs.chave_por_organizacao`, `blobs.prefixo` e os gatilhos que recusam ligações entre organizações, ADR 62) 019 (`organizacoes.destino` e `blobs.destino`, ADR 63) e 020 (`token_certificados` e `token_autorizacoes`, com os gatilhos de organização, ADR 65).
 
+A migração 022 acrescenta a confirmação do vínculo A3 pelo titular em sessão posterior à proposta, revoga autorizações
+anteriores que ainda não passaram por essa confirmação e torna imutável o titular conhecido de cada impressão digital.
+
 O conteúdo dos PDFs nunca vai para o banco: fica cifrado no volume `dados` ou, com `AUTOSPDF_ARMAZENAMENTO=s3`, num balde S3 (ADR 59), ou no destino nomeado da organização (ADR 63); o banco guarda o identificador, o SHA-256, o tamanho, a organização, o destino e a chave de dados embrulhada pela chave da organização, derivada da chave mestra (ADR 62).
 
 ## 5. Limites aplicados

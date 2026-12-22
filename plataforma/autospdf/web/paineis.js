@@ -377,7 +377,8 @@ function cartaoTokenDaConta() {
     let r, dir = { usuarios: [] };
     try { r = await api("GET", "/api/v1/token/certificados"); } catch (e) { corpo.replaceChildren(el("p", { class: "erro", texto: e.message })); return; }
     const certs = r.certificados || [];
-    if (!certs.length) {
+    const pendentes = r.pendentes || [];
+    if (!certs.length && !pendentes.length) {
       corpo.replaceChildren(el("p", { class: "ajuda", texto: r.disponivel
         ? "Nenhum certificado do token do servidor está em seu nome ou liberado para você."
         : "Este servidor não tem token A3 ligado." }));
@@ -385,6 +386,27 @@ function cartaoTokenDaConta() {
     }
     if (certs.some((c) => c.papel === "titular")) { try { dir = await api("GET", "/api/v1/diretorio"); } catch { /* lista de pessoas indisponível */ } }
     corpo.replaceChildren(el("p", { class: "ajuda", texto: r.aviso }));
+    for (const c of pendentes) {
+      const dl = el("dl", { class: "lista-dados" });
+      for (const [k, v, classe] of [["Titular no certificado", c.titular], ["Emissor", c.emissor], ["Número de série", c.numero_serie, "mono"],
+        ["Impressão digital (SHA-256)", c.sha256, "mono"], ["Validade", `até ${quando(c.valido_ate)}`]])
+        dl.append(el("dt", { texto: k }), el("dd", { texto: v, class: classe || null, title: v }));
+      const confirmar = botao("Confirmar que sou o titular", { icone: "check", classe: "secundario", onclick: async () => {
+        const ok = await confirmarExplicito({ titulo: "Confirmar certificado do token",
+          mensagem: `Confira o titular, o emissor, o número de série e a impressão digital mostrados. Ao confirmar, você poderá assinar com “${c.apelido}” e autorizar outras pessoas a assinar em seu nome.`,
+          caixa: "Conferi os dados e confirmo que este certificado é meu.", acao: "Confirmar" });
+        if (!ok) return;
+        try {
+          await api("POST", `/api/v1/token/certificados/${c.id}/confirmar`, { sha256: c.sha256, confirmo_titularidade: true });
+          avisar("Titularidade confirmada.", "ok"); carregar();
+        } catch (e) { avisar(e.message, "erro"); }
+      } });
+      corpo.append(el("section", { class: "cartao-certificado ressalva" },
+        el("div", { class: "cartao-certificado-topo" }, icone("certificado", 18), el("strong", { texto: c.apelido }),
+          el("span", { class: "selo selo-inconclusiva", texto: "Confirmação pendente" })), dl,
+        el("p", { class: "ajuda", texto: "Por segurança, saia e entre novamente depois que a administração propuser o vínculo; só uma sessão nova pode confirmá-lo." }),
+        confirmar));
+    }
     for (const c of certs) {
       const dl = el("dl", { class: "lista-dados" });
       for (const [k, v] of [["Titular", c.titular], ["Emissor", c.emissor], ["Validade", `até ${quando(c.valido_ate)}`], ["Último uso", c.usado_em ? quando(c.usado_em) : "Nunca usado"]])
@@ -924,7 +946,7 @@ async function paginaToken(barra, conteudo) {
     ...(us.usuarios || []).filter((u) => u.ativo !== false).map((u) => el("option", { value: u.id, texto: `${u.nome} (${u.email})` })));
   const linhasToken = (a.certificados || []).map((c) => {
     let acao;
-    if (c.cadastrado_id) acao = el("span", { class: "sutil", texto: "Cadastrado" });
+    if (c.cadastrado_id) acao = el("span", { class: "sutil", texto: c.cadastrado_confirmado ? "Confirmado" : "Aguardando titular" });
     else if (!c.com_chave || c.autoridade) acao = el("span", { class: "sutil", texto: "Sem chave (autoridade ou só guardado)" });
     else if (c.expirado) acao = el("span", { class: "sutil", texto: "Vencido" });
     else {
@@ -932,14 +954,15 @@ async function paginaToken(barra, conteudo) {
       const apelido = el("input", { type: "text", maxlength: "120", placeholder: "Apelido", "aria-label": "Apelido" });
       acao = el("div", { class: "linha-botoes" }, sel, apelido, botao("Cadastrar", { classe: "secundario pequeno", onclick: async () => {
         if (!sel.value) { avisar("Escolha o titular.", "erro"); return; }
-        try { await api("POST", "/api/v1/admin/token/certificados", { sha256: c.sha256, titular_id: sel.value, apelido: apelido.value.trim() }); avisar("Certificado cadastrado.", "ok"); carregar(); }
+        try { await api("POST", "/api/v1/admin/token/certificados", { sha256: c.sha256, titular_id: sel.value, apelido: apelido.value.trim() }); avisar("Vínculo proposto; o titular precisa entrar novamente e confirmar.", "ok"); carregar(); }
         catch (e) { avisar(e.message, "erro"); }
       } }));
     }
     return el("tr", {}, td(c.titular), td(c.emissor), td(quando(c.valido_ate)), td(c.algoritmo), el("td", {}, acao));
   });
   const linhasCad = (r.cadastrados || []).map((c) => el("tr", { class: c.no_token ? null : "inativa" },
-    td(c.apelido), el("td", {}, el("div", { texto: c.titular_conta ? c.titular_conta.nome : c.titular }), el("div", { class: "ajuda", texto: c.organizacao })), td((c.autorizados || []).map((x) => x.nome).join(", ") || "Só o titular"),
+    td(c.apelido), el("td", {}, el("div", { texto: c.titular_conta ? c.titular_conta.nome : c.titular }), el("div", { class: "ajuda", texto: c.organizacao })),
+    td(c.confirmado ? ((c.autorizados || []).map((x) => x.nome).join(", ") || "Só o titular") : "Aguardando confirmação do titular"),
     td(c.usado_em ? quando(c.usado_em) : "Nunca"), td(c.no_token ? "Sim" : "Não"),
     el("td", {}, botao("Tirar", { classe: "fantasma pequeno perigo-texto", "aria-label": `Tirar do cadastro: ${c.apelido}`, titulo: "Tirar do cadastro", onclick: async () => {
       const ok = await confirmarExplicito({ titulo: "Tirar certificado do cadastro", perigo: true,
@@ -953,7 +976,7 @@ async function paginaToken(barra, conteudo) {
     cartao("Serviço do token", situacao, ...extra),
     cartao("Certificados no token", linhasToken.length ? tabela(["Titular", "Emissor", "Válido até", "Chave", "Cadastro"], linhasToken, { legenda: "Certificados no token" })
       : vazio("Nenhum certificado lido do token agora.", "certificado"),
-    el("p", { class: "ajuda", texto: "O titular escolhido é quem autoriza outras pessoas, em Conta → Certificados. A administração não autoriza ninguém em nome dele. Titular de outra organização: cadastre pela API (POST /api/v1/admin/token/certificados)." })),
+    el("p", { class: "ajuda", texto: "A administração apenas propõe o vínculo. O titular precisa sair, entrar novamente e conferir os dados do certificado em Conta → Certificados antes de poder usá-lo ou autorizar outras pessoas. Titular de outra organização: use a API (POST /api/v1/admin/token/certificados)." })),
     cartao("Cadastrados", linhasCad.length ? tabela(["Apelido", "Titular", "Autorizados", "Último uso", "No token", ""], linhasCad, { legenda: "Certificados cadastrados" })
       : vazio("Nenhum certificado cadastrado.", "certificado")));
 }

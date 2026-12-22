@@ -5,7 +5,8 @@ assinador (autospdf/assinador.py), que é o único programa que abre o token. O 
 conferido pelo validador do núcleo antes de virar versão nova.
 
 Quem pode assinar: o titular do certificado e as contas da mesma organização que ele autorizou. A administração da
-instalação cadastra cada certificado do token numa organização, com o titular; não autoriza ninguém em nome dele.
+instalação propõe o cadastro de cada certificado, mas uma sessão nova do titular precisa conferir e confirmar os dados
+públicos antes do primeiro uso; a administração não confirma nem autoriza ninguém em nome dele.
 A plataforma não afirma validade jurídica nem conformidade com a ICP-Brasil.
 """
 
@@ -26,6 +27,7 @@ from .assinador import CABECALHO, PREFIXOS_DIGEST_INFO
 from .certificados import _nome
 
 BRASILIA = timezone(timedelta(hours=-3), "horário de Brasília")
+_TRAVA_CADASTRO = 0x544F4B45  # serializa o histórico de uma impressão digital (namespace "TOKE")
 
 
 class ErroToken(Exception):
@@ -119,11 +121,14 @@ def publico(c, r: dict, *, papel: str | None = None, com_autorizados: bool = Fal
     agora = datetime.now(timezone.utc)
     titular = c.execute("SELECT id, nome, email FROM usuarios WHERE id = %s", (r["titular_id"],)).fetchone()
     v = {"id": str(r["id"]), "apelido": r["apelido"], "titular": r["titular"], "emissor": r["emissor"],
+         "numero_serie": r["numero_serie"],
          "valido_de": r["valido_de"].isoformat(), "valido_ate": r["valido_ate"].isoformat(), "sha256": r["sha256"],
          "algoritmo": r["algoritmo"], "expirado": r["valido_ate"] < agora, "ainda_nao_valido": r["valido_de"] > agora,
          "titular_conta": {"id": str(titular["id"]), "nome": titular["nome"]} if titular else None,
          "criado_em": r["criado_em"].isoformat(), "usado_em": r["usado_em"].isoformat() if r["usado_em"] else None,
-         "organizacao_id": str(r["organizacao_id"])}
+         "organizacao_id": str(r["organizacao_id"]), "confirmado": r["confirmado_em"] is not None,
+         "confirmacao_solicitada_em": r["confirmacao_solicitada_em"].isoformat(),
+         "confirmado_em": r["confirmado_em"].isoformat() if r["confirmado_em"] else None}
     if papel:
         v["papel"] = papel
     if com_autorizados:
@@ -136,6 +141,17 @@ def publico(c, r: dict, *, papel: str | None = None, com_autorizados: bool = Fal
 
 
 # ---------------------------------------------------------------------- cadastro e autorizações
+def travar_cadastro(c, sha256: str) -> None:
+    """Serializa cadastro, remoção concorrente e consulta do histórico desta impressão digital."""
+    c.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (_TRAVA_CADASTRO, sha256))
+
+
+def titular_conhecido(c, sha256: str) -> uuid.UUID | None:
+    """Primeiro titular já gravado, inclusive em cadastro removido; a administração não pode substituí-lo."""
+    r = c.execute("SELECT titular_id FROM token_certificados WHERE sha256 = %s ORDER BY criado_em LIMIT 1", (sha256,)).fetchone()
+    return r["titular_id"] if r else None
+
+
 def cadastrar(c, *, der: bytes, outros: list[bytes], titular: dict, apelido: str, por: uuid.UUID) -> dict:
     d = descrever(der)
     r = c.execute("""INSERT INTO token_certificados (id, organizacao_id, titular_id, apelido, titular, emissor, numero_serie,
@@ -148,15 +164,37 @@ def cadastrar(c, *, der: bytes, outros: list[bytes], titular: dict, apelido: str
 
 
 def do_titular(c, usuario_id, certificado_id: str, *, travar: bool = False) -> dict | None:
-    return c.execute("SELECT * FROM token_certificados WHERE id::text = %s AND titular_id = %s AND removido_em IS NULL"
+    return c.execute("SELECT * FROM token_certificados WHERE id::text = %s AND titular_id = %s AND confirmado_em IS NOT NULL"
+                     " AND removido_em IS NULL"
                      + (" FOR UPDATE" if travar else ""), (certificado_id, usuario_id)).fetchone()
+
+
+def pendente_do_titular(c, usuario_id, certificado_id: str, *, travar: bool = False) -> dict | None:
+    return c.execute("SELECT * FROM token_certificados WHERE id::text = %s AND titular_id = %s AND confirmado_em IS NULL"
+                     " AND removido_em IS NULL" + (" FOR UPDATE" if travar else ""),
+                     (certificado_id, usuario_id)).fetchone()
+
+
+def pendentes(c, usuario_id) -> list[dict]:
+    return c.execute("""SELECT * FROM token_certificados
+                         WHERE titular_id = %s AND confirmado_em IS NULL AND removido_em IS NULL
+                         ORDER BY criado_em""", (usuario_id,)).fetchall()
+
+
+def confirmar(c, r: dict, usuario_id, sessao_id) -> dict:
+    """Confirma pelo titular; o gatilho também exige que a sessão seja posterior à solicitação."""
+    return c.execute("""UPDATE token_certificados
+                           SET confirmado_em = now(), confirmado_por = %s, confirmado_sessao = %s
+                         WHERE id = %s AND titular_id = %s AND confirmado_em IS NULL AND removido_em IS NULL
+                         RETURNING *""", (usuario_id, sessao_id, r["id"], usuario_id)).fetchone()
 
 
 def para_usar(c, usuario_id, certificado_id: str) -> tuple[dict, str] | None:
     """(certificado, papel) se a conta é titular ou está autorizada; senão None (a API responde 404)."""
     # O titular precisa estar ativo: quem saiu do escritório não continua assinando pela mão de quem autorizou.
     r = c.execute("""SELECT t.* FROM token_certificados t JOIN usuarios u ON u.id = t.titular_id AND u.ativo
-                      WHERE t.id::text = %s AND t.removido_em IS NULL""", (certificado_id,)).fetchone()
+                      WHERE t.id::text = %s AND t.confirmado_em IS NOT NULL AND t.removido_em IS NULL""",
+                  (certificado_id,)).fetchone()
     if r is None:
         return None
     if r["titular_id"] == usuario_id:
@@ -169,7 +207,7 @@ def para_usar(c, usuario_id, certificado_id: str) -> tuple[dict, str] | None:
 def visiveis(c, usuario_id) -> list[tuple[dict, str]]:
     rs = c.execute("""SELECT t.*, CASE WHEN t.titular_id = %(u)s THEN 'titular' ELSE 'autorizado' END AS papel
                         FROM token_certificados t JOIN usuarios u ON u.id = t.titular_id AND u.ativo
-                       WHERE t.removido_em IS NULL
+                       WHERE t.confirmado_em IS NOT NULL AND t.removido_em IS NULL
                          AND (t.titular_id = %(u)s OR EXISTS (SELECT 1 FROM token_autorizacoes a WHERE a.certificado_id = t.id
                                                                AND a.usuario_id = %(u)s AND a.revogado_em IS NULL))
                        ORDER BY t.apelido""", {"u": usuario_id}).fetchall()

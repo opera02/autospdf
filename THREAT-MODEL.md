@@ -129,7 +129,9 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - reached by: P3, P8
 - input: resumo a assinar, certificado escolhido
 - invariants:
-  - I16 Só o titular autoriza pessoas, e a autorização é conferida de novo na execução. Enforced: `plataforma/autospdf/token_a3.py` `para_usar`, `do_titular`.
+  - I16 A administração só propõe o vínculo do token; o titular o confirma numa sessão posterior, só ele autoriza pessoas,
+    e ambas as autorizações são conferidas de novo na execução. Remover o cadastro não permite trocar o titular conhecido.
+    Enforced: `plataforma/autospdf/token_a3.py` `confirmar`, `para_usar`, `do_titular`; migração 022.
   - I17 Um PIN recusado não é tentado de novo. Enforced: `plataforma/autospdf/assinador.py` `_pin_ja_recusado`.
 
 ### S9 Serviços externos, IA e métricas

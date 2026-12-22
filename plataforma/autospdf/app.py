@@ -325,6 +325,11 @@ class PedidoCadastroToken(BaseModel):
     apelido: str = Field("", max_length=120)
 
 
+class PedidoConfirmacaoToken(BaseModel):
+    sha256: str = Field(pattern="^[0-9a-fA-F]{64}$")
+    confirmo_titularidade: Literal[True]
+
+
 class PedidoAutorizacaoToken(BaseModel):
     usuario_id: str = Field(min_length=1, max_length=64)
 
@@ -2938,7 +2943,8 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 no_token.append({"sha256": d["sha256"], "titular": d["titular"], "emissor": d["emissor"],
                                  "valido_de": d["valido_de"].isoformat(), "valido_ate": d["valido_ate"].isoformat(),
                                  "expirado": d["expirado"], "algoritmo": d["algoritmo"], "autoridade": d["autoridade"],
-                                 "com_chave": bool(x.get("com_chave")), "cadastrado_id": str(cad["id"]) if cad else None})
+                                 "com_chave": bool(x.get("com_chave")), "cadastrado_id": str(cad["id"]) if cad else None,
+                                 "cadastrado_confirmado": bool(cad and cad["confirmado_em"])})
             lista = [{**token_a3.publico(c, r, com_autorizados=True), "organizacao": r["organizacao_nome"]} for r in cadastrados]
         presentes = {x["sha256"] for x in no_token}
         for x in lista:
@@ -2948,7 +2954,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     @app.post("/api/v1/admin/token/certificados", status_code=201)
     def admin_token_cadastrar(dados: PedidoCadastroToken, p: Principal = Depends(admin_instalacao_na_interface)):
-        """Cadastra um certificado que está no token, com o titular (de qualquer organização: o token é da instalação)."""
+        """Propõe o titular de um certificado; só uma sessão nova dessa pessoa pode confirmar o vínculo."""
         sha = dados.sha256.lower()
         bruto = _cliente_assinador().estado() if config.url_assinador else {"estado": "desligado", "certificados": []}
         if bruto.get("estado") != "pronto":
@@ -2968,8 +2974,16 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             titular = c.execute("SELECT * FROM usuarios WHERE id::text = %s AND ativo", (dados.titular_id,)).fetchone()
             if titular is None:
                 raise NaoEncontrado("token.cadastrar", "usuario", dados.titular_id)
+            if titular["id"] == p.usuario_id:
+                raise ErroApi(409, "duas_pessoas_necessarias", "Quem propõe o cadastro não pode confirmá-lo como titular. "
+                                                               "Escolha a conta da pessoa identificada pelo certificado.")
+            token_a3.travar_cadastro(c, sha)
             if c.execute("SELECT 1 FROM token_certificados WHERE sha256 = %s AND removido_em IS NULL", (sha,)).fetchone():
                 raise ErroApi(409, "token_ja_cadastrado", "Este certificado do token já está cadastrado.")
+            anterior = token_a3.titular_conhecido(c, sha)
+            if anterior is not None and anterior != titular["id"]:
+                raise ErroApi(409, "titular_imutavel", "Este certificado já foi vinculado a outra conta. A administração da "
+                                                       "instalação não pode trocar o titular; a recuperação exige o operador do servidor.")
             r = token_a3.cadastrar(c, der=der, outros=outros, titular=titular, apelido=dados.apelido, por=p.usuario_id)
             _audit(c, p, "token.cadastrar", "token_certificado", r["id"],
                    detalhe={"certificado_sha256": sha[:16], "titular_id": str(titular["id"]), "organizacao_id": str(titular["organizacao_id"]),
@@ -2980,6 +2994,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     def admin_token_remover(certificado_id: str, p: Principal = Depends(admin_instalacao_na_interface)):
         """Tira o certificado do cadastro: ninguém mais assina com ele pela plataforma (o token não muda)."""
         with E().banco.conexao() as c:
+            atual = c.execute("SELECT * FROM token_certificados WHERE id::text = %s AND removido_em IS NULL",
+                              (certificado_id,)).fetchone()
+            if atual is None:
+                raise NaoEncontrado("token.remover", "token_certificado", certificado_id)
+            token_a3.travar_cadastro(c, atual["sha256"])
             r = c.execute("""UPDATE token_certificados SET removido_em = now() WHERE id::text = %s AND removido_em IS NULL
                              RETURNING *""", (certificado_id,)).fetchone()
             if r is None:
@@ -3002,10 +3021,32 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     @app.get("/api/v1/token/certificados")
     def token_certificados(p: Principal = Depends(so_sessao)):
-        """Certificados do token que esta conta pode usar: como titular (com a lista de autorizados) ou como autorizada."""
+        """Certificados confirmados que a conta pode usar e propostas que ela ainda precisa revisar."""
         with E().banco.conexao() as c:
             itens = [token_a3.publico(c, r, papel=papel, com_autorizados=papel == "titular") for r, papel in token_a3.visiveis(c, p.usuario_id)]
-        return {"certificados": itens, "disponivel": bool(config.url_assinador), "aviso": catalogo.AVISO_TOKEN}
+            pendentes = [token_a3.publico(c, r) for r in token_a3.pendentes(c, p.usuario_id)]
+        return {"certificados": itens, "pendentes": pendentes, "disponivel": bool(config.url_assinador), "aviso": catalogo.AVISO_TOKEN}
+
+    @app.post("/api/v1/token/certificados/{certificado_id}/confirmar")
+    def token_confirmar_titular(certificado_id: str, dados: PedidoConfirmacaoToken, request: Request,
+                               p: Principal = Depends(so_sessao)):
+        """O titular confirma sujeito, emissor, série e impressão digital numa sessão aberta depois da proposta."""
+        with E().banco.conexao() as c:
+            r = token_a3.pendente_do_titular(c, p.usuario_id, certificado_id, travar=True)
+            if r is None:
+                raise NaoEncontrado("token.confirmar_titular", "token_certificado", certificado_id)
+            if dados.sha256.lower() != r["sha256"]:
+                raise ErroApi(409, "certificado_divergente", "Os dados do certificado mudaram. Reabra a página e confira novamente.")
+            sessao = c.execute("""SELECT id, criado_em FROM sessoes
+                                    WHERE token_hash = %s AND usuario_id = %s AND revogada_em IS NULL AND expira_em > now()""",
+                               (seguranca.hash_token(request.cookies.get(COOKIE_SESSAO, "")), p.usuario_id)).fetchone()
+            if sessao is None or sessao["criado_em"] <= r["confirmacao_solicitada_em"]:
+                raise ErroApi(409, "nova_sessao_necessaria", "Saia e entre novamente para confirmar este vínculo. A sessão precisa "
+                                                              "ter sido aberta depois da proposta da administração.")
+            confirmado = token_a3.confirmar(c, r, p.usuario_id, sessao["id"])
+            _audit(c, p, "token.confirmar_titular", "token_certificado", r["id"],
+                   detalhe={"certificado_sha256": r["sha256"][:16], "numero_serie": r["numero_serie"]})
+            return token_a3.publico(c, confirmado, papel="titular", com_autorizados=True)
 
     @app.post("/api/v1/token/certificados/{certificado_id}/autorizacoes", status_code=201)
     def token_autorizar(certificado_id: str, dados: PedidoAutorizacaoToken, p: Principal = Depends(so_sessao)):
