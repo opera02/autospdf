@@ -32,7 +32,8 @@ def _publico(host, *a, **k):
     return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 0))]
 
 
-CAMPOS = ("ia_provedor", "ia_url", "ia_modelo", "ia_chave", "ia_envio_externo", "ia_max_caracteres", "ia_simultaneas")
+CAMPOS = ("ia_provedor", "ia_url", "ia_modelo", "ia_chave", "ia_envio_externo", "ia_max_caracteres",
+          "ia_max_resposta_bytes", "ia_simultaneas")
 
 
 @pytest.fixture()
@@ -106,6 +107,52 @@ def _versao(d: dict) -> str:
 def _auditoria(estado, acao: str) -> list[dict]:
     with estado.banco.conexao() as c:
         return c.execute("SELECT * FROM auditoria WHERE acao = %s ORDER BY id DESC", (acao,)).fetchall()
+
+
+def _pedido_direto() -> modelo.Pedido:
+    return modelo.Pedido("resposta_documento", "sistema", "usuário", {"type": "object"})
+
+
+def _blocos(entregues: list[int], quantos: int = 1000, tamanho: int = 1000):
+    for _ in range(quantos):
+        entregues.append(tamanho)
+        yield b"x" * tamanho
+
+
+def test_modelo_local_recusa_content_length_excessivo_sem_ler_corpo(restaurar):
+    cfg = restaurar.config
+    cfg.ia_provedor, cfg.ia_url, cfg.ia_modelo = "local", "http://ia.interna:11434/v1", "simulado-1"
+    cfg.ia_max_resposta_bytes = 2500
+    entregues: list[int] = []
+    transporte = httpx.MockTransport(lambda pedido: httpx.Response(
+        200, headers={"Content-Length": "2501"}, content=_blocos(entregues)))
+    with pytest.raises(modelo.ErroModelo) as e:
+        modelo.chamar(cfg, _pedido_direto(), transporte=transporte, resolver=_privado)
+    assert e.value.codigo == "resposta_excessiva" and entregues == []
+
+
+def test_modelo_local_recusa_resposta_em_blocos_no_teto(restaurar):
+    cfg = restaurar.config
+    cfg.ia_provedor, cfg.ia_url, cfg.ia_modelo = "local", "http://ia.interna:11434/v1", "simulado-1"
+    cfg.ia_max_resposta_bytes = 2500
+    entregues: list[int] = []
+    transporte = httpx.MockTransport(lambda pedido: httpx.Response(
+        200, headers={"Transfer-Encoding": "chunked"}, content=_blocos(entregues)))
+    with pytest.raises(modelo.ErroModelo) as e:
+        modelo.chamar(cfg, _pedido_direto(), transporte=transporte, resolver=_privado)
+    assert e.value.codigo == "resposta_excessiva" and 2500 < sum(entregues) <= 3500
+
+
+def test_anthropic_recusa_resposta_em_blocos_no_mesmo_teto(restaurar):
+    sim = AnthropicSimulado()
+    cfg = restaurar.config
+    cfg.ia_provedor, cfg.ia_modelo, cfg.ia_chave, cfg.ia_envio_externo = "anthropic", "", sim.chave, True
+    cfg.ia_max_resposta_bytes = 2500
+    entregues: list[int] = []
+    sim.resposta_bruta = _blocos(entregues)
+    with pytest.raises(modelo.ErroModelo) as e:
+        modelo.chamar(cfg, _pedido_direto(), http_client=sim.http_client())
+    assert e.value.codigo == "resposta_excessiva" and 2500 < sum(entregues) <= 3500
 
 
 def test_ia_desligada_por_padrao(contas, restaurar):

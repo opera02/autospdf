@@ -17,7 +17,7 @@ import json
 import logging
 import socket
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 import httpx
 
@@ -31,6 +31,10 @@ class ErroModelo(Exception):
     def __init__(self, codigo: str, mensagem: str, status: int = 502) -> None:
         super().__init__(mensagem)
         self.codigo, self.mensagem, self.status = codigo, mensagem, status
+
+
+class _RespostaExcessiva(Exception):
+    """Interrompe a leitura no transporte antes que o SDK tente carregar o corpo inteiro."""
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,93 @@ def disponivel(cfg) -> tuple[bool, str]:
 
 def nome_modelo(cfg) -> str:
     return (cfg.ia_modelo or MODELO_ANTHROPIC) if externo(cfg) else cfg.ia_modelo
+
+
+def _erro_resposta_excessiva() -> ErroModelo:
+    return ErroModelo("resposta_excessiva", "O modelo devolveu uma resposta grande demais. Tente de novo.")
+
+
+def _resposta_http(resposta):
+    """O SDK expõe sua resposta HTTP neste atributo; o modelo local já entrega a resposta diretamente."""
+    return getattr(resposta, "http_response", resposta)
+
+
+def _cabecalhos_limitados(resposta, teto: int) -> bool:
+    """Confere o que pode ser decidido sem ler o corpo; a contagem real continua obrigatória."""
+    resposta = _resposta_http(resposta)
+    codificacao = resposta.headers.get("content-encoding", "").strip().lower()
+    if codificacao not in ("", "identity"):
+        return False  # evita que um corpo comprimido pequeno se expanda sem limite durante a decodificação
+    declarado = resposta.headers.get("content-length")
+    try:
+        return declarado is None or int(declarado) <= teto
+    except ValueError:
+        return True  # cabeçalho ausente, inválido ou mentiroso não substitui a contagem dos blocos
+
+
+def _ler_resposta(resposta, teto: int) -> bytes:
+    """Lê bytes não decodificados em fluxo e para assim que o teto configurado é ultrapassado."""
+    resposta = _resposta_http(resposta)
+    if not _cabecalhos_limitados(resposta, teto):
+        raise _erro_resposta_excessiva()
+    partes: list[bytes] = []
+    total = 0
+    for bloco in resposta.iter_raw(chunk_size=min(64 * 1024, teto + 1)):
+        total += len(bloco)
+        if total > teto:
+            raise _erro_resposta_excessiva()
+        partes.append(bloco)
+    return b"".join(partes)
+
+
+def _objeto_json(corpo: bytes) -> dict:
+    try:
+        dados = json.loads(corpo)
+    except (TypeError, ValueError):
+        dados = None
+    if not isinstance(dados, dict):
+        raise ErroModelo("resposta_invalida", "O modelo devolveu uma resposta fora do formato combinado. Tente de novo.")
+    return dados
+
+
+def _gancho_limite(httpx2, teto: int):
+    """Limita também os corpos de erro que o SDK lê antes de devolver o controle ao adaptador."""
+    class FluxoLimitado(httpx2.SyncByteStream):
+        def __init__(self, fluxo: Iterable[bytes]) -> None:
+            self.fluxo = fluxo
+            self.total = 0
+
+        def __iter__(self):
+            for bloco in self.fluxo:
+                self.total += len(bloco)
+                if self.total > teto:
+                    self.close()
+                    raise _RespostaExcessiva
+                yield bloco
+
+        def close(self) -> None:
+            fechar = getattr(self.fluxo, "close", None)
+            if fechar is not None:
+                fechar()
+
+    def limitar(resposta) -> None:
+        if not _cabecalhos_limitados(resposta, teto):
+            resposta.close()
+            raise _RespostaExcessiva
+        resposta.stream = FluxoLimitado(resposta.stream)
+
+    return limitar
+
+
+def _causada_por_resposta_excessiva(ex: BaseException) -> bool:
+    vistos: set[int] = set()
+    atual: BaseException | None = ex
+    while atual is not None and id(atual) not in vistos:
+        if isinstance(atual, _RespostaExcessiva):
+            return True
+        vistos.add(id(atual))
+        atual = atual.__cause__ or atual.__context__
+    return False
 
 
 def chamar(cfg, pedido: Pedido, *, transporte: httpx.BaseTransport | None = None, http_client: Any = None,
@@ -124,23 +215,25 @@ def _local(cfg, pedido: Pedido, transporte, resolver) -> str:
     }
     cabecalhos = {"Authorization": f"Bearer {cfg.ia_chave}"} if cfg.ia_chave else {}
     try:
-        with httpx.Client(transport=transporte, timeout=cfg.ia_timeout_s, follow_redirects=False, trust_env=False) as cli:
-            r = cli.post(str(url).rstrip("/") + "/chat/completions", json=corpo, headers=cabecalhos)
+        with httpx.Client(transport=transporte, timeout=cfg.ia_timeout_s, follow_redirects=False, trust_env=False,
+                          headers={"Accept-Encoding": "identity"}) as cli:
+            with cli.stream("POST", str(url).rstrip("/") + "/chat/completions", json=corpo, headers=cabecalhos) as r:
+                if r.status_code != 200:
+                    log.warning("modelo local respondeu HTTP %s", r.status_code)
+                    if r.status_code in (401, 403):
+                        raise ErroModelo("modelo_credencial", "O modelo local recusou a credencial configurada. Avise a administração.", 502)
+                    if r.status_code == 429:
+                        raise ErroModelo("modelo_ocupado", "O modelo está ocupado. Tente de novo em instantes.", 503)
+                    raise ErroModelo("modelo_erro", "O modelo local respondeu com erro.", 502)
+                resposta = _ler_resposta(r, cfg.ia_max_resposta_bytes)
     except httpx.TimeoutException:
         raise ErroModelo("tempo_excedido", "O modelo demorou demais para responder. Tente com menos páginas.", 504) from None
     except httpx.HTTPError:
         raise ErroModelo("modelo_erro", "Não foi possível falar com o modelo local.", 502) from None
-    if r.status_code != 200:
-        log.warning("modelo local respondeu HTTP %s", r.status_code)
-        if r.status_code in (401, 403):
-            raise ErroModelo("modelo_credencial", "O modelo local recusou a credencial configurada. Avise a administração.", 502)
-        if r.status_code == 429:
-            raise ErroModelo("modelo_ocupado", "O modelo está ocupado. Tente de novo em instantes.", 503)
-        raise ErroModelo("modelo_erro", "O modelo local respondeu com erro.", 502)
     try:
-        escolha = r.json()["choices"][0]
+        escolha = _objeto_json(resposta)["choices"][0]
         mensagem = escolha["message"]
-    except (ValueError, KeyError, IndexError, TypeError):
+    except (KeyError, IndexError, TypeError):
         raise ErroModelo("resposta_invalida", "O modelo devolveu uma resposta fora do formato combinado. Tente de novo.") from None
     if mensagem.get("refusal"):
         raise ErroModelo("modelo_recusou", "O modelo se recusou a responder a este pedido.", 422)
@@ -152,36 +245,69 @@ def _local(cfg, pedido: Pedido, transporte, resolver) -> str:
 # ------------------------------------------------------------------ Anthropic (SDK oficial)
 def _anthropic(cfg, pedido: Pedido, http_client) -> str:
     import anthropic  # só quando o provedor externo está configurado
+    import httpx2
 
+    gancho = _gancho_limite(httpx2, cfg.ia_max_resposta_bytes)
+    proprio = http_client is None
+    ganchos = None
+    if proprio:
+        http_client = anthropic.DefaultHttpxClient(headers={"Accept-Encoding": "identity"},
+                                                   event_hooks={"response": [gancho]})
+    else:
+        http_client.headers["Accept-Encoding"] = "identity"
+        ganchos = http_client.event_hooks.setdefault("response", [])
+        ganchos.append(gancho)
     cliente = anthropic.Anthropic(api_key=cfg.ia_chave, timeout=float(cfg.ia_timeout_s), max_retries=1,
-                                  **({"http_client": http_client} if http_client is not None else {}))
+                                  http_client=http_client)
     try:
-        resp = cliente.beta.messages.create(
-            model=nome_modelo(cfg), max_tokens=16000, system=pedido.sistema,
-            messages=[{"role": "user", "content": pedido.usuario}],
-            output_config={"effort": "medium", "format": {"type": "json_schema", "schema": pedido.esquema}},
-            betas=[BETA_FALLBACK], fallbacks="default",
-        )
-    except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
-        log.warning("provedor externo recusou a credencial")
-        raise ErroModelo("modelo_credencial", "O provedor recusou a credencial configurada. Avise a administração.", 502) from None
-    except anthropic.RateLimitError:
-        raise ErroModelo("modelo_ocupado", "O provedor está ocupado. Tente de novo em instantes.", 503) from None
-    except anthropic.APITimeoutError:
-        raise ErroModelo("tempo_excedido", "O provedor demorou demais para responder. Tente com menos páginas.", 504) from None
-    except anthropic.APIConnectionError:
-        raise ErroModelo("modelo_erro", "Não foi possível falar com o provedor externo.", 502) from None
-    except anthropic.APIStatusError as e:
-        log.warning("provedor externo respondeu HTTP %s", e.status_code)
-        raise ErroModelo("modelo_erro", "O provedor externo respondeu com erro.", 502) from None
-    if resp.stop_reason == "refusal":
-        raise ErroModelo("modelo_recusou", "O modelo se recusou a responder a este pedido.", 422)
-    if resp.stop_reason == "max_tokens":
-        raise ErroModelo("resposta_invalida", "A resposta do modelo foi cortada antes do fim. Tente com menos páginas.")
-    partes: list[str] = []
-    for bloco in resp.content:  # depois de uma troca de modelo (fallback), vale só o texto do modelo que terminou
-        if bloco.type == "fallback":
-            partes = []
-        elif bloco.type == "text":
-            partes.append(bloco.text)
-    return "".join(partes)
+        try:
+            with cliente.beta.messages.with_streaming_response.create(
+                model=nome_modelo(cfg), max_tokens=16000, system=pedido.sistema,
+                messages=[{"role": "user", "content": pedido.usuario}],
+                output_config={"effort": "medium", "format": {"type": "json_schema", "schema": pedido.esquema}},
+                betas=[BETA_FALLBACK], fallbacks="default",
+            ) as resp:
+                dados = _objeto_json(_ler_resposta(resp, cfg.ia_max_resposta_bytes))
+        except _RespostaExcessiva:
+            raise _erro_resposta_excessiva() from None
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
+            log.warning("provedor externo recusou a credencial")
+            raise ErroModelo("modelo_credencial", "O provedor recusou a credencial configurada. Avise a administração.", 502) from None
+        except anthropic.RateLimitError:
+            raise ErroModelo("modelo_ocupado", "O provedor está ocupado. Tente de novo em instantes.", 503) from None
+        except anthropic.APITimeoutError:
+            raise ErroModelo("tempo_excedido", "O provedor demorou demais para responder. Tente com menos páginas.", 504) from None
+        except httpx2.TimeoutException:
+            raise ErroModelo("tempo_excedido", "O provedor demorou demais para responder. Tente com menos páginas.", 504) from None
+        except anthropic.APIConnectionError as ex:
+            if _causada_por_resposta_excessiva(ex):
+                raise _erro_resposta_excessiva() from None
+            raise ErroModelo("modelo_erro", "Não foi possível falar com o provedor externo.", 502) from None
+        except httpx2.TransportError:
+            raise ErroModelo("modelo_erro", "Não foi possível falar com o provedor externo.", 502) from None
+        except anthropic.APIStatusError as e:
+            log.warning("provedor externo respondeu HTTP %s", e.status_code)
+            raise ErroModelo("modelo_erro", "O provedor externo respondeu com erro.", 502) from None
+        if dados.get("stop_reason") == "refusal":
+            raise ErroModelo("modelo_recusou", "O modelo se recusou a responder a este pedido.", 422)
+        if dados.get("stop_reason") == "max_tokens":
+            raise ErroModelo("resposta_invalida", "A resposta do modelo foi cortada antes do fim. Tente com menos páginas.")
+        conteudo = dados.get("content")
+        if not isinstance(conteudo, list):
+            raise ErroModelo("resposta_invalida", "O modelo devolveu uma resposta fora do formato combinado. Tente de novo.")
+        partes: list[str] = []
+        for bloco in conteudo:  # depois de uma troca de modelo (fallback), vale só o texto do modelo que terminou
+            if not isinstance(bloco, dict):
+                raise ErroModelo("resposta_invalida", "O modelo devolveu uma resposta fora do formato combinado. Tente de novo.")
+            if bloco.get("type") == "fallback":
+                partes = []
+            elif bloco.get("type") == "text":
+                if not isinstance(bloco.get("text"), str):
+                    raise ErroModelo("resposta_invalida", "O modelo devolveu uma resposta fora do formato combinado. Tente de novo.")
+                partes.append(bloco["text"])
+        return "".join(partes)
+    finally:
+        if ganchos is not None:
+            ganchos.remove(gancho)
+        if proprio:
+            http_client.close()

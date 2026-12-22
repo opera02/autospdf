@@ -110,6 +110,7 @@ class Config:
     ia_envio_externo: bool = False
     ia_timeout_s: int = 180
     ia_max_caracteres: int = 60000      # texto mandado de uma vez; acima disso a pessoa escolhe as páginas (nada é cortado)
+    ia_max_resposta_bytes: int = 1024 * 1024  # corpo HTTP do modelo; vale mesmo sem Content-Length
     ia_simultaneas: int = 2             # chamadas ao modelo ao mesmo tempo, no servidor todo
     # Login único (ADR 58): desligado por padrão. O provedor (Keycloak, Entra ID, Google Workspace, Authentik...) é do
     # escritório; a conta, o papel e as equipes continuam definidos no AutosPDF.
@@ -257,6 +258,8 @@ def carregar() -> Config:
         ia_envio_externo=_bool("IA_ENVIO_EXTERNO", False),
         ia_timeout_s=max(10, int(_env("IA_TIMEOUT_S", "180"))),
         ia_max_caracteres=max(1000, int(_env("IA_MAX_CARACTERES", "60000"))),
+        ia_max_resposta_bytes=min(16 * 1024 * 1024,
+                                  max(64 * 1024, int(_env("IA_MAX_RESPOSTA_BYTES", str(1024 * 1024))))),
         ia_simultaneas=max(1, int(_env("IA_SIMULTANEAS", "2"))),
         oidc_emissor=(_env("OIDC_EMISSOR", "") or "").strip().rstrip("/"),
         oidc_client_id=_env("OIDC_CLIENT_ID", ""),

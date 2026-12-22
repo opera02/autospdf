@@ -377,6 +377,7 @@ O assistente não guarda conversas. A auditoria registra só metadados: document
 **Limites** (variáveis no `.env.example`):
 
 - `AUTOSPDF_IA_MAX_CARACTERES` (padrão 60.000): acima disso, a tela pede um intervalo de páginas e sugere intervalos que cabem; nada é cortado em silêncio;
+- `AUTOSPDF_IA_MAX_RESPOSTA_BYTES` (padrão 1.048.576; mínimo 65.536, máximo 16.777.216): interrompe respostas HTTP maiores antes de analisar o JSON;
 - `AUTOSPDF_IA_TIMEOUT_S` (padrão 180 s);
 - `AUTOSPDF_IA_SIMULTANEAS` (padrão 2 no servidor, e uma por pessoa de cada vez).
 
