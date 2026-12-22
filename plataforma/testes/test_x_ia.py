@@ -12,8 +12,10 @@ import contextlib
 import json
 import logging
 import socket
+import time
 import uuid
 
+import httpx
 import pytest
 
 from autospdf import ia, sinteticos
@@ -32,7 +34,8 @@ def _publico(host, *a, **k):
     return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 0))]
 
 
-CAMPOS = ("ia_provedor", "ia_url", "ia_modelo", "ia_chave", "ia_envio_externo", "ia_max_caracteres", "ia_simultaneas")
+CAMPOS = ("ia_provedor", "ia_url", "ia_modelo", "ia_chave", "ia_envio_externo", "ia_max_caracteres", "ia_simultaneas",
+          "ia_max_resposta_bytes", "ia_timeout_s")
 
 
 @pytest.fixture()
@@ -106,6 +109,70 @@ def _versao(d: dict) -> str:
 def _auditoria(estado, acao: str) -> list[dict]:
     with estado.banco.conexao() as c:
         return c.execute("SELECT * FROM auditoria WHERE acao = %s ORDER BY id DESC", (acao,)).fetchall()
+
+
+# ------------------------------------------------------------------ tamanho e tempo da resposta do modelo (PR 7)
+def _chamar_bruto(cfg, qual: str, resposta) -> tuple[modelo.ErroModelo, int]:
+    """Chama o modelo com uma resposta escolhida; devolve o erro e quantos pedidos o provedor recebeu."""
+    pedido = modelo.Pedido("resposta_documento", "sistema", "usuário", {"type": "object"})
+    if qual == "local":
+        vistos: list = []
+
+        def responder(p):
+            vistos.append(dict(p.headers))
+            cabecalhos, conteudo = resposta()
+            return httpx.Response(200, headers=cabecalhos, content=conteudo)
+
+        cfg.ia_provedor, cfg.ia_url, cfg.ia_modelo = "local", "http://ia.interna:11434/v1", "simulado-1"
+        with pytest.raises(modelo.ErroModelo) as e:
+            modelo.chamar(cfg, pedido, transporte=httpx.MockTransport(responder), resolver=_privado)
+    else:
+        sim = AnthropicSimulado()
+        sim.resposta_bruta = resposta
+        cfg.ia_provedor, cfg.ia_modelo, cfg.ia_chave, cfg.ia_envio_externo = "anthropic", "", sim.chave, True
+        with pytest.raises(modelo.ErroModelo) as e:
+            modelo.chamar(cfg, pedido, http_client=sim.http_client())
+        vistos = [p["cabecalhos"] for p in sim.pedidos]
+    assert all(v["accept-encoding"] == "identity" for v in vistos)
+    return e.value, len(vistos)
+
+
+def _blocos(entregues: list[int], quantos: int = 1000, tamanho: int = 1000, pausa: float = 0):
+    for _ in range(quantos):
+        time.sleep(pausa)
+        entregues.append(tamanho)
+        yield b"x" * tamanho
+
+
+@pytest.mark.parametrize("qual", ["local", "anthropic"])
+def test_resposta_do_modelo_tem_teto(restaurar, qual):
+    cfg = restaurar.config
+    cfg.ia_max_resposta_bytes = 2500
+    entregues: list[int] = []
+    erro, pedidos = _chamar_bruto(cfg, qual, lambda: ({"Content-Length": "2501"}, _blocos(entregues)))
+    assert (erro.codigo, erro.status) == ("resposta_excessiva", 502) and entregues == [], "recusada pelo tamanho anunciado"
+    assert pedidos == 1, "não pede de novo o que já se sabe grande demais"
+    erro, pedidos = _chamar_bruto(cfg, qual, lambda: ({"Transfer-Encoding": "chunked"}, _blocos(entregues)))
+    assert erro.codigo == "resposta_excessiva" and pedidos == 1 and 2500 < sum(entregues) <= 3500
+
+
+@pytest.mark.parametrize("qual", ["local", "anthropic"])
+def test_resposta_comprimida_do_modelo_e_recusada_sem_expandir(restaurar, qual):
+    entregues: list[int] = []
+    erro, pedidos = _chamar_bruto(restaurar.config, qual,
+                                  lambda: ({"Content-Encoding": "gzip", "Transfer-Encoding": "chunked"}, _blocos(entregues)))
+    assert erro.codigo == "resposta_invalida" and entregues == [] and pedidos == 1
+
+
+@pytest.mark.parametrize("qual", ["local", "anthropic"])
+def test_resposta_do_modelo_a_conta_gotas_tem_prazo_total(restaurar, qual):
+    cfg = restaurar.config
+    cfg.ia_timeout_s = 1
+    entregues: list[int] = []
+    inicio = time.monotonic()
+    erro, pedidos = _chamar_bruto(cfg, qual, lambda: ({"Transfer-Encoding": "chunked"}, _blocos(entregues, 60, 10, 0.1)))
+    assert (erro.codigo, erro.status) == ("tempo_excedido", 504) and pedidos == 1
+    assert time.monotonic() - inicio < 4
 
 
 def test_ia_desligada_por_padrao(contas, restaurar):

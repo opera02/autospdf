@@ -22,9 +22,29 @@ def _novo_banco(url_banco: str) -> tuple[str, str, str]:
     return url_banco.replace(f"/{atual}", f"/{nome}", 1), base, nome
 
 
-def test_backup_e_restauracao_completa(url_banco, config, contas, tmp_path, monkeypatch):
+def test_toda_tabela_entra_na_copia_ou_fica_de_fora_de_proposito(url_banco, estado):
+    with psycopg.connect(url_banco) as c:
+        tabelas = {r[0] for r in c.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall()}
+    assert tabelas == set(backup.TABELAS) | backup.FORA_DA_COPIA and not set(backup.TABELAS) & backup.FORA_DA_COPIA
+
+
+def test_backup_e_restauracao_completa(url_banco, config, contas, tmp_path, monkeypatch, request):
     ana = contas["ana"]
     d = ana.enviar("Para backup.pdf", sinteticos.peticao()).json()
+    # o titular do certificado do token A3 e quem ele autorizou também voltam (ADR 74)
+    cert = uuid.uuid4()
+    with psycopg.connect(url_banco) as c:
+        c.execute("""INSERT INTO token_certificados (id, organizacao_id, titular_id, apelido, titular, emissor, numero_serie, valido_de,
+                                                     valido_ate, sha256, algoritmo, certificado_der, confirmado_em, confirmado_via)
+                     SELECT %s, organizacao_id, id, 'x', 'x', 'x', '1', now(), now() + interval '1 year', %s, 'RSA', '', now(), 'operador'
+                       FROM usuarios WHERE id = %s""", (cert, cert.hex * 2, ana.id))
+        c.execute("INSERT INTO token_autorizacoes (id, certificado_id, usuario_id, concedido_por) VALUES (%s, %s, %s, %s)",
+                  (uuid.uuid4(), cert, contas["carla"].id, ana.id))
+
+    def tirar():
+        with psycopg.connect(url_banco) as c:
+            c.execute("DELETE FROM token_certificados WHERE id = %s", (cert,))
+    request.addfinalizer(tirar)
 
     # pela linha de comando, como o administrador faria no contêiner
     monkeypatch.setenv("AUTOSPDF_URL_BANCO", url_banco)
@@ -34,6 +54,7 @@ def test_backup_e_restauracao_completa(url_banco, config, contas, tmp_path, monk
     assert cli.main(["backup", "--destino", str(copia)]) == 0
     manifesto = json.loads((copia / "manifesto.json").read_text(encoding="utf-8"))
     assert manifesto["formato"] == "autospdf-backup/1" and manifesto["objetos"] >= 1 and manifesto["tabelas"]["documentos"] >= 1
+    assert manifesto["tabelas"]["token_certificados"] >= 1 and manifesto["tabelas"]["token_autorizacoes"] >= 1
     # o chaveiro não entra: nem o arquivo nem o material das chaves mestras
     assert not any(nome.endswith(".json") for nome in manifesto["arquivos"])
     segredos = [v for v in json.loads(config.arquivo_chaves.read_text(encoding="utf-8")).get("chaves", {}).values() if isinstance(v, str)]

@@ -131,8 +131,14 @@ def novo_bilhete(c, protocolo: str, usuario_id, navegador_hash: str) -> str:
 
 
 def consumir_bilhete(c, bilhete: str | None, navegador: str | None) -> dict | None:
+    """Troca o bilhete (uso único). A conta fica travada até o fim da transação: se a administração estiver desfazendo a
+    ligação agora, o bilhete já não existe quando a trava é obtida, ou a sessão aberta aqui é encerrada por ela em seguida."""
     if not bilhete or len(bilhete) > 300:
         return None
+    dono = c.execute("SELECT usuario_id FROM bilhetes_sso WHERE bilhete_hash = %s", (_hash(bilhete),)).fetchone()
+    if dono is None:
+        return None
+    contas.travar(c, dono["usuario_id"])
     lin = c.execute("DELETE FROM bilhetes_sso WHERE bilhete_hash = %s RETURNING *", (_hash(bilhete),)).fetchone()
     if lin is None or lin["expira_em"] < datetime.now(timezone.utc):
         return None
@@ -146,11 +152,23 @@ def _dominios(config) -> list[str]:
     return [d.strip().lower().lstrip("@") for d in (config.sso_dominios or "").split(",") if d.strip()]
 
 
+def _conta_ligada(c, protocolo: str, ident: Identidade) -> dict | None:
+    """Conta já ligada a esta identidade, travada. A ligação é lida de novo depois da trava: enquanto se esperava por ela, a
+    administração pode ter desfeito a ligação, e a primeira leitura ainda a mostraria."""
+    consulta = """SELECT u.* FROM identidades_sso i JOIN usuarios u ON u.id = i.usuario_id
+                   WHERE i.protocolo = %s AND i.emissor = %s AND i.sujeito = %s"""
+    chave = (protocolo, ident.emissor, ident.sujeito)
+    antes = c.execute(consulta, chave).fetchone()
+    if antes is None:
+        return None
+    contas.travar(c, antes["id"])
+    depois = c.execute(consulta, chave).fetchone()
+    return depois if depois is not None and depois["id"] == antes["id"] else None
+
+
 def resolver_conta(c, config, *, protocolo: str, ident: Identidade) -> tuple[dict, dict]:
     """Conta da identidade. Devolve (usuário, eventos) ou levanta ErroSSO. Roda dentro da transação do login."""
-    lin = c.execute("""SELECT u.* FROM identidades_sso i JOIN usuarios u ON u.id = i.usuario_id
-                        WHERE i.protocolo = %s AND i.emissor = %s AND i.sujeito = %s FOR UPDATE OF u""",
-                    (protocolo, ident.emissor, ident.sujeito)).fetchone()
+    lin = _conta_ligada(c, protocolo, ident)
     eventos = {"ligada": False, "criada": False, "senha_provisoria_descartada": False}
     if lin is not None:
         u = lin
@@ -164,7 +182,7 @@ def resolver_conta(c, config, *, protocolo: str, ident: Identidade) -> tuple[dic
         dominios = _dominios(config)
         if dominios and email.rsplit("@", 1)[1] not in dominios:
             raise ErroSSO("dominio_nao_aceito", "O domínio do e-mail não é aceito nesta instalação.")
-        u = c.execute("SELECT * FROM usuarios WHERE email = %s FOR UPDATE", (email,)).fetchone()
+        u = c.execute("SELECT * FROM usuarios WHERE email = %s FOR NO KEY UPDATE", (email,)).fetchone()
         if u is None:
             if not config.sso_criar_contas:
                 raise ErroSSO("conta_inexistente", "Não há conta para este e-mail.")

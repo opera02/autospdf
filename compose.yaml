@@ -24,6 +24,7 @@ x-endurecido: &endurecido
 
 x-plataforma-env: &plataforma-env
   AUTOSPDF_SERVIDOR_NOME: ${AUTOSPDF_SERVIDOR_NOME:-servidor-1}   # nome desta máquina no conjunto (ADR 60)
+  AUTOSPDF_DIR_ENVIOS: /dados/tmp   # envios e cópias temporárias, cifrados: no disco, porque /tmp é memória do contêiner (ADR 73)
   AUTOSPDF_DB_HOST: banco
   AUTOSPDF_DB_NOME: autospdf
   AUTOSPDF_DB_USUARIO: autospdf
@@ -117,6 +118,8 @@ services:
     environment:
       <<: *plataforma-env
       AUTOSPDF_TRABALHADORES: "0"           # a fila roda no serviço "trabalhador"
+      AUTOSPDF_MEMORIA_DOCUMENTOS_MB: ${AUTOSPDF_MEMORIA_DOCUMENTOS_MB:-400}   # precisa caber em AUTOSPDF_MEMORIA_PLATAFORMA (ADR 73)
+      AUTOSPDF_DISCO_TEMPORARIO_MB: ${AUTOSPDF_DISCO_TEMPORARIO_MB:-4096}
       AUTOSPDF_PROXIES_CONFIAVEIS: "*"       # sem porta publicada: só os contêineres desta instalação alcançam esta porta
       AUTOSPDF_ADMIN_EMAIL: ${AUTOSPDF_ADMIN_EMAIL:-admin@exemplo.local}
       AUTOSPDF_ADMIN_SENHA_ARQUIVO: /run/secrets/admin_senha
@@ -132,6 +135,7 @@ services:
       AUTOSPDF_IA_ENVIO_EXTERNO: ${AUTOSPDF_IA_ENVIO_EXTERNO:-false}
       AUTOSPDF_IA_TIMEOUT_S: ${AUTOSPDF_IA_TIMEOUT_S:-180}
       AUTOSPDF_IA_MAX_CARACTERES: ${AUTOSPDF_IA_MAX_CARACTERES:-60000}
+      AUTOSPDF_IA_MAX_RESPOSTA_BYTES: ${AUTOSPDF_IA_MAX_RESPOSTA_BYTES:-1048576}
       AUTOSPDF_IA_SIMULTANEAS: ${AUTOSPDF_IA_SIMULTANEAS:-2}
       AUTOSPDF_IA_CHAVE_ARQUIVO: /run/secrets/ia_chave
       # Login único (ADR 58): desligado enquanto o emissor (OIDC) ou o provedor (SAML) estiver vazio. Contas,

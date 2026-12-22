@@ -116,6 +116,36 @@ def test_pacote_integro_e_cada_alteracao_e_recusada(tmp_path, capsys):
         (q / "imagens.txt").write_bytes((q / "imagens.txt").read_bytes().replace(b"\n", b"\r\n"))
         pacote_offline.escrever_somas(q)
     recusa(fim_de_linha_do_windows, "imagens.txt com fim de linha do Windows")
+    recusa(lambda q: (q / "projeto" / "SHA256SUMS").write_text("x\n"), "arquivo fora da lista de somas: projeto/SHA256SUMS")
+
+
+def test_conferir_compara_com_a_soma_recebida_por_outro_caminho(tmp_path, capsys):
+    """As somas vêm dentro do pacote: quem o troca também as refaz. Só a soma recebida à parte diz que é o pacote certo."""
+    p = _pacote(tmp_path)
+    soma = pacote_offline.soma_do_pacote(p)
+    assert soma == hashlib.sha256((p / "SHA256SUMS").read_bytes()).hexdigest()
+    assert pacote_offline.main(["conferir", str(p)]) == 0
+    assert soma in capsys.readouterr().out
+    assert pacote_offline.main(["conferir", str(p), "--soma", soma.upper()]) == 0
+    (p / "projeto" / "compose.yaml").write_text("services: {invasor: {}}\n", encoding="utf-8")
+    pacote_offline.escrever_somas(p)
+    assert pacote_offline.main(["conferir", str(p)]) == 0, "coerente por dentro"
+    assert pacote_offline.main(["conferir", str(p), "--soma", soma]) == 2
+    assert "não é o pacote" in capsys.readouterr().err
+
+
+def _ligacao(q: Path) -> None:
+    try:
+        (q / "projeto" / "atalho").symlink_to(q.parent)
+    except OSError:
+        pytest.skip("esta máquina não deixa criar ligação simbólica")
+
+
+def test_conferir_recusa_ligacao_simbolica(tmp_path, capsys):
+    p = _pacote(tmp_path)
+    _ligacao(p)
+    assert pacote_offline.conferir(p) == 2
+    assert "projeto/atalho" in capsys.readouterr().err
 
 
 def test_lista_do_projeto_existe_e_nao_leva_segredos():
@@ -144,13 +174,82 @@ esac
     return {**os.environ, "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}"}
 
 
+def _instalar(p: Path, env: dict, *args: str) -> tuple[int, str]:
+    r = subprocess.run([SH, str(p / "instalar-offline.sh"), *args], capture_output=True, env=env, timeout=120)
+    return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+
+
+@pytest.mark.skipif(SH is None, reason="sem sh nesta máquina")
+def test_instalador_exige_a_soma_recebida_por_outro_caminho(tmp_path):
+    p = _pacote(tmp_path)
+    soma = pacote_offline.soma_do_pacote(p)
+    env = _docker_falso(tmp_path, {f"caddy:2.10-alpine@{DIGEST_CADDY}": DIGEST_CADDY, "autospdf/plataforma:0.1.0": DIGEST_PLATAFORMA})
+    destino, carregadas = tmp_path / "instalado", tmp_path / "carregadas.txt"
+    for args in ((str(p), str(destino)), (str(p), str(destino), "abc"), (str(p), str(destino), "0" * 64)):
+        codigo, saida = _instalar(p, env, *args)
+        assert codigo == 2 and "soma" in saida, saida
+        assert soma not in saida, "a soma calculada do próprio pacote não pode ser oferecida como se conferisse algo"
+    # pacote trocado por inteiro, com as somas refeitas: coerente por dentro, mas não é o que foi montado
+    q = tmp_path / "trocado"
+    shutil.copytree(p, q)
+    (q / "projeto" / "compose.yaml").write_text("services: {invasor: {}}\n", encoding="utf-8")
+    pacote_offline.escrever_somas(q)
+    assert _instalar(q, env, str(q), str(destino), soma)[0] == 2
+    assert not carregadas.exists() and not destino.exists()
+    # sem pasta de instalação: só as imagens
+    codigo, saida = _instalar(p, env, str(p), "", soma.upper())
+    assert codigo == 0 and carregadas.exists(), saida
+
+
+@pytest.mark.skipif(SH is None, reason="sem sh nesta máquina")
+def test_destino_relativo_vale_a_partir_de_onde_o_comando_foi_dado(tmp_path):
+    p = _pacote(tmp_path)
+    soma = pacote_offline.soma_do_pacote(p)
+    env = _docker_falso(tmp_path, {f"caddy:2.10-alpine@{DIGEST_CADDY}": DIGEST_CADDY, "autospdf/plataforma:0.1.0": DIGEST_PLATAFORMA})
+    r = subprocess.run([SH, "pacote/instalar-offline.sh", "pacote", "instalado", soma], capture_output=True, env=env, timeout=120, cwd=tmp_path)
+    assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
+    assert (tmp_path / "instalado" / "compose.yaml").is_file() and not (p / "instalado").exists()
+    (tmp_path / "carregadas.txt").unlink()
+    r = subprocess.run([SH, "pacote/instalar-offline.sh", "pacote", "-instalado", soma], capture_output=True, env=env, timeout=120, cwd=tmp_path)
+    assert r.returncode == 0 and (tmp_path / "-instalado" / "compose.yaml").is_file(), r.stderr.decode("utf-8", "replace")
+
+
+@pytest.mark.skipif(SH is None, reason="sem sh nesta máquina")
+def test_instalador_recusa_ligacao_simbolica(tmp_path):
+    p = _pacote(tmp_path)
+    _ligacao(p)
+    env = _docker_falso(tmp_path, {})
+    codigo, saida = _instalar(p, env, str(p), str(tmp_path / "instalado"), pacote_offline.soma_do_pacote(p))
+    assert codigo == 2 and "projeto/atalho" in saida, saida
+    assert not (tmp_path / "carregadas.txt").exists()
+
+
+@pytest.mark.skipif(SH is None, reason="sem sh nesta máquina")
+def test_comando_do_guia_confere_o_instalador_antes_de_executar(tmp_path):
+    """O instalador vem no pacote: o guia manda conferi-lo com ferramentas da máquina antes de rodar qualquer coisa dele."""
+    p = _pacote(tmp_path)
+    soma, comando = pacote_offline.soma_do_pacote(p), pacote_offline.comando_de_instalacao(pacote_offline.soma_do_pacote(p), "../instalado")
+    guia = (RAIZ / "docs" / "instalacao.md").read_text(encoding="utf-8")
+    assert pacote_offline.comando_de_instalacao("$SOMA", "/opt/autospdf") in guia
+    env = _docker_falso(tmp_path, {f"caddy:2.10-alpine@{DIGEST_CADDY}": DIGEST_CADDY, "autospdf/plataforma:0.1.0": DIGEST_PLATAFORMA})
+    with open(p / "instalar-offline.sh", "a", encoding="utf-8", newline="\n") as f:
+        f.write("\n")
+    (p / "instalar-offline.sh").write_text("touch ../executado\n", encoding="utf-8", newline="\n")
+    for refazer in (False, True):
+        if refazer:
+            pacote_offline.escrever_somas(p)
+        assert soma in comando and subprocess.run([SH, "-c", comando], cwd=p, env=env, capture_output=True, timeout=120).returncode != 0
+        assert not (tmp_path / "executado").exists()
+
+
 @pytest.mark.skipif(SH is None, reason="sem sh nesta máquina")
 def test_instalador_em_shell_confere_somas_e_digests(tmp_path):
     p = _pacote(tmp_path)
     certos = {f"caddy:2.10-alpine@{DIGEST_CADDY}": DIGEST_CADDY, "autospdf/plataforma:0.1.0": DIGEST_PLATAFORMA}
     destino = tmp_path / "instalado"
     env = _docker_falso(tmp_path, certos)
-    r = subprocess.run([SH, str(p / "instalar-offline.sh"), str(p), str(destino)], capture_output=True, env=env, timeout=120)
+    soma = pacote_offline.soma_do_pacote(p)
+    r = subprocess.run([SH, str(p / "instalar-offline.sh"), str(p), str(destino), soma], capture_output=True, env=env, timeout=120)
     saida = (r.stdout + r.stderr).decode("utf-8", "replace")
     assert r.returncode == 0, saida
     assert saida.count("   ok  ") == 2 and (destino / "compose.yaml").is_file() and (destino / "scripts" / "gerar-segredos.sh").is_file()
@@ -160,7 +259,7 @@ def test_instalador_em_shell_confere_somas_e_digests(tmp_path):
     errado = tmp_path / "errado"
     errado.mkdir()
     env = _docker_falso(errado, {**certos, "autospdf/plataforma:0.1.0": "sha256:" + "c" * 64})
-    r = subprocess.run([SH, str(p / "instalar-offline.sh"), str(p)], capture_output=True, env=env, timeout=120)
+    r = subprocess.run([SH, str(p / "instalar-offline.sh"), str(p), "", soma], capture_output=True, env=env, timeout=120)
     assert r.returncode == 3 and "digest esperado" in r.stderr.decode("utf-8", "replace")
 
     # pacote alterado ou com arquivo a mais: para antes de carregar qualquer imagem
@@ -169,6 +268,7 @@ def test_instalador_em_shell_confere_somas_e_digests(tmp_path):
         pacote_offline.escrever_somas(q)
     for mudar in (lambda q: (q / "projeto" / "compose.yaml").write_text("services: {x: {}}\n"),
                   lambda q: (q / "projeto" / "intruso.sh").write_text("echo\n"),
+                  lambda q: (q / "projeto" / "SHA256SUMS").write_text("x\n"),
                   crlf_com_somas_novas):
         q = tmp_path / f"alterado{len(list(tmp_path.iterdir()))}"
         shutil.copytree(p, q)
@@ -176,6 +276,6 @@ def test_instalador_em_shell_confere_somas_e_digests(tmp_path):
         z = tmp_path / f"z{len(list(tmp_path.iterdir()))}"
         z.mkdir()
         env = _docker_falso(z, certos)
-        r = subprocess.run([SH, str(q / "instalar-offline.sh"), str(q)], capture_output=True, env=env, timeout=120)
+        r = subprocess.run([SH, str(q / "instalar-offline.sh"), str(q), "", pacote_offline.soma_do_pacote(q)], capture_output=True, env=env, timeout=120)
         assert r.returncode == 2, (r.stdout + r.stderr).decode("utf-8", "replace")
         assert not (z / "carregadas.txt").exists()

@@ -1020,6 +1020,7 @@ input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="
   display: flex; flex-direction: column; gap: 0.55rem; min-width: 0; padding: 0.8rem 0.9rem; border: 1px solid var(--c-border);
   border-left: 3px solid var(--c-success); border-radius: var(--radius-md); background: var(--c-surface);
 }
+.cartao-certificado + .cartao-certificado { margin-top: 0.7rem; }
 .cartao-certificado.ressalva { border-left-color: var(--c-warning); }
 .cartao-certificado.problema { border-left-color: var(--c-danger); }
 .cartao-certificado-topo { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }

@@ -15,6 +15,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Callable, TypeVar
 
+from . import contas
 from .adaptadores import nuvem
 from .adaptadores.nuvem import ErroNuvem
 
@@ -85,14 +86,20 @@ def iniciar(c, chaveiro, config, transporte, provedor: str, usuario_id) -> tuple
 
 
 def consumir(c, provedor: str, estado: str | None) -> dict | None:
-    """Apaga o fluxo (uso único) e o devolve se ainda valia."""
+    """Usa o estado (uma vez só) e devolve o fluxo, se ainda valia. A linha fica, com outra chave, até `concluir` ou
+    `abandonar`: encerrar os acessos da conta a apaga, e assim a conexão em andamento não chega a ser gravada."""
     if not estado or len(estado) > 200:
         return None
-    lin = c.execute("DELETE FROM autorizacoes_nuvem WHERE estado_hash = %s AND provedor = %s RETURNING *",
-                    (_hash(estado), provedor)).fetchone()
-    if lin is None or lin["expira_em"] < datetime.now(timezone.utc):
-        return None
-    return lin
+    em_uso = "em-uso:" + secrets.token_urlsafe(32)
+    lin = c.execute("""UPDATE autorizacoes_nuvem SET estado_hash = %s, expira_em = %s
+                        WHERE estado_hash = %s AND provedor = %s AND expira_em > now() RETURNING *""",
+                    (em_uso, datetime.now(timezone.utc) + VALIDADE_FLUXO, _hash(estado), provedor)).fetchone()
+    return None if lin is None else {**lin, "estado_hash": _hash(estado), "em_uso": em_uso}
+
+
+def abandonar(c, fluxo: dict) -> bool:
+    """Apaga o fluxo em uso. False: ele já não existe, porque a conta foi encerrada ou a pessoa começou outra conexão."""
+    return c.execute("DELETE FROM autorizacoes_nuvem WHERE estado_hash = %s", (fluxo["em_uso"],)).rowcount == 1
 
 
 def concluir(banco, chaveiro, config, transporte, provedor: str, fluxo: dict, navegador: str | None, codigo: str) -> tuple:
@@ -114,6 +121,10 @@ def concluir(banco, chaveiro, config, transporte, provedor: str, fluxo: dict, na
         conta = api.conta()
     uid = fluxo["usuario_id"]
     with banco.conexao() as c:
+        contas.travar(c, uid)   # a conversa com o provedor demorou: a conta ainda está ativa e a conexão ainda é esperada?
+        u = c.execute("SELECT ativo FROM usuarios WHERE id = %s", (uid,)).fetchone()
+        if not abandonar(c, fluxo) or u is None or not u["ativo"]:
+            raise ErroNuvem("estado_invalido", "A conexão foi cancelada enquanto era feita.")
         c.execute("""INSERT INTO conexoes_nuvem (usuario_id, provedor, conta, escopos, refresh_selado, acesso_selado, acesso_expira_em)
                      VALUES (%s, %s, %s, %s, %s, %s, %s)
                      ON CONFLICT (usuario_id, provedor) DO UPDATE SET conta = EXCLUDED.conta, escopos = EXCLUDED.escopos,

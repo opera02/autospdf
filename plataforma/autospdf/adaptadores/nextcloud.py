@@ -136,22 +136,22 @@ class Nextcloud:
         itens.sort(key=lambda i: (i["tipo"] != "pasta", i["nome"].lower()))
         return itens
 
-    def baixar(self, caminho: str, max_bytes: int) -> bytes:
+    def baixar(self, caminho: str, max_bytes: int, saida) -> None:
+        """Escreve o arquivo em `saida` (memoria.EnvioTemporario) conforme ele chega."""
         alvo = self._url(caminho)
         try:
             with self._c.stream("GET", alvo) as r:
                 self._conferir(r)
-                partes, total = [], 0
+                total = 0
                 for bloco in r.iter_bytes():
                     total += len(bloco)
                     if total > max_bytes:
                         raise ErroNextcloud("arquivo_grande", "O arquivo excede o tamanho máximo permitido.")
-                    partes.append(bloco)
+                    saida.write(bloco)
         except httpx.TimeoutException:
             raise ErroNextcloud("tempo_excedido", "O Nextcloud não respondeu a tempo.") from None
         except httpx.TransportError:
             raise ErroNextcloud("nextcloud_indisponivel", "Não foi possível falar com o Nextcloud.") from None
-        return b"".join(partes)
 
     def enviar(self, pasta: str, nome: str, dados: bytes) -> str:
         """Grava sem sobrescrever (If-None-Match: *). Em conflito, acrescenta ' (2)', ' (3)'..."""

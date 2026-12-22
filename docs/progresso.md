@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-22 (sete lacunas declaradas, seção 3.17).
+Última atualização: 2026-12-22 (revisão automática externa, seção 3.18).
 
 ## 1. Revisões fixadas
 
@@ -28,6 +28,8 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 | — | Portabilidade em servidor Linux nativo (sem Docker Desktop) | **pendente** | Ver seção 4, item 1 |
 
 ## 3. Última verificação
+
+- **Correções da revisão automática externa** (seção 3.18), em 2026-12-22 07:30–07:55 UTC: suíte completa **1.471 passed, 0 failed, 8 skipped, 1 xfailed**; no Docker, com a imagem final e a atualização a partir da versão anterior, `verificar_implantacao.py` **20/20**, `verificar_funcoes.py --registros` **79/79**, `verificar_isolamento.py --recriar` **13/13** e `verificar_carga.py` **8/8**. Relatórios e limites na seção 3.18.
 
 - **Lacunas declaradas no Docker** (seção 3.17), em 2026-12-22 05:14–05:27 UTC, já com as correções da revisão, no Docker Desktop, num projeto Compose à parte, com porta, segredos, volumes e imagem próprios, e a sobreposição `compose.pagina-web.yaml`: `verificar_implantacao.py` **20/20** ([`relatório`](../relatorios/testes/verificacao-implantacao-20261222T051946Z.json)); `verificar_funcoes.py --registros --pagina-publica https://example.com/` **79/79** ([`relatório`](../relatorios/testes/verificacao-funcoes-20261222T052216Z.json)), com 8 checagens novas (Office antigo com arquivo quebrado, macro e JavaScript recusados e com aceite, desenhos, endereços internos recusados e uma página pública convertida); `verificar_isolamento.py --recriar` **13/13** ([`relatório`](../relatorios/testes/verificacao-isolamento-20261222T052431Z.json)). Conferido à mão num ensaio anterior do mesmo dia, sem relatório: o `coletor` não alcança o banco, o núcleo nem o verificador, roda sem privilégios e só recebe o segredo dele; sem a sobreposição, a função responde 404. A imagem do núcleo já existia e não foi recompilada. A pilha do ensaio foi removida.
 
@@ -158,6 +160,40 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado no Docker:** no SVG, o núcleo desenha as letras como traços. O texto aparece, mas a busca e a tarja por termo não o encontram até passar pelo OCR. Agora a tela avisa, e o verificador confere pelo OCR ([`verificacao-funcoes-20261220T184328Z.json`](../relatorios/testes/verificacao-funcoes-20261220T184328Z.json), antes do ajuste).
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
+
+### 3.18 Problemas apontados por uma revisão automática externa (2026-12-22)
+
+Pedido: corrigir os problemas dos pull requests 1 a 9 do repositório público e um achado à parte, todos de uma revisão automática (Codex Security). ADRs 72 a 74 e ajuste na 64; invariantes I28 a I34 em [`THREAT-MODEL.md`](../THREAT-MODEL.md). Cada problema foi confirmado no código antes de qualquer mudança. Os trechos propostos nos PRs não foram aplicados: a correção foi escrita aqui e, em alguns casos, seguiu outro caminho.
+
+| Origem | Problema confirmado | Como ficou | Testes |
+|---|---|---|---|
+| PR 1 | Login de conta inexistente não tinha limite e ocupava memória e conexões do banco | Duas senhas conferidas por vez, fila curta, sem ocupar o banco; tempo igual em toda falha; auditoria somada ([`contas.py`](../plataforma/autospdf/contas.py)) | [`test_z_porta_do_login.py`](../plataforma/testes/test_z_porta_do_login.py) |
+| PR 2 e 5 | Desfazer o login único deixava valendo tokens SCIM e links externos criados na conta | Saem também nuvens ligadas e autorizações do token A3; a tela mostra o que saiu | [`test_z_acessos_revogados.py`](../plataforma/testes/test_z_acessos_revogados.py) |
+| PR 3 | A administração podia se pôr como titular do certificado A3 de outra pessoa | O cadastro só vale depois que o titular confirma; em caso de conflito, só o operador do servidor ([`token_a3.py`](../plataforma/autospdf/token_a3.py), migração 022) | [`test_y_token_a3.py`](../plataforma/testes/test_y_token_a3.py) |
+| PR 4 | Troca de senha em andamento podia desfazer uma redefinição feita ao mesmo tempo | A gravação confere de novo a sessão e a senha | [`test_z_acessos_revogados.py`](../plataforma/testes/test_z_acessos_revogados.py) |
+| PR 6 | Bilhete SAML pendente abria sessão depois de desfeita a ligação | Bilhetes apagados e uma trava por conta entre abrir e encerrar acesso ([`sso.py`](../plataforma/autospdf/sso.py)) | os mesmos |
+| PR 7 | Resposta sem limite do modelo de IA esgotava a memória | Limite de tamanho e de prazo, sem compressão ([`modelo.py`](../plataforma/autospdf/adaptadores/modelo.py)) | [`test_x_ia.py`](../plataforma/testes/test_x_ia.py) |
+| PR 8 | O instalador sem internet confiava nas somas que vinham no próprio pacote | Exige a soma do pacote, recebida por outro caminho, e recusa ligações simbólicas ([`instalar-offline.sh`](../scripts/instalar-offline.sh)) | [`test_pacote_offline.py`](../plataforma/testes/test_pacote_offline.py) |
+| PR 9 | Chave de API vencida continuava valendo para trabalhos já na fila | O prazo é conferido de novo na execução ([`autorizacao.py`](../plataforma/autospdf/autorizacao.py)) | [`test_z_auditoria_acesso.py`](../plataforma/testes/test_z_auditoria_acesso.py) |
+| Achado do link | Downloads simultâneos de arquivos grandes esgotavam a memória da plataforma | Baixar e mostrar miniaturas não carregam o arquivo; o resto reserva memória ([`memoria.py`](../plataforma/autospdf/memoria.py)) | [`test_z_memoria.py`](../plataforma/testes/test_z_memoria.py) |
+
+- **Diferenças em relação aos PRs:** sem bloqueio por endereço no login (um erro de uma pessoa trancaria todos atrás do mesmo roteador); sem conferir permissões dos arquivos do pacote (um pendrive em FAT não as guarda, e o pacote bom seria recusado).
+- **Achado durante o trabalho e corrigido:** as tabelas do token A3 não entravam na cópia de segurança. Um teste agora exige que toda tabela do banco esteja na cópia ou na lista do que fica de fora ([`test_d_backup.py`](../plataforma/testes/test_d_backup.py)).
+- **O que uma segunda revisão e o teste de carga acharam na própria correção**, e foi corrigido com teste:
+  - no Docker, os envios esperavam em `/tmp`, que é memória do contêiner: seis envios de 90 MB enchiam a pasta. Agora esperam cifrados no volume `dados` (`AUTOSPDF_DIR_ENVIOS`);
+  - 12 miniaturas simultâneas de um arquivo grande derrubavam o núcleo: cada imagem é desenhada uma vez e o núcleo recebe no máximo 256 MB por vez;
+  - um pedido que já tinha passado pela porta podia gravar chave, token, link ou nuvem logo depois da revogação: a credencial nova confere o acesso de novo;
+  - o comando do token A3 que a tela mostra levava o e-mail sem proteção para o terminal do operador;
+  - revogar o acesso durante um envio pelo celular fazia um esperar o outro, e o banco derrubava um dos dois (já acontecia antes, em menos casos);
+  - pedidos iguais recusados por falta de memória esperavam um depois do outro; a sobra da última rajada de logins não ia para a auditoria; a migração 022 não reconhecia certificado que já tinha sido de outra conta.
+- **Muda para quem já usa:** os certificados A3 já cadastrados voltam a ficar pendentes até a confirmação; o instalador sem internet pede a soma do pacote; "Desfazer login único" revoga mais coisas; pedidos com arquivos grandes podem receber "tente de novo em instantes"; resposta da IA acima de 1 MB é recusada.
+- **Limites:** o do titular do token está na ADR 74 e em [`lacunas.md`](lacunas.md); a contagem que soma tentativas na auditoria fica na memória, e uma queda sem desligamento perde até um minuto dela; muitos arquivos grandes da mesma conta ao mesmo tempo passam um a um, e parte pode receber "tente de novo".
+- **No Docker**, em 2026-12-22 07:30–07:38 UTC (a carga, às 07:56, numa instalação nova), com a imagem final, num projeto Compose à parte, com porta, segredos, volumes e imagem próprios. A instalação começou na imagem `0.1.0` anterior (migração 020) e foi atualizada para a nova (022):
+  - `verificar_implantacao.py` **20/20** ([relatório](../relatorios/testes/verificacao-implantacao-20261222T073144Z.json)), `verificar_funcoes.py --registros` **79/79** ([relatório](../relatorios/testes/verificacao-funcoes-20261222T073418Z.json)), `verificar_isolamento.py --recriar` **13/13** ([relatório](../relatorios/testes/verificacao-isolamento-20261222T073620Z.json));
+  - `verificar_carga.py` **8/8** ([relatório](../relatorios/testes/verificacao-carga-20261222T075612Z.json)): 12 downloads de 90 MB ao mesmo tempo, todos inteiros; miniaturas de 4 arquivos grandes diferentes ao mesmo tempo, todas mostradas; 60 logins errados ao mesmo tempo; `/saude` sem falha, com espera máxima de 2,1 s; nem a plataforma nem o núcleo caíram. Dos 6 envios de 90 MB simultâneos da mesma conta, 2 entraram e 4 receberam "tente de novo" (a tela envia um por vez);
+  - a mesma carga **na versão anterior** derrubou a plataforma: downloads, miniaturas, envios e logins falharam, e o contêiner reiniciou ([relatório](../relatorios/testes/verificacao-carga-20261222T064623Z-versao-anterior.json)). A primeira versão da correção ainda falhava em miniaturas e envios ([relatório](../relatorios/testes/verificacao-carga-20261222T065556Z-antes-do-ajuste.json)).
+- **Suíte completa**: em 2026-12-22 07:38–07:52 UTC, no Windows 11 com Python 3.12.10, núcleo Stirling 3.6.2 em `127.0.0.1:8180`, `pdfcraft-cli 0.23.1`, o MinIO de teste e o token de teste (SoftHSM2) no ar: **1.471 passed, 0 failed, 8 skipped, 1 xfailed**, em 2 partes paralelas (756 s) mais o fluxo principal sozinho (`pytest-20261222T073855Z-*` em [`relatorios/testes/`](../relatorios/testes/)). Pulados: 5 do Keycloak real e 1 do Nextcloud real (fora do ar) e 2 de ligação simbólica, que o Windows não deixa criar; esses 2 passaram no Linux, com os outros 7 do instalador (9/9), e o instalador também foi conferido no BusyBox. O xfail é o mesmo de antes: girar pela orientação do texto pede o Tesseract no núcleo, que só existe no Docker.
+- **Não repetido:** o ensaio completo da instalação sem internet (pendência 15) e a assinatura com o token físico, que não mudou.
 
 ### 3.17 Lacunas declaradas (2026-12-22)
 
@@ -411,7 +447,7 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 12. ~~Vários servidores numa máquina~~: feito em 2026-12-21 (seção 3.13); CLU-02 validado com dois projetos Compose.
 13. **Vários servidores em duas máquinas** (opcional): repetir a seção 4.11 de [`instalacao.md`](instalacao.md) com um segundo servidor de verdade na rede do escritório (instância de teste), conferir Administração → Servidores, a queda de um servidor e a rotação da chave.
 14. ~~Etapa 4, demais lotes~~: feito em 2026-12-21 (seção 3.14); OBS-03, CLU-03, ARM-05 e OFF-02 validados.
-15. **Instalação sem internet num servidor Linux de verdade** (opcional): levar o pacote (`scripts/pacote_offline.py criar`) a um servidor de homologação sem internet e seguir [`instalacao.md`](instalacao.md), seção 2, até o `verificar_implantacao.py` pela imagem da plataforma.
+15. **Instalação sem internet num servidor Linux de verdade** (opcional): levar o pacote (`scripts/pacote_offline.py criar`) a um servidor de homologação sem internet e seguir [`instalacao.md`](instalacao.md), seção 2, até o `verificar_implantacao.py` pela imagem da plataforma. Desde a seção 3.18 o instalador exige a soma do pacote: isso foi testado em `sh` no Linux e no BusyBox, com um Docker simulado, mas o ensaio completo (`scripts/ensaio_offline.py`) ainda não foi repetido.
 16. **Residência com os provedores escolhidos** (opcional): numa instância de teste, declarar os destinos reais ([`instalacao.md`](instalacao.md), seção 4.13), mover uma organização sintética e conferir o balde de cada região.
 17. **Aviso por e-mail dos alertas** (opcional): a administração configura o envio no Grafana para o e-mail interno do escritório.
 

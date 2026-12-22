@@ -68,7 +68,10 @@ class Config:
     lease_s: int
     sessao_horas: int
     exigir_verificacao_link: bool
-    dir_temp: Path
+    dir_temp: Path                     # arquivos dos conversores, em claro: no Docker, memória do contêiner (tmpfs)
+    dir_envios: Path | None = None     # envios e cópias grandes, sempre cifrados: precisa ser disco (None: dir_temp)
+    memoria_documentos_mb: int = 400   # documentos inteiros na memória ao mesmo tempo, no processo que atende às pessoas (ADR 73)
+    disco_temporario_mb: int = 4096    # envios e cópias temporárias ao mesmo tempo em dir_envios
     versao_pdfcraft: str = ""
     max_trabalhos_abertos: int = 300   # por pessoa: pendentes e em execução
     max_entradas_mb: float = 300       # soma dos arquivos de um trabalho (todos ficam na memória do trabalhador)
@@ -110,6 +113,7 @@ class Config:
     ia_envio_externo: bool = False
     ia_timeout_s: int = 180
     ia_max_caracteres: int = 60000      # texto mandado de uma vez; acima disso a pessoa escolhe as páginas (nada é cortado)
+    ia_max_resposta_bytes: int = 1024 * 1024  # corpo da resposta do modelo; acima disso a leitura para e o pedido falha
     ia_simultaneas: int = 2             # chamadas ao modelo ao mesmo tempo, no servidor todo
     # Login único (ADR 58): desligado por padrão. O provedor (Keycloak, Entra ID, Google Workspace, Authentik...) é do
     # escritório; a conta, o papel e as equipes continuam definidos no AutosPDF.
@@ -226,6 +230,9 @@ def carregar() -> Config:
         sessao_horas=int(_env("SESSAO_HORAS", "12")),
         exigir_verificacao_link=_bool("EXIGIR_VERIFICACAO_LINK", True),
         dir_temp=Path(_env("DIR_TEMP", str(dir_dados / "tmp"))),
+        dir_envios=Path(_env("DIR_ENVIOS", "") or _env("DIR_TEMP", str(dir_dados / "tmp"))),
+        memoria_documentos_mb=max(16, int(_env("MEMORIA_DOCUMENTOS_MB", "400"))),
+        disco_temporario_mb=max(64, int(_env("DISCO_TEMPORARIO_MB", "4096"))),
         nextcloud_url=_env("NEXTCLOUD_URL", "").rstrip("/"),
         nextcloud_ca=_env("NEXTCLOUD_CA", ""),
         nextcloud_exportar=_bool("NEXTCLOUD_EXPORTAR", True),
@@ -257,6 +264,7 @@ def carregar() -> Config:
         ia_envio_externo=_bool("IA_ENVIO_EXTERNO", False),
         ia_timeout_s=max(10, int(_env("IA_TIMEOUT_S", "180"))),
         ia_max_caracteres=max(1000, int(_env("IA_MAX_CARACTERES", "60000"))),
+        ia_max_resposta_bytes=min(16 * 1024 * 1024, max(64 * 1024, int(_env("IA_MAX_RESPOSTA_BYTES", str(1024 * 1024))))),
         ia_simultaneas=max(1, int(_env("IA_SIMULTANEAS", "2"))),
         oidc_emissor=(_env("OIDC_EMISSOR", "") or "").strip().rstrip("/"),
         oidc_client_id=_env("OIDC_CLIENT_ID", ""),

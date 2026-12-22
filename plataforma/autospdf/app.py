@@ -21,7 +21,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 from pathlib import Path
@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 
 from starlette.concurrency import run_in_threadpool
 
-from . import celular, limites, observabilidade, politicas, scim, servidores, sso
+from . import celular, limites, memoria, observabilidade, politicas, scim, servidores, sso
 from . import __version__, anexos, auditoria, automacoes, campos_ia, catalogo, certificados, coletor, comentarios, contas, db, divisao, entradas, exportacao, ferramentas_pdf, formularios, ia, imagens, manutencao, nuvens, office, paragrafos, pdf_util, pedidos_assinatura, revisao_ocr, riscos, seguranca, servicos, token_a3, trabalhos
 from .autorizacao import PODE_LER
 from .adaptadores.pdfcraft import FalhaExecucao, PdfCraft
@@ -46,7 +46,7 @@ from .adaptadores.nuvem import ErroNuvem
 from .adaptadores.oidc import Cache as CacheOIDC, ErroOIDC
 from .adaptadores import saml
 from .adaptadores.stirling import ErroNucleo, Stirling
-from .armazenamento import PADRAO, Armazenamento, Chaveiro, CotaExcedida, DestinoIndisponivel, ErroIntegridade
+from .armazenamento import PADRAO, Armazenamento, Chaveiro, Conteudo, CotaExcedida, DestinoIndisponivel, ErroIntegridade
 from .autorizacao import (PAPEIS, NaoEncontrado, Principal, SemPermissao, documento_do_dono, documento_para_comentar,
                           documento_para_editar, documento_para_leitura, escopos_da_sessao, versao_para_leitura)
 from .config import Config, carregar
@@ -55,6 +55,7 @@ from .verificador import ClienteVerificador
 log = logging.getLogger("autospdf")
 COOKIE_SESSAO = "autospdf_sessao"
 COOKIE_CSRF = "autospdf_csrf"
+ESPERA_APOS_FALHA_S = 0.1   # a resposta a um login recusado sai este tempo depois de a senha ser conferida e o banco atender
 METODOS_SEGUROS = {"GET", "HEAD", "OPTIONS"}
 ROTAS_COM_SENHA_PROVISORIA = {"/api/v1/eu", "/api/v1/eu/senha", "/api/v1/sessao"}
 _SEM_RASTRO = {"/saude", "/pronto", "/api/v1/metricas", "/", "/favicon.ico"}   # sondas e páginas estáticas (ADR 61)
@@ -87,6 +88,11 @@ class Estado:
             Chaveiro.criar(config.arquivo_chaves)
         self.chaveiro = Chaveiro.carregar(config.arquivo_chaves)
         self.arm = Armazenamento.da_config(config, self.chaveiro)
+        fila = memoria.Fila()   # uma só: cada espera segura um atendente do servidor
+        self.memoria = memoria.Orcamento(config.memoria_documentos_mb * memoria.MB, fila=fila)   # documentos inteiros na memória (ADR 73)
+        self.arm.disco = memoria.Orcamento(config.disco_temporario_mb * memoria.MB, espera_s=2.0, fila=fila)
+        self.nucleo = memoria.Orcamento(limites.NUCLEO_AO_MESMO_TEMPO, fila=fila)   # o que as telas mandam ao núcleo
+        self.um_por_vez = memoria.UmPorVez(fila)
         try:
             self.arm.verificar()
         except Exception as e:  # S3 fora do ar ou credencial recusada: a plataforma sobe e o /pronto aponta o problema
@@ -103,17 +109,18 @@ class Estado:
         self.trava_miniaturas = threading.Lock()
         self.cache_info = CacheLRU(max_itens=500, max_bytes=8 * 1024 * 1024)       # páginas, metadados, marcadores
         self.cache_paginas = CacheLRU(max_itens=4000, max_bytes=96 * 1024 * 1024)  # PNG por página
-        self.travas_lote: dict[str, threading.Lock] = {}
         self.transporte_nextcloud = None  # os testes injetam um servidor WebDAV simulado
         self.transporte_nuvem = None      # idem para o Google Drive e o Microsoft Graph (testes/nuvem_simulada.py)
         self.transporte_ia = None         # idem para o modelo local e o SDK da Anthropic (testes/ia_simulada.py)
         self.transporte_sso = None        # idem para o provedor de login único (testes/sso_simulado.py)
         self.cache_sso = CacheOIDC()      # descoberta e chaves do provedor OIDC
         self.http_ia = None
+        self.vagas_senha = contas.VagasSenha()        # conferências de senha ao mesmo tempo neste servidor (ADR 72)
+        self.falhas_login = contas.Repeticoes()       # o que a auditoria registra de quem não se identificou
+        self.negacoes_anonimas = contas.Repeticoes()
         self.resolver_ia = socket.getaddrinfo
         self.vagas_ia = ia.VagasBanco(config.url_banco, config.ia_simultaneas)   # valem para o conjunto de servidores (ADR 60)
         self.leituras_texto = threading.BoundedSemaphore(2)   # textos extraídos ao mesmo tempo para a IA, neste processo
-        self.trava_lotes = threading.Lock()
         self.parar: threading.Event | None = None
         self.no = servidores.No(self.banco, self.chaveiro, self.arm, papel="web", servidor=config.servidor_nome,
                                 caminho_chaves=config.arquivo_chaves, sinal_s=config.sinal_s)
@@ -122,6 +129,15 @@ class Estado:
             "service.instance.id": str(self.no.id), "autospdf.servidor": config.servidor_nome, "autospdf.papel": "web"})
         self.medidor = observabilidade.Medidor(self.rastreador)
         self.no.medidor = self.medidor
+
+    def registrar_somas(self, fim: bool = False) -> None:
+        """Grava as tentativas somadas que ficaram sem linha na auditoria porque a rajada parou (contas.Repeticoes)."""
+        somas = [(acao, resultado, n) for r, resultado in ((self.falhas_login, "falha"), (self.negacoes_anonimas, "negado"))
+                 for acao, n in r.vencidas(todas=fim)]
+        if somas:
+            with self.banco.conexao() as c:
+                for acao, resultado, n in somas:
+                    auditoria.registrar(c, acao=acao, resultado=resultado, canal="web", ator_tipo="anonimo", detalhe={"tentativas_somadas": n})
 
     def executor(self) -> trabalhos.Executor:
         return trabalhos.Executor(self.banco, self.arm, self.stirling, self.pdfcraft, self.config, verificador=self.verificador,
@@ -151,10 +167,17 @@ _TIPOS_EXPORTADOS = {"application/zip", "image/png", "image/jpeg", "application/
                      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", *(t for t, _ in exportacao.TIPOS.values())}
 
 
-def _download(dados: bytes, nome: str | None, tipo: str) -> Response:
+def _resposta(dados: bytes | Conteudo, tipo: str, cabecalhos: dict[str, str]) -> Response:
+    """Um conteúdo do armazenamento sai em blocos: quem baixa devagar não segura o arquivo na memória (ADR 73)."""
+    if isinstance(dados, Conteudo):
+        return StreamingResponse(dados.entregar(), media_type=tipo, headers={**cabecalhos, "Content-Length": str(dados.tamanho)})
+    return Response(dados, media_type=tipo, headers=cabecalhos)
+
+
+def _download(dados: bytes | Conteudo, nome: str | None, tipo: str) -> Response:
     nome = servicos.nome_seguro_arquivo(nome or "resultado")
     ascii_ = re.sub(r"[^A-Za-z0-9._ -]", "_", nome)
-    return Response(dados, media_type=tipo, headers={
+    return _resposta(dados, tipo, {
         "Content-Disposition": f"attachment; filename=\"{ascii_}\"; filename*=UTF-8''{quote(nome)}",
         "Content-Security-Policy": "sandbox; default-src 'none'", "Cache-Control": "no-store"})
 
@@ -325,6 +348,10 @@ class PedidoCadastroToken(BaseModel):
     apelido: str = Field("", max_length=120)
 
 
+class PedidoConfirmacaoToken(BaseModel):
+    sha256: str = Field(pattern="^[0-9a-fA-F]{64}$")   # o certificado que a pessoa conferiu na tela
+
+
 class PedidoAutorizacaoToken(BaseModel):
     usuario_id: str = Field(min_length=1, max_length=64)
 
@@ -454,7 +481,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         except Exception as ex:  # sem banco: o /pronto aponta e o laço do sinal tenta de novo
             log.warning("primeiro sinal sem banco: %s", ex)
         parar_sinal = threading.Event()
-        sinal = servidores.iniciar(e.no, parar_sinal)
+        sinal = servidores.iniciar(e.no, parar_sinal, e.registrar_somas)
         exportador = e.rastreador.iniciar(parar_sinal) if e.rastreador.ligado else None
         if rodar:
             e.parar, _ = trabalhos.iniciar_trabalhadores([e.executor() for _ in range(max(1, config.trabalhadores))])
@@ -468,6 +495,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             exportador.join(timeout=15)
         e.banco.fechar()
 
+    memoria.envios_no_disco(config.dir_envios or config.dir_temp)
     app = FastAPI(title="AutosPDF", version=__version__, lifespan=ciclo, docs_url=None, redoc_url=None,
                   openapi_url="/api/openapi.json")
     app.state.st = st
@@ -486,6 +514,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             return _recusa(request, 413, "arquivo_grande", f"O envio excede o limite de {config.max_upload_mb} MB.")
         return _recusa(request, 413, "requisicao_grande", "A requisição é grande demais.")
 
+    def _auditar_envio_negado(c, request: Request) -> None:
+        soma = E().negacoes_anonimas.anotar(request.client.host if request.client else None, "envio_celular.receber")
+        if soma is not None:
+            auditoria.registrar(c, acao="envio_celular.receber", resultado="negado", canal="celular", ator_tipo="anonimo", detalhe=soma or None)
+
     def _credencial_do_corpo(request: Request) -> Response | None:
         """Corpo acima de 1 MB só é lido de quem apresenta credencial válida: None, ou a recusa que a rota daria."""
         caminho = request.url.path
@@ -496,20 +529,35 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             return _recusa(request, 401, "", "Token SCIM ausente, inválido ou revogado.")
         if caminho.startswith("/api/v1/celular/"):
             with E().banco.conexao() as c:
-                if celular.por_token(c, caminho.split("/")[4]) is not None:
+                if (envio := celular.por_token(c, caminho.split("/")[4])) is not None:
+                    request.scope["autospdf.dono"] = envio["usuario_id"]
                     return None
-                auditoria.registrar(c, acao="envio_celular.receber", resultado="negado", canal="celular", ator_tipo="anonimo")
+                _auditar_envio_negado(c, request)
             return _erro(404, "nao_encontrado", "Este QR Code expirou ou foi encerrado. Gere outro no computador.")
         try:
-            return None if _principal(request) is not None else _erro(401, "nao_autenticado", "Faça login para continuar.")
+            p = _principal(request)
         except ErroApi as ex:
             return _erro(ex.status, ex.codigo, ex.mensagem)
+        if p is None:
+            return _erro(401, "nao_autenticado", "Faça login para continuar.")
+        request.scope["autospdf.dono"] = p.usuario_id
+        return None
 
     async def _conferir_corpo(request: Request) -> Response | None:
         return await run_in_threadpool(_credencial_do_corpo, request)
 
+    async def _reservar_corpo(request: Request, onde: str, tamanho: int) -> memoria.Reserva:
+        orcamento = E().memoria if onde == "memoria" else E().arm.disco
+        return await run_in_threadpool(orcamento.reservar, tamanho, request.scope.get("autospdf.dono"))
+
+    def _servidor_ocupado(request: Request) -> Response:
+        resp = _recusa(request, 503, memoria.Ocupado.codigo, memoria.Ocupado.mensagem)
+        resp.headers["Retry-After"] = str(memoria.TENTAR_DEPOIS_S)
+        return resp
+
     # Antes de `cabecalhos` no código, portanto por dentro dele: a recusa também ganha os cabeçalhos e a linha no registro.
-    app.add_middleware(limites.LimiteDeCorpo, max_envio=config.max_upload_bytes, conferir=_conferir_corpo, grande=_corpo_grande)
+    app.add_middleware(limites.LimiteDeCorpo, max_envio=config.max_upload_bytes, conferir=_conferir_corpo, grande=_corpo_grande,
+                       reservar=_reservar_corpo, ocupado=_servidor_ocupado)
 
     @app.middleware("http")
     async def cabecalhos(request: Request, chamar):
@@ -554,11 +602,14 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     # ------------------------------------------------------------------ erros
     def _auditar_negacao(request: Request, acao: str, objeto_tipo: str | None, objeto_id: str | None, motivo: str) -> None:
         p: Principal | None = getattr(request.state, "principal", None)
+        soma = {} if p else E().negacoes_anonimas.anotar(request.client.host if request.client else None, acao)
+        if soma is None:
+            return
         try:
             with E().banco.conexao() as c:
                 auditoria.registrar(c, acao=acao, resultado="negado", canal=p.canal if p else "web",
                                     ator_tipo=p.ator_tipo if p else "anonimo", ator_id=p.usuario_id if p else None,
-                                    objeto_tipo=objeto_tipo, objeto_id=objeto_id, detalhe={"motivo": motivo})
+                                    objeto_tipo=objeto_tipo, objeto_id=None if soma else objeto_id, detalhe={"motivo": motivo, **soma})
         except Exception:
             log.exception("falha ao auditar negação")
 
@@ -656,6 +707,10 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     async def _nucleo(request: Request, e: ErroNucleo):
         return _erro(503 if e.codigo == "nucleo_indisponivel" else 502, e.codigo, e.mensagem)
 
+    @app.exception_handler(memoria.Ocupado)
+    async def _ocupado(request: Request, e: memoria.Ocupado):
+        return _servidor_ocupado(request)
+
     @app.exception_handler(ErroIntegridade)
     async def _integridade(request: Request, e: ErroIntegridade):
         log.error("falha de integridade do armazenamento: %s", e)
@@ -712,7 +767,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             return None
         with E().banco.conexao() as c:
             s = c.execute(
-                """SELECT s.usuario_id, u.papel, u.ativo, u.nome, u.deve_trocar_senha, u.organizacao_id, o.principal AS org_principal
+                """SELECT s.id, s.usuario_id, u.papel, u.ativo, u.nome, u.deve_trocar_senha, u.organizacao_id, o.principal AS org_principal
                      FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id JOIN organizacoes o ON o.id = u.organizacao_id
                     WHERE s.token_hash = %s AND s.revogada_em IS NULL AND s.expira_em > now()""",
                 (seguranca.hash_token(token),)).fetchone()
@@ -724,7 +779,13 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             if not enviado or not esperado or not seguranca.iguais(enviado, esperado):
                 raise ErroApi(403, "csrf", "Sessão expirada ou requisição de origem não confiável. Recarregue a página.")
         return Principal(s["usuario_id"], s["papel"], "sessao", "web", escopos_da_sessao(s["papel"]), nome=s["nome"],
-                         deve_trocar_senha=s["deve_trocar_senha"], organizacao_id=s["organizacao_id"], org_principal=s["org_principal"])
+                         deve_trocar_senha=s["deve_trocar_senha"], organizacao_id=s["organizacao_id"], org_principal=s["org_principal"],
+                         sessao_id=s["id"])
+
+    def _exigir_acesso_vigente(c, p: Principal) -> None:
+        """Logo antes de gravar uma credencial nova, na transação que a grava (contas.acesso_vigente, ADR 72)."""
+        if not contas.acesso_vigente(c, p):
+            raise ErroApi(401, "nao_autenticado", "Faça login para continuar.")
 
     def principal(request: Request) -> Principal:
         p = _principal(request)
@@ -764,7 +825,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     def _conta_da_organizacao(c, p: Principal, usuario_id: str, acao: str, travar: bool = False) -> dict:
         """Conta da mesma organização de quem pede; de outra (ou inexistente): 404 e auditoria."""
-        u = c.execute("SELECT * FROM usuarios WHERE id::text = %s AND organizacao_id = %s" + (" FOR UPDATE" if travar else ""),
+        u = c.execute("SELECT * FROM usuarios WHERE id::text = %s AND organizacao_id = %s" + (" FOR NO KEY UPDATE" if travar else ""),
                       (usuario_id, p.organizacao_id)).fetchone()
         if u is None:
             raise NaoEncontrado(acao, "usuario", usuario_id, "outra_organizacao_ou_inexistente")
@@ -808,27 +869,49 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         return ErroApi(401, "credenciais_invalidas", "E-mail ou senha incorretos. Depois de "
                        f"{contas.MAX_FALHAS_ORIGEM} tentativas erradas, é preciso esperar {contas.MINUTOS_BLOQUEIO} minutos.")
 
+    def _com_vaga(origem: str, calculo):
+        """Cálculo de senha dentro do limite do servidor; sem lugar, pede para tentar de novo, sem dizer que a senha errou."""
+        try:
+            with E().vagas_senha.ocupar(origem):
+                return calculo()
+        except contas.SemVaga:
+            raise ErroApi(503, "servidor_ocupado", "Há muitas tentativas de acesso agora. Tente de novo em instantes.") from None
+
+    def _auditar_falha_de_login(c, endereco: str | None, resultado: str, motivo: str, usuario_id) -> None:
+        """Falha que qualquer pessoa provoca sem limite (conta inexistente ou já bloqueada): depois de muitas, só a soma."""
+        soma = E().falhas_login.anotar(endereco, "sessao.entrar")
+        if soma is not None:
+            _audit(c, None, "sessao.entrar", "usuario", None if soma else usuario_id, resultado, {"motivo": motivo, **soma})
+
     @app.post("/api/v1/sessao")
     def entrar(dados: Login, request: Request):
         e = E()
         email = dados.email.strip().lower()
+        endereco = request.client.host if request.client else None
         erro: ErroApi | None = None
         token = ""
+        # A senha é conferida sem ocupar conexão do banco: o cálculo é caro e pode ser pedido por quem não tem conta.
+        lido = e.banco.um("SELECT senha_hash FROM usuarios WHERE email = %s", (email,))
+        certa = _com_vaga(contas.rede_de(endereco), lambda: seguranca.conferir_senha(lido["senha_hash"] if lido else None, dados.senha))
         # Numa transação só: a contagem de falhas e a auditoria ficam gravadas mesmo com erro, e uma troca de senha simultânea
         # espera a trava da conta, então a sessão aberta aqui também é encerrada por ela.
         with e.banco.conexao() as c:
-            u = c.execute("SELECT * FROM usuarios WHERE email = %s FOR UPDATE", (email,)).fetchone()
-            origem = contas.origem_de(request.client.host if request.client else None, u["id"]) if u else ""
+            atendida = time.monotonic()   # depois da espera por uma conexão, que é igual para todos
+            u = c.execute("SELECT * FROM usuarios WHERE email = %s FOR NO KEY UPDATE", (email,)).fetchone()
+            origem = contas.origem_de(endereco, u["id"]) if u else ""
+            # A senha conferida só vale se ainda é a da conta: pode ter sido redefinida durante o cálculo.
+            certa = certa and u is not None and u["ativo"] and u["senha_hash"] == lido["senha_hash"]
             # Conta bloqueada, senha errada e conta inexistente respondem igual e gastam o mesmo tempo: a resposta não revela
             # quais e-mails têm conta. A auditoria e a lista de usuários mostram o bloqueio à administração.
-            certa = seguranca.conferir_senha(u["senha_hash"] if u else None, dados.senha)
             if u and contas.senha_bloqueada(c, u["id"], origem):
-                _audit(c, None, "sessao.entrar", "usuario", u["id"], "negado", {"motivo": "bloqueado"})
+                _auditar_falha_de_login(c, endereco, "negado", "bloqueado", u["id"])
                 erro = _credenciais_invalidas()
-            elif not (certa and u is not None and u["ativo"]):
-                if u:
+            elif not certa:
+                if u:   # conta que ainda conta as falhas: cada uma fica registrada, e o bloqueio limita quantas são
                     contas.registrar_falha(c, u["id"], origem)
-                _audit(c, None, "sessao.entrar", "usuario", u["id"] if u else None, "falha", {"motivo": "credenciais"})
+                    _audit(c, None, "sessao.entrar", "usuario", u["id"], "falha", {"motivo": "credenciais"})
+                else:
+                    _auditar_falha_de_login(c, endereco, "falha", "credenciais", None)
                 erro = _credenciais_invalidas()
             elif not sso.senha_permitida(config, u["papel"]):  # só depois da senha certa: nada revela o tipo da conta
                 _audit(c, None, "sessao.entrar", "usuario", u["id"], "negado", {"motivo": "senha_desativada"})
@@ -838,6 +921,8 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 token = _abrir_sessao(c, u["id"], "senha")
                 _audit(c, None, "sessao.entrar", "usuario", u["id"], "sucesso", {"metodo": "senha"}, canal="web")
         if erro:
+            # O que se grava depende de a conta existir e de quantas tentativas houve; a hora da resposta, não.
+            time.sleep(max(0.0, ESPERA_APOS_FALHA_S - (time.monotonic() - atendida)))
             raise erro
         csrf = seguranca.novo_token()
         resp = JSONResponse({"usuario": {"id": str(u["id"]), "nome": u["nome"], "papel": u["papel"],
@@ -889,11 +974,14 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         return resp
 
     def _auditar_sso(resultado: str, protocolo: str, motivo: str, usuario_id=None) -> None:
+        soma = {} if usuario_id else E().negacoes_anonimas.anotar(None, "sessao.entrar_sso")
+        if soma is None:
+            return
         with E().banco.conexao() as c:
             auditoria.registrar(c, acao="sessao.entrar_sso", resultado=resultado, canal="web",
                                 ator_tipo="usuario" if usuario_id else "anonimo", ator_id=usuario_id,
                                 objeto_tipo="usuario" if usuario_id else None, objeto_id=usuario_id,
-                                detalhe={"protocolo": protocolo, "motivo": motivo})
+                                detalhe={"protocolo": protocolo, "motivo": motivo, **soma})
 
     def _ator_usuario(uid) -> dict:
         return {"canal": "web", "ator_tipo": "usuario", "ator_id": uid, "objeto_tipo": "usuario", "objeto_id": uid}
@@ -1080,10 +1168,13 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     @app.post("/api/v1/eu/senha")
     def trocar_senha(dados: TrocaSenha, request: Request, p: Principal = Depends(so_sessao)):
+        u = E().banco.um("SELECT senha_hash FROM usuarios WHERE id = %s", (p.usuario_id,))
+        vaga = f"conta:{p.usuario_id}"
+        certa = _com_vaga(vaga, lambda: seguranca.conferir_senha(u["senha_hash"], dados.atual))
         with E().banco.conexao() as c:
-            u = c.execute("SELECT senha_hash FROM usuarios WHERE id = %s FOR UPDATE", (p.usuario_id,)).fetchone()
-            bloqueada = contas.senha_bloqueada(c, p.usuario_id, contas.ORIGEM_TROCA)
-            certa = not bloqueada and seguranca.conferir_senha(u["senha_hash"], dados.atual)
+            contas.travar(c, p.usuario_id)
+            bloqueada = contas.senha_bloqueada(c, p.usuario_id, contas.ORIGEM_TROCA)   # vale mesmo com a senha certa
+            certa = certa and not bloqueada
             if not certa:
                 _audit(c, p, "conta.trocar_senha", "usuario", p.usuario_id, "negado" if bloqueada else "falha")
                 if not bloqueada:
@@ -1097,10 +1188,20 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         if dados.nova == dados.atual:
             raise ErroApi(422, "senha_repetida", "A nova senha precisa ser diferente da atual.")
         try:
-            h = seguranca.hash_senha(dados.nova)
+            h = _com_vaga(vaga, lambda: seguranca.hash_senha(dados.nova))
         except ValueError as ex:
             raise ErroApi(422, "senha_fraca", str(ex).capitalize() + ".") from None
         with E().banco.conexao() as c:
+            # Enquanto a senha nova era calculada, a administração pode ter redefinido a senha, ou o login único pode ter
+            # descartado a provisória. Só grava se a sessão e a senha conferida acima ainda valem.
+            contas.travar(c, p.usuario_id)
+            agora = c.execute("""SELECT u.senha_hash FROM usuarios u JOIN sessoes s ON s.usuario_id = u.id
+                                  WHERE u.id = %s AND u.ativo AND s.token_hash = %s AND s.revogada_em IS NULL AND s.expira_em > now()""",
+                              (p.usuario_id, seguranca.hash_token(request.cookies.get(COOKIE_SESSAO, "")))).fetchone()
+            if agora is None:
+                raise ErroApi(401, "nao_autenticado", "Sua sessão foi encerrada enquanto a senha era trocada. A senha não mudou por aqui. Entre de novo.")
+            if agora["senha_hash"] != u["senha_hash"]:
+                raise ErroApi(409, "senha_mudou", "A senha desta conta mudou enquanto este pedido era feito. Entre de novo com a senha atual.")
             c.execute("UPDATE usuarios SET senha_hash = %s, deve_trocar_senha = false, atualizado_em = now() WHERE id = %s",
                       (h, p.usuario_id))
             encerradas = contas.encerrar_sessoes(c, p.usuario_id, exceto_token=request.cookies.get(COOKIE_SESSAO))
@@ -1412,6 +1513,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         p.exigir_escopo("arquivos:escrever", "envio_celular.criar")
         pasta = servicos.pasta_segura(dados.pasta)
         with E().banco.conexao() as c:
+            _exigir_acesso_vigente(c, p)
             try:
                 env, token = celular.criar(c, usuario_id=p.usuario_id, pasta=pasta, minutos=dados.minutos, chave_id=p.chave_id)
             except celular.ErroEnvio as ex:
@@ -1458,7 +1560,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                     "max_fotos": celular.MAX_FOTOS, "max_mb": config.max_upload_mb}
 
     @app.post("/api/v1/celular/{token}/arquivos", status_code=201)
-    def receber_do_celular(token: str, arquivos: list[UploadFile] = File(...), nome: str = Form("")):
+    def receber_do_celular(token: str, request: Request, arquivos: list[UploadFile] = File(...), nome: str = Form("")):
         """Recebe fotos (viram um PDF só, na ordem enviada) ou PDFs (um documento cada) de uma sessão aberta. Sem login: o
         token é a credencial, só cria documentos novos na pasta escolhida e respeita a cota da sessão."""
         e = E()
@@ -1479,7 +1581,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             env = celular.por_token(c, token, travar=travar)
             if env is None:
                 with e.banco.conexao() as c2:  # transação própria: o erro abaixo desfaz a corrente
-                    auditoria.registrar(c2, acao="envio_celular.receber", resultado="negado", canal="celular", ator_tipo="anonimo")
+                    _auditar_envio_negado(c2, request)
                 raise ErroApi(404, "nao_encontrado", "Este QR Code expirou ou foi encerrado. Gere outro no computador.")
             return env
 
@@ -1595,9 +1697,25 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         e = E()
         with e.banco.conexao() as c:
             v = versao_para_leitura(c, p, versao_id, "versao.baixar")
-            dados = e.arm.ler(c, v["blob_id"])
+            reg = e.arm.registro(c, v["blob_id"])
+        conteudo = e.arm.abrir(reg, dono=p.usuario_id)   # conferido por inteiro antes de sair o primeiro byte
+        with e.banco.conexao() as c:
             _audit(c, p, "versao.baixar", "versao", v["id"])
-        return _pdf(dados, v["documento_nome"])
+        return _pdf(conteudo, v["documento_nome"])
+
+    @contextmanager
+    def _na_memoria(p: Principal, reg: dict, vezes: int = 2):
+        """O arquivo inteiro na memória, dentro do orçamento do servidor (ADR 73). Usar fora da conexão do banco, porque pode
+        esperar, e largar os bytes ao sair do bloco."""
+        with E().memoria.reservar(vezes * reg["tamanho"], p.usuario_id):
+            yield E().arm.carregar(reg)
+
+    @contextmanager
+    def _para_o_nucleo(p: Principal, reg: dict):
+        """O arquivo aberto para o núcleo desenhar. Ele guarda cada arquivo enquanto trabalha, e cai para todos se receber muitos
+        grandes juntos: também aqui há um limite, com espera."""
+        with E().nucleo.reservar(reg["tamanho"], p.usuario_id), E().arm.abrir(reg, dono=p.usuario_id) as conteudo:
+            yield conteudo.arquivo()
 
     @app.get("/api/v1/versoes/{versao_id}/miniatura")
     def miniatura(versao_id: str, p: Principal = Depends(principal)):
@@ -1607,14 +1725,18 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             chave = v["sha256"]
             with e.trava_miniaturas:
                 png = e.miniaturas.get(chave)
-            if png is None:
-                dados = e.arm.ler(c, v["blob_id"])
+            reg = e.arm.registro(c, v["blob_id"]) if png is None else None
         if png is None:
-            png = e.stirling.miniatura(dados)
-            with e.trava_miniaturas:
-                e.miniaturas[chave] = png
-                while len(e.miniaturas) > 300:
-                    e.miniaturas.popitem(last=False)
+            with e.um_por_vez.fazendo(f"miniatura:{chave}", p.usuario_id):
+                with e.trava_miniaturas:
+                    png = e.miniaturas.get(chave)   # outro pedido pode ter acabado de desenhar
+                if png is None:
+                    with _para_o_nucleo(p, reg) as arquivo:
+                        png = e.stirling.miniatura(arquivo)
+                    with e.trava_miniaturas:
+                        e.miniaturas[chave] = png
+                        while len(e.miniaturas) > 300:
+                            e.miniaturas.popitem(last=False)
         return Response(png, media_type="image/png", headers={"Cache-Control": "private, no-store"})
 
     @app.get("/api/v1/versoes/{versao_id}/verificacoes")
@@ -1632,12 +1754,23 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             v = versao_para_leitura(c, p, versao_id, acao or f"versao.{tipo}")   # autoriza SEMPRE antes do cache
             chave = f"{tipo}:{v['sha256']}"
             valor = e.cache_info.obter(chave)
-            dados = e.arm.ler(c, v["blob_id"]) if valor is None else b""
+            reg = e.arm.registro(c, v["blob_id"]) if valor is None else None
         if valor is None:
-            valor = {"paginas": ferramentas_pdf.info_paginas, "metadados": ferramentas_pdf.metadados,
-                     "marcadores": ferramentas_pdf.marcadores, "anexos": anexos.ler}[tipo](dados)
-            e.cache_info.guardar(chave, valor, len(json.dumps(valor)))
+            ler = {"paginas": ferramentas_pdf.info_paginas, "metadados": ferramentas_pdf.metadados,
+                   "marcadores": ferramentas_pdf.marcadores, "anexos": anexos.ler}[tipo]
+            valor = _informacao(p, chave, reg, ler)
         return v, valor
+
+    def _informacao(p: Principal, chave: str, reg: dict, ler):
+        """`ler(dados)` com o arquivo inteiro na memória, uma vez só por conteúdo; o resultado fica no cache."""
+        e = E()
+        with e.um_por_vez.fazendo(chave, p.usuario_id):
+            valor = e.cache_info.obter(chave)   # outro pedido pode ter acabado de ler
+            if valor is None:
+                with _na_memoria(p, reg) as dados:
+                    valor = ler(dados)
+                e.cache_info.guardar(chave, valor, len(json.dumps(valor)))
+        return valor
 
     @app.get("/api/v1/versoes/{versao_id}/paginas")
     def paginas_versao(versao_id: str, p: Principal = Depends(principal)):
@@ -1666,10 +1799,9 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             v = versao_para_leitura(c, p, versao_id, "versao.campos")
             chave = f"campos:{v['sha256']}"
             info = e.cache_info.obter(chave)
-            dados = e.arm.ler(c, v["blob_id"]) if info is None else b""
+            reg = e.arm.registro(c, v["blob_id"]) if info is None else None
         if info is None:
-            info = formularios.ler(e.stirling, dados)
-            e.cache_info.guardar(chave, info, len(json.dumps(info)))
+            info = _informacao(p, chave, reg, lambda dados: formularios.ler(e.stirling, dados))
         return {"versao_id": str(v["id"]), **info}
 
     @app.get("/api/v1/versoes/{versao_id}/campos/sugeridos")
@@ -1680,16 +1812,15 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             v = versao_para_leitura(c, p, versao_id, "versao.campos_sugeridos")
             chave = f"sugeridos:{v['sha256']}"
             info = e.cache_info.obter(chave)
-            dados = e.arm.ler(c, v["blob_id"]) if info is None else b""
+            reg = e.arm.registro(c, v["blob_id"]) if info is None else None
         if info is None:
             motor = e.verificador or e.pdfcraft
             if motor is None:
                 raise ErroApi(503, "desativado", "A detecção de campos depende do PdfCraft, que está desativado neste servidor.")
             try:
-                info = {"campos": formularios.sugerir(dados, motor.detectar_campos(dados))}
+                info = _informacao(p, chave, reg, lambda dados: {"campos": formularios.sugerir(dados, motor.detectar_campos(dados))})
             except FalhaExecucao as f:
                 raise ErroApi(503 if f.codigo in ("verificador_indisponivel", "verificador_ocupado", "tempo_excedido", "componente_ausente") else 422, f.codigo, f.mensagem) from None
-            e.cache_info.guardar(chave, info, len(json.dumps(info)))
         return {"versao_id": str(v["id"]), **info}
 
     @app.get("/api/v1/versoes/{versao_id}/anexos")
@@ -1704,13 +1835,16 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         e = E()
         with e.banco.conexao() as c:
             v = versao_para_leitura(c, p, versao_id, "versao.baixar_anexo")
-            dados = e.arm.ler(c, v["blob_id"])
-        achado = anexos.baixar(dados, numero)
-        if achado is None:
-            raise ErroApi(404, "anexo_inexistente", "O anexo não existe nesta versão.")
+            reg = e.arm.registro(c, v["blob_id"])
+        with _na_memoria(p, reg) as dados:
+            achado = anexos.baixar(dados, numero)
+            if achado is None:
+                raise ErroApi(404, "anexo_inexistente", "O anexo não existe nesta versão.")
+            nome, conteudo = achado[0], e.arm.reter(achado[1], p.usuario_id)
+            del achado
         with e.banco.conexao() as c:
             _audit(c, p, "versao.baixar_anexo", "versao", v["id"], detalhe={"anexo": numero})
-        return _download(achado[1], achado[0], "application/octet-stream")
+        return _download(conteudo, nome, "application/octet-stream")
 
     _LARGURAS = (120, 240, 480, 800, 1200)
     _LOTE = 8
@@ -1727,30 +1861,26 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         if png is None:
             inicio = ((numero - 1) // _LOTE) * _LOTE + 1
             fim = min(inicio + _LOTE - 1, info["paginas"])
-            id_lote = f"{v['sha256']}:{largura}:{inicio}"
-            with e.trava_lotes:
-                trava = e.travas_lote.setdefault(id_lote, threading.Lock())
-            with trava:  # pedidos simultâneos do mesmo lote esperam um único processamento
+            with e.um_por_vez.fazendo(f"lote:{v['sha256']}:{largura}:{inicio}", p.usuario_id):   # o lote é desenhado uma vez só
                 png = e.cache_paginas.obter(chave)
                 if png is None:
                     maior = max(w for w, _ in info["tamanhos"][inicio - 1:fim]) or 612
                     dpi = max(10, min(200, int(largura * 72 / maior + 0.999)))
                     with e.banco.conexao() as c:
-                        dados = e.arm.ler(c, v["blob_id"])
-                    imagens = e.stirling.imagens_paginas(dados, inicio, fim, dpi)
+                        reg = e.arm.registro(c, v["blob_id"])
+                    with _para_o_nucleo(p, reg) as arquivo:
+                        imagens = e.stirling.imagens_paginas(arquivo, inicio, fim, dpi)
                     if len(imagens) != fim - inicio + 1:
                         raise ErroNucleo("resposta_invalida", "Não foi possível gerar as imagens das páginas.")
                     for i, img in enumerate(imagens):
                         e.cache_paginas.guardar(f"{v['sha256']}:{largura}:{inicio + i}", img, len(img))
                     png = imagens[numero - inicio]
-            with e.trava_lotes:
-                e.travas_lote.pop(id_lote, None)
         return Response(png, media_type="image/png", headers={"Cache-Control": "private, no-store"})
 
-    def _pdf(dados: bytes, nome: str) -> Response:
+    def _pdf(dados: bytes | Conteudo, nome: str) -> Response:
         nome = servicos.nome_seguro(nome)
         ascii_ = re.sub(r"[^A-Za-z0-9._ -]", "_", nome)
-        return Response(dados, media_type="application/pdf", headers={
+        return _resposta(dados, "application/pdf", {
             "Content-Disposition": f"attachment; filename=\"{ascii_}\"; filename*=UTF-8''{quote(nome)}",
             "Cache-Control": "no-store"})
 
@@ -1787,6 +1917,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             nc.verificar()
         selada = e.chaveiro.selar(dados.senha_app, f"nextcloud:{p.usuario_id}")
         with e.banco.conexao() as c:
+            _exigir_acesso_vigente(c, p)
             c.execute("""INSERT INTO conexoes_nextcloud (usuario_id, login, senha_app_selada, verificado_em) VALUES (%s, %s, %s, now())
                          ON CONFLICT (usuario_id) DO UPDATE SET login = EXCLUDED.login, senha_app_selada = EXCLUDED.senha_app_selada,
                                                                 verificado_em = now()""", (p.usuario_id, dados.usuario, selada))
@@ -1819,19 +1950,33 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         e = E()
         with e.banco.conexao() as c:
             nc = _nc_cliente(c, p)
-        with nc:
-            caminho = caminho_seguro(dados.caminho)
-            conteudo = nc.baixar(caminho, e.config.max_upload_bytes)
-        pdf_util.validar_pdf(conteudo, e.config.max_upload_bytes)
-        _politica_conteudo(p, conteudo)
-        with e.banco.conexao() as c:
-            d, v = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=caminho.rsplit("/", 1)[-1] or "documento.pdf",
-                                            pasta=dados.pasta, dados=conteudo, origem="nextcloud")
-            _audit(c, p, "integracao.nextcloud.importar", "documento", d["id"],
-                   detalhe={"versao": str(v["id"]), "tamanho": v["tamanho"], "sha256": v["sha256"]})
-            corpo = {"id": str(d["id"]), "nome": d["nome"], "pasta": d["pasta"], "versao_atual": _versao_publica(c, v)}
-            corpo["automacao"] = _disparar_pasta(c, p, d, v)
-            return corpo
+        caminho = caminho_seguro(dados.caminho)
+
+        def baixar(saida) -> str:
+            with nc:
+                nc.baixar(caminho, e.config.max_upload_bytes, saida)
+            return caminho.rsplit("/", 1)[-1] or "documento.pdf"
+
+        return _importar(p, baixar, dados.pasta, "nextcloud")
+
+    def _importar(p: Principal, baixar, pasta: str, origem: str) -> dict:
+        """`baixar(saida)` escreve o arquivo de fora em `saida` e devolve o nome. Ele espera no disco temporário, cifrado, e só
+        entra na memória quando chegou inteiro, como um envio (ADR 73)."""
+        e = E()
+        with e.arm.disco.reservar(e.config.max_upload_bytes, p.usuario_id), memoria.EnvioTemporario(dir=e.arm.dir_temp) as saida:
+            nome = baixar(saida)
+            saida.seek(0)
+            with e.memoria.reservar(limites.MEMORIA_ENVIO * saida.tamanho, p.usuario_id):
+                conteudo = saida.read()
+                pdf_util.validar_pdf(conteudo, e.config.max_upload_bytes)
+                _politica_conteudo(p, conteudo)
+                with e.banco.conexao() as c:
+                    d, v = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=nome, pasta=pasta, dados=conteudo, origem=origem)
+                    _audit(c, p, f"integracao.{origem}.importar", "documento", d["id"],
+                           detalhe={"versao": str(v["id"]), "tamanho": v["tamanho"], "sha256": v["sha256"]})
+                    corpo = {"id": str(d["id"]), "nome": d["nome"], "pasta": d["pasta"], "versao_atual": _versao_publica(c, v)}
+                    corpo["automacao"] = _disparar_pasta(c, p, d, v)
+                    return corpo
 
     @app.post("/api/v1/arquivos/{documento_id}/nextcloud")
     def nextcloud_exportar(documento_id: str, dados: ExportarNextcloud, p: Principal = Depends(principal)):
@@ -1850,9 +1995,9 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                                                           "de acesso e da auditoria desta plataforma.")
             pol = _politica_saida(c, p, v, "integracao.nextcloud.exportar", "versao", v["id"])
             nc = _nc_cliente(c, p)
-            conteudo = e.arm.ler(c, v["blob_id"])
-        conteudo, marca = _marca_saida(pol, conteudo, v["assinado"])
-        with nc:
+            reg = e.arm.registro(c, v["blob_id"])
+        with _na_memoria(p, reg) as conteudo, nc:
+            conteudo, marca = _marca_saida(pol, conteudo, v["assinado"])
             destino = nc.enviar(dados.pasta, servicos.nome_seguro(d["nome"]), conteudo)
         with e.banco.conexao() as c:
             _audit(c, p, "integracao.nextcloud.exportar", "versao", v["id"],
@@ -1913,6 +2058,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             raise SemPermissao(f"integracao.{provedor}.conectar", "Conectar uma conta exige a interface da plataforma.")
         e = E()
         with e.banco.conexao() as c:
+            _exigir_acesso_vigente(c, p)
             url, navegador = nuvens.iniciar(c, e.chaveiro, e.config, e.transporte_nuvem, provedor, p.usuario_id)
         resp = JSONResponse({"url": url})
         resp.set_cookie(COOKIE_FLUXO + provedor, navegador, max_age=int(nuvens.VALIDADE_FLUXO.total_seconds()), httponly=True,
@@ -1935,6 +2081,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
         def negar(motivo: str) -> None:
             with e.banco.conexao() as c:
+                nuvens.abandonar(c, fluxo)
                 auditoria.registrar(c, acao=acao, resultado="negado", detalhe={"motivo": motivo}, **ator)
 
         if error or not code:
@@ -1992,16 +2139,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         nuvem.validar_id(dados.unidade, provedor)
         nuvem.validar_id(dados.arquivo, provedor, opcional=False)
         e = E()
-        nome, conteudo = _nuvem(p, provedor, lambda api: api.baixar(dados.unidade, dados.arquivo, e.config.max_upload_bytes))
-        pdf_util.validar_pdf(conteudo, e.config.max_upload_bytes)
-        _politica_conteudo(p, conteudo)
-        with e.banco.conexao() as c:
-            d, v = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=servicos.nome_seguro(nome), pasta=dados.pasta,
-                                            dados=conteudo, origem=provedor)
-            _audit(c, p, acao, "documento", d["id"], detalhe={"versao": str(v["id"]), "tamanho": v["tamanho"], "sha256": v["sha256"]})
-            corpo = {"id": str(d["id"]), "nome": d["nome"], "pasta": d["pasta"], "versao_atual": _versao_publica(c, v)}
-            corpo["automacao"] = _disparar_pasta(c, p, d, v)
-            return corpo
+
+        def baixar(saida) -> str:
+            return servicos.nome_seguro(_nuvem(p, provedor, lambda api: api.baixar(dados.unidade, dados.arquivo, e.config.max_upload_bytes, saida)))
+
+        return _importar(p, baixar, dados.pasta, provedor)
 
     @app.post("/api/v1/arquivos/{documento_id}/nuvem/{provedor}")
     def nuvem_exportar(documento_id: str, provedor: str, dados: ExportarNuvem, p: Principal = Depends(principal)):
@@ -2025,12 +2167,13 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 raise ErroApi(409, "confirmacao_exigida", f"Confirme o envio: uma cópia do arquivo será gravada na sua conta do {nome_provedor}, "
                                                           "fora do controle de acesso e da auditoria desta plataforma.")
             pol = _politica_saida(c, p, v, acao, "versao", v["id"])
-            conteudo = e.arm.ler(c, v["blob_id"])
-        conteudo, marca = _marca_saida(pol, conteudo, v["assinado"])
+            reg = e.arm.registro(c, v["blob_id"])
         if nuvens.escrita(e.banco, provedor, p.usuario_id) is False:
             raise ErroApi(409, "nuvem_sem_escrita", "Sua conexão não permite enviar arquivos. Desconecte e conecte a conta de novo.")
         nome = servicos.nome_seguro(d["nome"])
-        item = _nuvem(p, provedor, lambda api: api.enviar(dados.unidade, dados.pasta, nome, conteudo))
+        with _na_memoria(p, reg) as original:
+            conteudo, marca = _marca_saida(pol, original, v["assinado"])
+            item = _nuvem(p, provedor, lambda api: api.enviar(dados.unidade, dados.pasta, nome, conteudo))
         with e.banco.conexao() as c:
             _audit(c, p, acao, "versao", v["id"], detalhe={"documento": str(d["id"]), "sha256": v["sha256"], **({"marca_dagua": marca} if marca else {})})
         return {"ok": True, "id": item["id"], "nome": item["nome"], "versao_id": str(v["id"])}
@@ -2101,6 +2244,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 link_hash = seguranca.hash_token(token)
             horas = dados.expira_em_horas or (72 if dados.tipo == "link" else None)
             cid = uuid.uuid4()
+            _exigir_acesso_vigente(c, p)
             c.execute(
                 """INSERT INTO compartilhamentos (id, documento_id, tipo, alvo_usuario_id, alvo_equipe_id, link_hash, versao_id, expira_em,
                                                   criado_por, papel)
@@ -2300,15 +2444,25 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 ver = servicos.verificacao_vigente(c, {"id": r["versao_id"], "sha256": r["sha256"]})
                 valido = ver is not None and ver["estado"] == "sem_indicios"
             if not valido:
-                auditoria.registrar(c, acao="link.baixar", resultado="negado", canal="link", ator_tipo="anonimo",
-                                    objeto_tipo="compartilhamento", objeto_id=r["id"] if r else None)
+                soma = e.negacoes_anonimas.anotar(request.client.host if request.client else None, "link.baixar")
+                if soma is not None:
+                    auditoria.registrar(c, acao="link.baixar", resultado="negado", canal="link", ator_tipo="anonimo",
+                                        objeto_tipo="compartilhamento", objeto_id=r["id"] if r and not soma else None, detalhe=soma or None)
                 return _erro(404, "nao_encontrado", "Link inexistente, expirado ou revogado.")
-            dados = e.arm.ler(c, r["blob_id"])
-        try:
-            dados, marca = _marca_saida(pol, dados, r["assinado"])
-        except (ErroNucleo, pdf_util.ArquivoInvalido):
-            # política ligada e marca impossível agora: falha fechada, a cópia sem marca não sai
-            return _erro(503, "politica_saida", "Não foi possível preparar a cópia agora. Tente de novo em instantes.")
+            reg = e.arm.registro(c, r["blob_id"])
+        dono = f"link:{r['id']}"   # o endereço circula: quem o tem divide um lugar só
+        if pol["saida_marca_dagua"] and not r["assinado"]:
+            try:
+                with e.memoria.reservar(2 * reg["tamanho"], dono):
+                    marcado, marca = _marca_saida(pol, e.arm.carregar(reg), False)
+                    dados = e.arm.reter(marcado, dono)
+                    del marcado
+            except (ErroNucleo, pdf_util.ArquivoInvalido):
+                # política ligada e marca impossível agora: falha fechada, a cópia sem marca não sai
+                return _erro(503, "politica_saida", "Não foi possível preparar a cópia agora. Tente de novo em instantes.")
+        else:
+            marca = _marca_saida(pol, b"", r["assinado"])[1]
+            dados = e.arm.abrir(reg, dono=dono)
         with e.banco.conexao() as c:
             auditoria.registrar(c, acao="link.baixar", resultado="sucesso", canal="link", ator_tipo="anonimo",
                                 objeto_tipo="compartilhamento", objeto_id=r["id"], detalhe={"marca_dagua": marca} if marca else None)
@@ -2413,7 +2567,10 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             raise _expirado()
         if [str(x) for x in t["entradas"]] != [str(v["id"]) for v in versoes]:
             raise ErroApi(422, "leitura_de_outra_versao", "Esta leitura foi feita em outra versão do arquivo. Leia o texto desta versão de novo.")
-        return json.loads(E().arm.ler(c, uuid.UUID(blob)))
+        reg = E().arm.registro(c, uuid.UUID(blob))
+        # Aqui a conexão do banco está aberta: sem lugar na memória, recusa na hora em vez de esperar com ela.
+        with E().memoria.reservar(limites.MEMORIA_JSON * reg["tamanho"], p.usuario_id, esperar=False):
+            return json.loads(E().arm.carregar(reg))
 
     def _conferir_leitura_ocr(c, p: Principal, params: dict, versoes: list[dict]) -> None:
         """Cada correção aponta para uma palavra que existe na leitura. A geometria das palavras nunca vem do pedido."""
@@ -2558,11 +2715,12 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         e = E()
         with e.banco.conexao() as c:
             v = versao_para_leitura(c, p, versao_id, acao)
-            dados = e.arm.ler(c, v["blob_id"])
+            reg = e.arm.registro(c, v["blob_id"])
         if not e.leituras_texto.acquire(timeout=30):   # um PDF pesado ocupa o processo que atende todo mundo
             raise ErroApi(503, "servidor_ocupado", "O servidor está lendo outros documentos. Tente de novo em instantes.")
         try:
-            return v, ferramentas_pdf.texto_por_pagina(dados, **ferramentas_pdf.LIMITES_CONSULTA)
+            with _na_memoria(p, reg) as dados:   # largado antes de chamar o modelo, que pode demorar
+                return v, ferramentas_pdf.texto_por_pagina(dados, **ferramentas_pdf.LIMITES_CONSULTA)
         finally:
             e.leituras_texto.release()
 
@@ -2678,20 +2836,22 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         e = E()
         with e.banco.conexao() as c:
             v = versao_para_leitura(c, p, dados.versao_id, "ia.campos")
-            pdf = e.arm.ler(c, v["blob_id"])
+            reg = e.arm.registro(c, v["blob_id"])
         motor = e.verificador or e.pdfcraft
         if motor is None:
             raise ErroApi(503, "desativado", "A detecção de campos depende do PdfCraft, que está desativado neste servidor.")
-        info = ferramentas_pdf.info_paginas(pdf)
-        paginas = ia.ler_paginas(dados.paginas, info["paginas"])
-        if len(paginas) > campos_ia.MAX_PAGINAS:
-            raise ErroApi(422, "paginas_demais", f"A IA procura campos em até {campos_ia.MAX_PAGINAS} páginas por vez. Escolha um intervalo menor.")
-        try:
-            leitura = motor.ler_linhas(pdf, paginas)
-            lacunas = formularios.sugerir(pdf, motor.detectar_campos(pdf))
-        except FalhaExecucao as f:
-            raise ErroApi(503 if f.codigo in ("verificador_indisponivel", "verificador_ocupado", "tempo_excedido", "componente_ausente") else 422, f.codigo, f.mensagem) from None
-        nomes, posicoes = formularios.existentes(pdf)
+        with _na_memoria(p, reg) as pdf:   # largado antes de chamar o modelo, que pode demorar
+            info = ferramentas_pdf.info_paginas(pdf)
+            paginas = ia.ler_paginas(dados.paginas, info["paginas"])
+            if len(paginas) > campos_ia.MAX_PAGINAS:
+                raise ErroApi(422, "paginas_demais", f"A IA procura campos em até {campos_ia.MAX_PAGINAS} páginas por vez. Escolha um intervalo menor.")
+            try:
+                leitura = motor.ler_linhas(pdf, paginas)
+                lacunas = formularios.sugerir(pdf, motor.detectar_campos(pdf))
+            except FalhaExecucao as f:
+                raise ErroApi(503 if f.codigo in ("verificador_indisponivel", "verificador_ocupado", "tempo_excedido", "componente_ausente") else 422, f.codigo, f.mensagem) from None
+            nomes, posicoes = formularios.existentes(pdf)
+        del pdf
         mapa = campos_ia.Mapa(leitura, lacunas, {n: tuple(info["tamanhos"][n - 1]) for n in paginas}, posicoes)
         _, escolhidos = ia.preparar(ctx.cfg, [mapa.textos.get(n, "") for n in range(1, info["paginas"] + 1)], dados.paginas)
         base = {"versao": str(v["id"]), **_meta_ia(ctx.cfg), "paginas": len(paginas), "caracteres": sum(len(t) for t in escolhidos.values())}
@@ -2820,9 +2980,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 raise NaoEncontrado("trabalho.relatorio", "trabalho", trabalho_id)
             for vid in t["entradas"]:
                 versao_para_leitura(c, p, str(vid), "trabalho.relatorio")
-            dados = e.arm.ler(c, uuid.UUID(blob))
+            reg = e.arm.registro(c, uuid.UUID(blob))
+        conteudo = e.arm.abrir(reg, dono=p.usuario_id)
+        with e.banco.conexao() as c:
             _audit(c, p, "trabalho.relatorio", "trabalho", t["id"])
-        return Response(dados, media_type="application/json", headers={"Cache-Control": "no-store"})
+        return _resposta(conteudo, "application/json", {"Cache-Control": "no-store"})
 
     @app.get("/api/v1/trabalhos/{trabalho_id}/arquivo")
     def arquivo_trabalho(trabalho_id: str, p: Principal = Depends(principal)):
@@ -2839,9 +3001,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 raise NaoEncontrado("trabalho.arquivo", "trabalho", trabalho_id)
             for vid in t["entradas"]:
                 versao_para_leitura(c, p, str(vid), "trabalho.arquivo")
-            dados = e.arm.ler(c, uuid.UUID(blob))
+            reg = e.arm.registro(c, uuid.UUID(blob))
+        conteudo = e.arm.abrir(reg, dono=p.usuario_id)
+        with e.banco.conexao() as c:
             _audit(c, p, "trabalho.arquivo", "trabalho", t["id"])
-        return _download(dados, info.get("nome"), info["tipo"])
+        return _download(conteudo, info.get("nome"), info["tipo"])
 
     @app.post("/api/v1/trabalhos/{trabalho_id}/cancelar")
     def cancelar(trabalho_id: str, p: Principal = Depends(principal)):
@@ -2901,6 +3065,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             raise SemPermissao("token.usar", "A assinatura com o token do servidor só pode ser pedida pela interface, com login.")
         uso = token_a3.para_usar(c, p.usuario_id, certificado_id)
         if uso is None:
+            _exigir_confirmado(token_a3.do_titular(c, p.usuario_id, certificado_id))
             raise NaoEncontrado("token.usar", "token_certificado", certificado_id)
         r, papel = uso
         agora = datetime.now(timezone.utc)
@@ -2909,6 +3074,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         if r["valido_de"] > agora:
             raise ErroApi(422, "certificado_ainda_nao_valido", "O certificado do token ainda não está no período de validade.")
         return r, papel
+
+    def _exigir_confirmado(r: dict | None) -> None:
+        if r is not None and r["confirmado_em"] is None:
+            raise ErroApi(409, "certificado_pendente", "O cadastro deste certificado em seu nome ainda não foi confirmado. "
+                                                       "Confira-o em Conta → Certificados.")
 
     def _estado_assinador() -> dict:
         if not config.url_assinador:
@@ -2948,7 +3118,8 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     @app.post("/api/v1/admin/token/certificados", status_code=201)
     def admin_token_cadastrar(dados: PedidoCadastroToken, p: Principal = Depends(admin_instalacao_na_interface)):
-        """Cadastra um certificado que está no token, com o titular (de qualquer organização: o token é da instalação)."""
+        """Propõe o titular de um certificado que está no token (de qualquer organização: o token é da instalação). Só vale
+        depois de confirmado pelo titular, ou pelo operador do servidor quando `exige_operador` (ADR 74)."""
         sha = dados.sha256.lower()
         bruto = _cliente_assinador().estado() if config.url_assinador else {"estado": "desligado", "certificados": []}
         if bruto.get("estado") != "pronto":
@@ -2973,7 +3144,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             r = token_a3.cadastrar(c, der=der, outros=outros, titular=titular, apelido=dados.apelido, por=p.usuario_id)
             _audit(c, p, "token.cadastrar", "token_certificado", r["id"],
                    detalhe={"certificado_sha256": sha[:16], "titular_id": str(titular["id"]), "organizacao_id": str(titular["organizacao_id"]),
-                            "valido_ate": r["valido_ate"].isoformat()})
+                            "valido_ate": r["valido_ate"].isoformat(), "exige_operador": r["exige_operador"]})
             return token_a3.publico(c, r, com_autorizados=True)
 
     @app.delete("/api/v1/admin/token/certificados/{certificado_id}")
@@ -3002,18 +3173,42 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     @app.get("/api/v1/token/certificados")
     def token_certificados(p: Principal = Depends(so_sessao)):
-        """Certificados do token que esta conta pode usar: como titular (com a lista de autorizados) ou como autorizada."""
+        """Certificados do token que esta conta pode usar: como titular (com a lista de autorizados) ou como autorizada.
+        `pendentes` são os que a administração cadastrou em nome dela e que ainda não valem, porque falta confirmar."""
         with E().banco.conexao() as c:
             itens = [token_a3.publico(c, r, papel=papel, com_autorizados=papel == "titular") for r, papel in token_a3.visiveis(c, p.usuario_id)]
-        return {"certificados": itens, "disponivel": bool(config.url_assinador), "aviso": catalogo.AVISO_TOKEN}
+            pendentes = [token_a3.publico(c, r, papel="titular", com_autorizados=True) for r in token_a3.pendentes(c, p.usuario_id)]
+        return {"certificados": itens, "pendentes": pendentes, "disponivel": bool(config.url_assinador), "aviso": catalogo.AVISO_TOKEN}
+
+    @app.post("/api/v1/token/certificados/{certificado_id}/confirmar")
+    def token_confirmar(certificado_id: str, dados: PedidoConfirmacaoToken, p: Principal = Depends(so_sessao)):
+        """O titular confere o certificado que a administração cadastrou em nome dele e confirma. Só então ele pode ser usado."""
+        with E().banco.conexao() as c:
+            _exigir_acesso_vigente(c, p)   # trava a conta antes do certificado, na mesma ordem de quem encerra os acessos
+            r = token_a3.do_titular(c, p.usuario_id, certificado_id, travar=True)
+            if r is None:
+                raise NaoEncontrado("token.confirmar", "token_certificado", certificado_id)
+            if r["confirmado_em"] is not None:
+                raise ErroApi(409, "ja_confirmado", "Este certificado já foi confirmado.")
+            if r["sha256"] != dados.sha256.lower():
+                raise ErroApi(422, "certificado_diferente", "O certificado mudou desde que a tela foi aberta. Atualize e confira de novo.")
+            if r["exige_operador"]:
+                email = c.execute("SELECT email FROM usuarios WHERE id = %s", (p.usuario_id,)).fetchone()["email"]
+                raise ErroApi(409, "confirmacao_do_operador", "Este cadastro só pode ser confirmado por quem opera o servidor, com o comando: "
+                                                              + token_a3.comando_do_operador(r["sha256"], email))
+            r = token_a3.confirmar(c, r, por=p.usuario_id)
+            _audit(c, p, "token.confirmar", "token_certificado", r["id"], detalhe={"certificado_sha256": r["sha256"][:16]})
+            return token_a3.publico(c, r, papel="titular", com_autorizados=True)
 
     @app.post("/api/v1/token/certificados/{certificado_id}/autorizacoes", status_code=201)
     def token_autorizar(certificado_id: str, dados: PedidoAutorizacaoToken, p: Principal = Depends(so_sessao)):
         """Só o titular autoriza, e só contas ativas da organização do certificado."""
         with E().banco.conexao() as c:
+            _exigir_acesso_vigente(c, p)
             r = token_a3.do_titular(c, p.usuario_id, certificado_id, travar=True)
             if r is None:
                 raise NaoEncontrado("token.autorizar", "token_certificado", certificado_id)
+            _exigir_confirmado(r)
             u = c.execute("SELECT * FROM usuarios WHERE id::text = %s AND organizacao_id = %s AND ativo",
                           (dados.usuario_id, r["organizacao_id"])).fetchone()
             if u is None:
@@ -3056,6 +3251,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         chave, prefixo, h = seguranca.nova_chave_api()
         kid = uuid.uuid4()
         with E().banco.conexao() as c:
+            _exigir_acesso_vigente(c, p)
             c.execute("""INSERT INTO chaves_api (id, usuario_id, nome, prefixo, segredo_hash, escopos, expira_em)
                          VALUES (%s, %s, %s, %s, %s, %s, CASE WHEN %s::int IS NULL THEN NULL ELSE now() + make_interval(days => %s::int) END)""",
                       (kid, p.usuario_id, dados.nome, prefixo, h, sorted(set(dados.escopos)), dados.expira_em_dias, dados.expira_em_dias))
@@ -3089,14 +3285,14 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     @app.delete("/api/v1/usuarios/{usuario_id}/login-unico")
     def desligar_login_unico(usuario_id: str, p: Principal = Depends(admin_na_interface)):
         """Desfaz a ligação com o provedor (pessoa errada ligada, troca de provedor). O próximo login liga de novo pelo e-mail.
-        Encerra as sessões e revoga as chaves de API da conta: a pessoa errada pode ter aberto as duas."""
+        Encerra tudo o que a pessoa errada pode ter deixado aberto na conta (contas.encerrar_acessos_comprometidos)."""
         with E().banco.conexao() as c:
-            u = _conta_da_organizacao(c, p, usuario_id, "usuario.desligar_identidade")
-            n = c.execute("DELETE FROM identidades_sso WHERE usuario_id = %s", (u["id"],)).rowcount
-            if n:
-                contas.encerrar_acessos(c, u["id"])
-            _audit(c, p, "usuario.desligar_identidade", "usuario", u["id"], detalhe={"removidas": n})
-        return {"removidas": n}
+            u = _conta_da_organizacao(c, p, usuario_id, "usuario.desligar_identidade", travar=True)   # trava antes de apagar
+            ligacoes = c.execute("DELETE FROM identidades_sso WHERE usuario_id = %s RETURNING criado_em", (u["id"],)).fetchall()
+            r = {"removidas": len(ligacoes), **contas.encerrar_acessos_comprometidos(
+                c, u["id"], desde=min((x["criado_em"] for x in ligacoes), default=None))}
+            _audit(c, p, "usuario.desligar_identidade", "usuario", u["id"], detalhe=r)
+        return r
 
     @app.post("/api/v1/usuarios", status_code=201)
     def criar_usuario(dados: NovoUsuario, p: Principal = Depends(admin_na_interface)):
@@ -3317,6 +3513,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         token, prefixo, h = scim.novo_token()
         tid = uuid.uuid4()
         with E().banco.conexao() as c:
+            _exigir_acesso_vigente(c, p)
             c.execute("""INSERT INTO tokens_scim (id, descricao, prefixo, segredo_hash, criado_por, organizacao_id)
                          VALUES (%s, %s, %s, %s, %s, %s)""", (tid, dados.descricao.strip(), prefixo, h, p.usuario_id, p.organizacao_id))
             _audit(c, p, "scim.token_criar", "token_scim", tid)

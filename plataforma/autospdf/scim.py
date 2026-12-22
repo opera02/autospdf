@@ -296,7 +296,7 @@ def _grupos_de(c, ids: list) -> dict:
 
 
 def _usuario(c, uid: str, travar: bool = False) -> dict:
-    u = c.execute(f"SELECT u.* FROM usuarios u WHERE u.id::text = %s AND {USUARIOS_VISIVEIS}" + (" FOR UPDATE" if travar else ""),
+    u = c.execute(f"SELECT u.* FROM usuarios u WHERE u.id::text = %s AND {USUARIOS_VISIVEIS}" + (" FOR NO KEY UPDATE" if travar else ""),
                   (uid,)).fetchone()
     if u is None:
         raise _nao_encontrado("Usuário")

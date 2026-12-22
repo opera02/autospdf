@@ -157,7 +157,8 @@ class ClienteS3:
             return self._servidor, f"/{self.cfg.balde}{sufixo}"
         return f"{self.cfg.balde}.{self._servidor}", sufixo or "/"
 
-    def _pedir(self, metodo: str, chave: str | None, corpo: bytes = b"", limite: int | None = None) -> tuple[int, bytes]:
+    def _pedir(self, metodo: str, chave: str | None, corpo: bytes = b"", limite: int | None = None, saida=None) -> tuple[int, bytes]:
+        """`saida`: arquivo que recebe o objeto de um GET, em vez de ele voltar inteiro na memória."""
         servidor, caminho = self._alvo(chave)
         try:
             self._conferir_endereco()
@@ -187,11 +188,14 @@ class ClienteS3:
                     if declarado and declarado.isdigit() and int(declarado) > teto:
                         raise ErroS3(r.status_code, "TamanhoInesperado", metodo, "objeto maior que o esperado no S3")
                     partes, total = [], 0
+                    if saida is not None:   # uma tentativa anterior pode ter parado no meio
+                        saida.seek(0)
+                        saida.truncate()
                     for bloco in r.iter_bytes():
                         total += len(bloco)
                         if total > teto:
                             raise ErroS3(r.status_code, "TamanhoInesperado", metodo, "objeto maior que o esperado no S3")
-                        partes.append(bloco)
+                        partes.append(bloco) if saida is None else saida.write(bloco)
                     return r.status_code, b"".join(partes)
             except httpx.TransportError as e:
                 ultimo = ErroS3(0, type(e).__name__, metodo, "sem conexão com o S3")
@@ -206,8 +210,11 @@ class ClienteS3:
         if status >= 300:
             raise self._falha("PUT", status, corpo)
 
-    def ler(self, chave: str, limite: int | None = None) -> bytes:
-        status, corpo = self._pedir("GET", chave, limite=limite)
+    def baixar(self, chave: str, saida, limite: int | None = None) -> None:
+        self.ler(chave, limite, saida)
+
+    def ler(self, chave: str, limite: int | None = None, saida=None) -> bytes:
+        status, corpo = self._pedir("GET", chave, limite=limite, saida=saida)
         if status == 404 and _codigo(corpo) in ("NoSuchKey", ""):
             raise FileNotFoundError(chave)
         if status >= 300:

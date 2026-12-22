@@ -2,13 +2,16 @@
 """Pacote de instalação sem internet (OFF-02, ADR 64).
 
   python scripts/pacote_offline.py criar [--destino build/pacote-offline] [--com-observabilidade]
-  python scripts/pacote_offline.py conferir build/pacote-offline
+  python scripts/pacote_offline.py conferir build/pacote-offline [--soma <SHA-256 do SHA256SUMS>]
 
 `criar` salva (docker save) as imagens da pilha, cada uma identificada pelo digest, junto com os arquivos do Compose, a
 configuração da implantação, os scripts de instalação e de conferência, o guia de instalação e as licenças. Escreve o
 manifesto (manifesto.json, e imagens.txt para o instalador em shell) e as somas SHA256SUMS de todos os arquivos.
 
-Na máquina sem internet: `sh instalar-offline.sh` confere as somas, carrega as imagens e confere o digest de cada uma;
+No fim, `criar` mostra a soma do pacote: o SHA-256 do próprio SHA256SUMS. As somas vão dentro do pacote, e quem o trocasse as
+refaria; por isso a soma do pacote vai por outro caminho a quem instala, e o instalador não roda sem ela.
+
+Na máquina sem internet: `sh instalar-offline.sh` confere a soma e as somas, carrega as imagens e confere o digest de cada uma;
 depois, `docker compose up -d --no-build --pull never` (docs/instalacao.md, seção 2, "Instalação sem internet"). `conferir` repete aqui a
 conferência das somas e do manifesto, sem Docker, e recusa pacote com arquivo a mais, a menos ou alterado.
 
@@ -123,7 +126,8 @@ def criar(destino: Path, com_observabilidade: bool) -> int:
     manifesto = {
         "formato": FORMATO, "criado_em": datetime.now(timezone.utc).isoformat(timespec="seconds"), "docker_origem": versao,
         "imagens": imagens, "com_observabilidade": com_observabilidade,
-        "instalar": ["sh instalar-offline.sh . /opt/autospdf", "cd /opt/autospdf && sh scripts/gerar-segredos.sh",
+        "instalar": ["confira o pacote com a soma recebida por outro caminho antes de executar qualquer arquivo dele "
+                     "(docs/instalacao.md, seção 2)", comando_de_instalacao("<soma>", "/opt/autospdf"), "cd /opt/autospdf && sh scripts/gerar-segredos.sh",
                      "docker compose up -d --no-build --pull never",
                      "conferência: docs/instalacao.md, seção 2, Instalação sem internet (verificar_implantacao.py com a própria imagem da plataforma)"],
     }
@@ -132,7 +136,25 @@ def criar(destino: Path, com_observabilidade: bool) -> int:
     r = conferir(destino)
     total = sum(f.stat().st_size for f in destino.rglob("*") if f.is_file())
     print(f"pacote pronto em {destino}: {len(imagens)} imagens, {total / 2**20:.0f} MiB; conferência {'ok' if r == 0 else 'FALHOU'}")
+    if r == 0:
+        soma = soma_do_pacote(destino)
+        print(f"""
+soma do pacote: {soma}
+Entregue essa soma a quem vai instalar por outro caminho (telefone, mensagem, papel), nunca junto do pacote.
+Na máquina sem internet, com o pacote copiado para o disco dela e dentro da pasta dele:
+  {comando_de_instalacao(soma, "/opt/autospdf")}""")
     return r
+
+
+def soma_do_pacote(pacote: Path) -> str:
+    """O SHA-256 do SHA256SUMS: uma soma só, que vale por todas."""
+    return sha256(pacote / "SHA256SUMS")
+
+
+def comando_de_instalacao(soma: str, destino: str) -> str:
+    """Confere o pacote com as ferramentas da máquina e só então executa o instalador, que também vem nele."""
+    return (f'echo "{soma}  SHA256SUMS" | sha256sum -c - && sha256sum -c SHA256SUMS >/dev/null '
+            f'&& sh instalar-offline.sh . {destino} "{soma}"')
 
 
 def digest_salvo(arquivo: Path) -> str | None:
@@ -156,16 +178,23 @@ def escrever_lista_imagens(pacote: Path, imagens: list[dict]) -> None:
 
 def escrever_somas(pacote: Path) -> None:
     linhas = [f"{sha256(f)}  {f.relative_to(pacote).as_posix()}\n" for f in sorted(pacote.rglob("*"))
-              if f.is_file() and f.name != "SHA256SUMS"]
+              if f.is_file() and f != pacote / "SHA256SUMS"]
     (pacote / "SHA256SUMS").write_text("".join(linhas), encoding="utf-8", newline="\n")
 
 
-def conferir(pacote: Path) -> int:
-    """0 se o pacote está íntegro; senão imprime os problemas e devolve 2."""
-    problemas: list[str] = []
+def conferir(pacote: Path, soma: str | None = None) -> int:
+    """0 se o pacote está íntegro (e, com `soma`, se é o que foi montado); senão imprime os problemas e devolve 2."""
+    problemas = [f"ligação simbólica ou arquivo especial: {f.relative_to(pacote).as_posix()}" for f in sorted(pacote.rglob("*"))
+                 if f.is_symlink() or not (f.is_file() or f.is_dir())]
+    if problemas:
+        print("\n".join(f"erro: {p}" for p in problemas), file=sys.stderr)
+        return 2
     somas_arq = pacote / "SHA256SUMS"
     if not somas_arq.is_file():
         print("erro: SHA256SUMS ausente", file=sys.stderr)
+        return 2
+    if soma is not None and soma.strip().lower() != soma_do_pacote(pacote):
+        print("erro: este não é o pacote que foi montado: a soma recebida não confere", file=sys.stderr)
         return 2
     somas: dict[str, str] = {}
     for n, linha in enumerate(somas_arq.read_text(encoding="utf-8").splitlines(), 1):
@@ -174,7 +203,7 @@ def conferir(pacote: Path) -> int:
             problemas.append(f"linha {n} do SHA256SUMS inválida")
             continue
         somas[m.group(2)] = m.group(1)
-    presentes = {f.relative_to(pacote).as_posix() for f in pacote.rglob("*") if f.is_file() and f.name != "SHA256SUMS"}
+    presentes = {f.relative_to(pacote).as_posix() for f in pacote.rglob("*") if f.is_file() and f != pacote / "SHA256SUMS"}
     problemas += [f"arquivo fora da lista de somas: {a}" for a in sorted(presentes - set(somas))]
     problemas += [f"arquivo ausente: {a}" for a in sorted(set(somas) - presentes)]
     problemas += [f"soma não confere: {a}" for a in sorted(presentes & set(somas)) if sha256(pacote / a) != somas[a]]
@@ -203,6 +232,8 @@ def conferir(pacote: Path) -> int:
         print(f"erro: {p}", file=sys.stderr)
     if not problemas:
         print(f"pacote íntegro: {len(somas)} arquivos conferidos")
+        if soma is None:
+            print(f"soma do pacote: {soma_do_pacote(pacote)} (compare com a que foi mostrada na montagem)")
     return 2 if problemas else 0
 
 
@@ -214,10 +245,11 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--com-observabilidade", action="store_true", help="inclui Prometheus, Grafana e Jaeger (opcionais)")
     v = sub.add_parser("conferir")
     v.add_argument("pacote", type=Path)
+    v.add_argument("--soma", help="a soma mostrada no fim da montagem, recebida por outro caminho")
     args = ap.parse_args(argv)
     if args.cmd == "criar":
         return criar(args.destino.resolve(), args.com_observabilidade)
-    return conferir(args.pacote.resolve())
+    return conferir(args.pacote.resolve(), args.soma)
 
 
 if __name__ == "__main__":

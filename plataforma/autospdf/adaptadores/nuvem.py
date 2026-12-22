@@ -218,14 +218,17 @@ class _Api:
         raise ErroNuvem("falha_nuvem", "O provedor não concluiu a operação.", s)
 
     @staticmethod
-    def _ler(r: httpx.Response, maximo: int, codigo: str = "resultado_excessivo") -> bytes:
+    def _ler(r: httpx.Response, maximo: int, codigo: str = "resultado_excessivo", saida=None) -> bytes:
+        """`saida`: arquivo que recebe o conteúdo conforme ele chega (memoria.EnvioTemporario), em vez de devolvê-lo."""
         partes, total = [], 0
+        if saida is not None:
+            saida.reiniciar()   # o pedido pode ser repetido com um acesso renovado
         for bloco in r.iter_bytes():
             total += len(bloco)
             if total > maximo:
                 raise ErroNuvem(codigo, "O arquivo excede o tamanho máximo permitido." if codigo == "arquivo_grande"
                                 else "O provedor devolveu uma resposta grande demais.")
-            partes.append(bloco)
+            partes.append(bloco) if saida is None else saida.write(bloco)
         return b"".join(partes)
 
     def _rede(self, func):
@@ -250,12 +253,12 @@ class _Api:
             return dados
         return self._rede(pedir)
 
-    def _baixar(self, cliente: httpx.Client, url: str, max_bytes: int) -> bytes:
+    def _baixar(self, cliente: httpx.Client, url: str, max_bytes: int, saida) -> None:
         def pedir():
             with cliente.stream("GET", url) as r:
                 self._conferir(r)
-                return self._ler(r, max_bytes, "arquivo_grande")
-        return self._rede(pedir)
+                self._ler(r, max_bytes, "arquivo_grande", saida)
+        self._rede(pedir)
 
     @staticmethod
     def _ordenar(itens: list[dict]) -> list[dict]:
@@ -326,7 +329,7 @@ class Google(_Api):
                 "tamanho": int(tamanho) if isinstance(tamanho, str) and tamanho.isdigit() else None,
                 "modificado": _texto(f.get("modifiedTime"), 40), "importavel": pdf or nativo, "converter": nativo}
 
-    def baixar(self, unidade: str | None, arquivo: str, max_bytes: int) -> tuple[str, bytes]:
+    def baixar(self, unidade: str | None, arquivo: str, max_bytes: int, saida) -> str:
         validar_id(unidade, "google")
         arquivo = validar_id(arquivo, "google", opcional=False)
         meta = self._json("GET", f"{self.API}/drive/v3/files/{arquivo}", params={"fields": "id,name,mimeType,size", "supportsAllDrives": "true"})
@@ -341,7 +344,8 @@ class Google(_Api):
         else:
             url = f"{self.API}/drive/v3/files/{arquivo}?{urlencode({'alt': 'media', 'supportsAllDrives': 'true'})}"
             nome = item["nome"]
-        return nome, self._baixar(self._c, url, max_bytes)
+        self._baixar(self._c, url, max_bytes, saida)
+        return nome
 
     def enviar(self, unidade: str | None, pasta: str | None, nome: str, dados: bytes) -> dict:
         unidade, pasta = validar_id(unidade, "google"), validar_id(pasta, "google")
@@ -444,7 +448,7 @@ class Microsoft(_Api):
             raise ErroNuvem("nuvem_resposta_invalida", "O provedor indicou um endereço fora dos domínios permitidos.")
         return url
 
-    def baixar(self, unidade: str | None, arquivo: str, max_bytes: int) -> tuple[str, bytes]:
+    def baixar(self, unidade: str | None, arquivo: str, max_bytes: int, saida) -> str:
         unidade = validar_id(unidade, "microsoft")
         arquivo = validar_id(arquivo, "microsoft", opcional=False)
         base = f"{self.API}{self._base(unidade)}/items/{quote(arquivo, safe='!')}"
@@ -459,13 +463,13 @@ class Microsoft(_Api):
         def pedir():
             with self._c.stream("GET", url) as r:
                 if r.status_code in (301, 302, 303, 307, 308):
-                    return self._permitido(r.headers.get("location", "")), None
+                    return self._permitido(r.headers.get("location", ""))
                 self._conferir(r)
-                return None, self._ler(r, max_bytes, "arquivo_grande")
-        destino, dados = self._rede(pedir)
+                self._ler(r, max_bytes, "arquivo_grande", saida)
+        destino = self._rede(pedir)
         if destino is not None:
-            dados = self._baixar(self._livre, destino, max_bytes)
-        return nome, dados
+            self._baixar(self._livre, destino, max_bytes, saida)
+        return nome
 
     def enviar(self, unidade: str | None, pasta: str | None, nome: str, dados: bytes) -> dict:
         unidade, pasta = validar_id(unidade, "microsoft"), validar_id(pasta, "microsoft")

@@ -58,19 +58,26 @@ python3 scripts/pacote_offline.py criar --com-observabilidade    # inclui Promet
 python3 scripts/pacote_offline.py conferir build/pacote-offline  # somas, arquivos a mais ou a menos, segredos, digests
 ```
 
+No fim, o `criar` mostra a **soma do pacote** (64 caracteres), que é o SHA-256 do arquivo `SHA256SUMS`. Entregue-a a quem vai instalar **por outro caminho** (telefone, mensagem, papel), nunca na mesma mídia. As somas que vão dentro do pacote só provam que ele chegou inteiro: quem trocasse o pacote no caminho as refaria. A soma do pacote é o que prova que ele é o que você montou.
+
 O script recusa montar o pacote se uma imagem de terceiros não estiver fixada por digest, se a imagem local não tiver o digest esperado ou se a etiqueta local (por exemplo, `caddy:2.10-alpine`) apontar para outro digest; nesse caso, rode `docker pull` com a referência do `.env.example` e `docker tag` para a etiqueta. As imagens são salvas pela etiqueta e sem `--platform`, para que o `docker load` no servidor reproduza o mesmo digest; a conferência confere isso em cada arquivo salvo. Exige o Docker com o armazenamento de imagens do containerd (padrão do Docker Desktop e do Docker Engine 29), porque só nele o identificador da imagem é o digest que o `docker load` reproduz no destino.
 
 **No servidor sem internet** (Docker Engine 29+ com o mesmo armazenamento; `sh`, `sha256sum` e o Docker bastam):
 
 ```sh
-sh /midia/pacote-offline/instalar-offline.sh /midia/pacote-offline /opt/autospdf
+COPIA=$(mktemp -d /var/tmp/autospdf.XXXXXX)                      # pasta nova, em que só esta conta escreve
+cp -R /midia/pacote-offline/. "$COPIA" && cd "$COPIA"            # confere e instala a cópia local, não a mídia
+SOMA=                                                            # os 64 caracteres recebidos de quem montou o pacote
+echo "$SOMA  SHA256SUMS" | sha256sum -c - && sha256sum -c SHA256SUMS >/dev/null && sh instalar-offline.sh . /opt/autospdf "$SOMA"
 cd /opt/autospdf
 ./scripts/gerar-segredos.sh
 cp .env.example .env                                             # ajuste domínio, porta, caminhos, limites
 docker compose up -d --no-build --pull never
 ```
 
-O instalador confere as somas de todos os arquivos (e que não sobrou nenhum fora da lista) antes de carregar qualquer imagem, carrega as imagens e confere que cada uma ficou com o digest do manifesto; em qualquer divergência para sem copiar nada. O `--no-build --pull never` garante que o Compose não tente buscar nada na rede.
+A terceira linha confere o pacote com as ferramentas do próprio servidor antes de executar qualquer arquivo dele, porque o instalador também vem no pacote. Se aparecer erro nela, não instale: fale com quem montou o pacote.
+
+O instalador não roda sem a soma. Ele a confere de novo, recusa ligações simbólicas e confere as somas de todos os arquivos (e que não sobrou nenhum fora da lista) antes de carregar qualquer imagem, carrega as imagens e confere que cada uma ficou com o digest do manifesto; em qualquer divergência para sem copiar nada. O `--no-build --pull never` garante que o Compose não tente buscar nada na rede.
 
 Para conferir a instalação sem instalar Python no servidor, use a própria imagem da plataforma, que já tem o que o `verificar_implantacao.py` precisa:
 
@@ -125,6 +132,8 @@ Por fim, confira o isolamento entre os contêineres (portas, privilégios, limit
     --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt --recriar
 ```
 
+Para ver como a máquina se comporta com muitos arquivos de 90 MB e logins ao mesmo tempo, use `scripts/verificar_carga.py` com os mesmos parâmetros (sem `--recriar`). Rode só numa instalação de teste: ela fica ocupada por alguns minutos, e o script cria uma conta e arquivos grandes.
+
 ## 4. Operação
 
 | Tarefa | Comando |
@@ -133,7 +142,7 @@ Por fim, confira o isolamento entre os contêineres (portas, privilégios, limit
 | Parar / subir | `docker compose stop` / `docker compose up -d` |
 | Atualizar | Ajuste `upstream.lock` (depois de testar), `./scripts/obter-upstream.sh`, `docker compose up -d --build` |
 | Mais capacidade | Aumente `AUTOSPDF_TRABALHADORES` ou rode `docker compose up -d --scale trabalhador=2` |
-| Limites de uso | `AUTOSPDF_MAX_TRABALHOS_ABERTOS` (trabalhos por pessoa, 300) e `AUTOSPDF_MAX_ENTRADAS_MB` (soma dos arquivos de um trabalho, 300). Ao aumentar o segundo, aumente também `AUTOSPDF_MEMORIA_TRABALHADOR`. Os demais estão em [`arquitetura.md`](arquitetura.md), seção 5 |
+| Limites de uso | `AUTOSPDF_MAX_TRABALHOS_ABERTOS` (trabalhos por pessoa, 300) e `AUTOSPDF_MAX_ENTRADAS_MB` (soma dos arquivos de um trabalho, 300). Ao aumentar o segundo, aumente também `AUTOSPDF_MEMORIA_TRABALHADOR`. `AUTOSPDF_MEMORIA_DOCUMENTOS_MB` (400) é quanto de documento a plataforma mantém na memória ao mesmo tempo: ao aumentar esse valor ou `AUTOSPDF_MAX_UPLOAD_MB`, aumente também `AUTOSPDF_MEMORIA_PLATAFORMA`. `AUTOSPDF_DISCO_TEMPORARIO_MB` (4096) limita os envios em andamento e as cópias temporárias, que ficam cifrados no volume `dados`. Sem lugar, o pedido espera alguns segundos e depois responde "O servidor está ocupado com outros arquivos". Os demais estão em [`arquitetura.md`](arquitetura.md), seção 5 |
 | Backup | `docker compose exec plataforma autospdf backup --destino /backups/copia-AAAAMMDD` (ver seção 4.1) |
 | Restaurar | `docker compose exec plataforma autospdf restaurar --origem /backups/copia-AAAAMMDD` numa instalação vazia (seção 4.1) |
 | Exportar auditoria | `GET /api/v1/auditoria/exportar?formato=jsonl` ou `csv` (administrador), com `hash` e `hash_anterior` para conferência externa. Para conferir os hashes, use `jsonl`: no `csv`, textos que uma planilha leria como fórmula começam com um apóstrofo |
@@ -141,7 +150,7 @@ Por fim, confira o isolamento entre os contêineres (portas, privilégios, limit
 
 ### 4.1 Backup e restauração
 
-- **O que entra:** o banco inteiro (menos as sessões), copiado num instantâneo consistente, mais os objetos ainda cifrados, lidos de onde estiverem (volume `dados` ou S3, seção 4.10). Um `manifesto.json` traz o SHA-256 de cada arquivo.
+- **O que entra:** o banco inteiro (menos as sessões e outros registros de vida curta, como logins em andamento), copiado num instantâneo consistente, mais os objetos ainda cifrados, lidos de onde estiverem (volume `dados` ou S3, seção 4.10). Um `manifesto.json` traz o SHA-256 de cada arquivo.
 - **O que não entra:** o **chaveiro**. Sem ele a cópia é ilegível. Guarde-o à parte, em outro disco ou cofre: `docker compose cp plataforma:/chaves/chaves.json ./chaveiro-AAAAMMDD.json`, e proteja esse arquivo.
 - **Onde fica:** no volume `backups` (`AUTOSPDF_VOLUME_BACKUPS`). Leve as cópias para fora do servidor (`docker compose cp plataforma:/backups/... .`).
 - **Restaurar:**
@@ -261,7 +270,15 @@ read -rsp 'PIN do token: ' P && printf %s "$P" > segredos/token_pin.txt; unset P
 docker compose -f compose.yaml -f compose.token.yaml up -d
 ```
 
-**6. Na plataforma.** Administração → **Token A3** mostra a situação e os certificados. Cadastre o que tem chave, com a conta do **titular**. Depois, só o titular autoriza e revoga pessoas, em Conta → Certificados. Quem está autorizado usa a ferramenta **Assinar com o token do servidor**; a ferramenta não existe para chaves de API, MCP nem automações. Cada uso fica na auditoria com quem pediu e em nome de quem.
+**6. Na plataforma.** Administração → **Token A3** mostra a situação e os certificados. Cadastre o que tem chave, com a conta do **titular**. O cadastro só vale depois que o titular entra com a conta dele, compara os dados em Conta → Certificados e **confirma**. Depois, só ele autoriza e revoga pessoas, na mesma tela. Quem está autorizado usa a ferramenta **Assinar com o token do servidor**; a ferramenta não existe para chaves de API, MCP nem automações. Cada uso fica na auditoria com quem pediu e em nome de quem.
+
+Quando quem cadastra é o próprio titular, ou quando o certificado já foi de outra conta, a tela não basta: Administração → Token A3 mostra o comando, e quem opera o servidor confere com o titular e o executa:
+
+```sh
+docker compose exec plataforma autospdf confirmar-token --certificado <impressão SHA-256> --titular '<e-mail da conta>'
+```
+
+**Ao atualizar de uma versão anterior:** os certificados já cadastrados voltam a ficar pendentes, e ninguém assina com o token até a confirmação. As autorizações dadas pelo titular continuam e voltam a valer com ela.
 
 **No dia a dia:**
 
@@ -377,7 +394,8 @@ O assistente não guarda conversas. A auditoria registra só metadados: document
 **Limites** (variáveis no `.env.example`):
 
 - `AUTOSPDF_IA_MAX_CARACTERES` (padrão 60.000): acima disso, a tela pede um intervalo de páginas e sugere intervalos que cabem; nada é cortado em silêncio;
-- `AUTOSPDF_IA_TIMEOUT_S` (padrão 180 s);
+- `AUTOSPDF_IA_TIMEOUT_S` (padrão 180 s, para a resposta começar e, depois, para ela terminar);
+- `AUTOSPDF_IA_MAX_RESPOSTA_BYTES` (padrão 1 MiB; de 64 KiB a 16 MiB): uma resposta maior é interrompida e descartada, e quem pediu recebe um aviso. O pedido vai sem compressão, e uma resposta comprimida é recusada. Um servidor local que comprima sempre precisa ter isso desligado;
 - `AUTOSPDF_IA_SIMULTANEAS` (padrão 2 no servidor, e uma por pessoa de cada vez).
 
 PDF digitalizado sem texto precisa passar antes pelo OCR.
@@ -441,7 +459,7 @@ Desligados numa instalação nova. O provedor de identidade do escritório (Entr
 - `AUTOSPDF_SSO_CRIAR_CONTAS=true` cria a conta no primeiro login, sempre com o papel usuário e sem senha. `AUTOSPDF_SSO_DOMINIOS=escritorio.com.br` limita os e-mails aceitos na primeira ligação.
 - `AUTOSPDF_SSO_EXCLUSIVO=true`: a senha passa a valer só para contas de administração (acesso de emergência, se o provedor cair). A tela de entrada recolhe o formulário de senha.
 - A senha provisória que a pessoa ainda não trocou é descartada na primeira entrada pelo login único.
-- Em Administração → Usuários, a coluna **Acesso** mostra como cada conta entra, e **Desfazer login único** desliga a conta do provedor, por exemplo quando a pessoa errada foi ligada.
+- Em Administração → Usuários, a coluna **Acesso** mostra como cada conta entra, e **Desfazer login único** desliga a conta do provedor, por exemplo quando a pessoa errada foi ligada. Como outra pessoa pode ter usado a conta, isso também encerra as sessões e revoga chaves de API, tokens SCIM, links externos, nuvens ligadas e autorizações para assinar com o token A3; o certificado A3 confirmado pela tela desde a ligação volta a esperar o operador do servidor. A tela mostra o que saiu e quantos compartilhamentos internos há para conferir.
 
 **SCIM 2.0 (o provedor cria, altera e desativa contas e equipes)**
 

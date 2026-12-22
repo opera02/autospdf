@@ -1,0 +1,50 @@
+{
+  "quando": "20261222T064623Z",
+  "url": "https://localhost:9643",
+  "etapas": [
+    {
+      "etapa": "12 downloads de 90 MB ao mesmo tempo chegam inteiros",
+      "ok": false,
+      "resultados": {
+        "incompleto (502)": 12
+      }
+    },
+    {
+      "etapa": "miniaturas ao mesmo tempo: servidas ou com pedido para tentar de novo",
+      "ok": false,
+      "resultados": {
+        "502": 12
+      }
+    },
+    {
+      "etapa": "6 envios de 90 MB ao mesmo tempo: aceitos ou com pedido para tentar de novo",
+      "ok": false,
+      "resultados": {
+        "RemoteProtocolError": 6
+      }
+    },
+    {
+      "etapa": "60 logins errados ao mesmo tempo: recusados sem derrubar",
+      "ok": false,
+      "resultados": {
+        "502": 60
+      }
+    },
+    {
+      "etapa": "a plataforma respondeu o tempo todo",
+      "ok": false,
+      "falhas": [
+        502,
+        502,
+        502
+      ],
+      "pior_espera_s": 2.9
+    },
+    {
+      "etapa": "execução sem exceção",
+      "ok": false,
+      "erro": "HTTPStatusError: Server error '502 Bad Gateway' for url 'https://localhost:9643/api/v1/sessao'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/502"
+    }
+  ],
+  "resultado": "falha"
+}

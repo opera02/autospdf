@@ -2,7 +2,9 @@
 do assinador de verdade (autospdf/assinador.py) e a conferência pelo validador do núcleo.
 
 Regras conferidas:
-- a administração da instalação vê o token e cadastra cada certificado numa organização, com o titular;
+- a administração da instalação vê o token e propõe o titular de cada certificado, numa organização;
+- a proposta só vale depois que o titular confirma na conta dele; quem propõe a si mesmo, ou leva para outra conta um
+  certificado que já foi de alguém, depende de quem opera o servidor (`autospdf confirmar-token`);
 - só o titular autoriza outras contas (da mesma organização) a assinar em nome dele, e pode revogar;
 - assinar exige sessão na interface (nem chave de API, nem MCP); quem não é titular nem autorizado recebe 404, com
   registro na auditoria;
@@ -15,12 +17,16 @@ from __future__ import annotations
 
 import hashlib
 import threading
+import uuid
+from pathlib import Path
 
+import psycopg
 import pytest
 from cryptography.hazmat.primitives import serialization
 from fastapi.testclient import TestClient
 
-from autospdf import assinador, catalogo, sinteticos
+from autospdf import assinador, catalogo, db, sinteticos, token_a3
+from conftest import Usuario
 from token_simulado import BibliotecaSimulada, TokenSimulado, gerar_certificado
 
 PIN = "pin-token-teste"
@@ -66,10 +72,41 @@ def cadastrado(admin, contas, token_hw, assinador_no_ar):
     """Certificado do token cadastrado na organização principal, com a Ana como titular."""
     r = admin.post("/api/v1/admin/token/certificados", json={"sha256": _sha(token_hw["cert"]), "titular_id": contas["ana"].id,
                                                              "apelido": "Token do escritório"})
-    if r.status_code == 409:  # já cadastrado por um teste anterior deste módulo
-        return next(c for c in admin.get("/api/v1/admin/token").json()["cadastrados"] if c["sha256"] == _sha(token_hw["cert"]))
+    assert r.status_code in (201, 409), r.text   # 409: já cadastrado por um teste anterior deste módulo
+    cad = next(c for c in admin.get("/api/v1/admin/token").json()["cadastrados"] if c["sha256"] == _sha(token_hw["cert"]))
+    if not cad["confirmado"]:
+        assert _confirmar(contas["ana"], cad).status_code == 200
+    return cad
+
+
+def _confirmar(u, cad, sha=None):
+    return u.post(f"/api/v1/token/certificados/{cad['id']}/confirmar", json={"sha256": sha or cad["sha256"]})
+
+
+@pytest.fixture()
+def outro_certificado(token_hw, assinador_no_ar):
+    """Mais um certificado com chave no token, só para um teste."""
+    cert, chave = gerar_certificado("Bruno Teste")
+    token_hw["token"].objetos.append((cert, chave, b"\x0a"))
+    assinador_no_ar["servidor"].fechar()   # relê os objetos do token
+    yield cert
+    token_hw["token"].objetos.pop()
+    assinador_no_ar["servidor"].fechar()
+
+
+def _propor(admin, cert, titular_id) -> dict:
+    r = admin.post("/api/v1/admin/token/certificados", json={"sha256": _sha(cert), "titular_id": str(titular_id), "apelido": "Proposta"})
     assert r.status_code == 201, r.text
     return r.json()
+
+
+def _tirar(admin, cad) -> None:
+    assert admin.delete(f"/api/v1/admin/token/certificados/{cad['id']}").status_code == 200
+
+
+def _da_conta(u) -> tuple[list[str], list[str]]:
+    v = u.get("/api/v1/token/certificados").json()
+    return [c["id"] for c in v["certificados"]], [c["id"] for c in v["pendentes"]]
 
 
 def _doc(u, nome="Contrato para o token.pdf"):
@@ -122,12 +159,166 @@ def test_administracao_ve_o_token_e_cadastra_com_titular(admin, contas, token_hw
     assert r.status_code == 201, r.text
     cad = r.json()
     assert cad["titular"] == "Ana Teste" and cad["titular_conta"]["id"] == ana.id and cad["autorizados"] == []
+    assert cad["confirmado"] is False and cad["exige_operador"] is False
     assert admin.post("/api/v1/admin/token/certificados", json={"sha256": _sha(token_hw["cert"]), "titular_id": ana.id}).status_code == 409
     v = admin.get("/api/v1/admin/token").json()
     assert next(x for x in v["assinador"]["certificados"] if x["sha256"] == _sha(token_hw["cert"]))["cadastrado_id"] == cad["id"]
     with estado.banco.conexao() as cx:
         acoes = {r["acao"] for r in cx.execute("SELECT acao FROM auditoria WHERE objeto_id::text = %s", (cad["id"],)).fetchall()}
     assert "token.cadastrar" in acoes
+
+
+def test_cadastro_so_vale_depois_que_o_titular_confirma(admin, contas, outro_certificado, executor, estado, assinador_no_ar):
+    bruno, carla = contas["bruno"], contas["carla"]
+    cad = _propor(admin, outro_certificado, bruno.id)
+    cid = cad["id"]
+    try:
+        assert _da_conta(bruno)[1] == [cid] and cid not in _da_conta(bruno)[0] and cid not in sum(_da_conta(carla), [])
+        pendente = bruno.get("/api/v1/token/certificados").json()["pendentes"][0]
+        assert pendente["titular"] == "Bruno Teste" and pendente["sha256"] == _sha(outro_certificado)
+        assert pendente["numero_serie"] == format(outro_certificado.serial_number, "x")
+        # enquanto não confirma, nem o titular assina ou autoriza alguém
+        d = _doc(bruno, "Antes de confirmar.pdf")
+        r, _ = bruno.operar("assinar_token", [d["versao_atual"]["id"]], None, certificado_token=cid)
+        assert r.status_code == 409 and r.json()["erro"]["codigo"] == "certificado_pendente", r.text
+        r = bruno.post(f"/api/v1/token/certificados/{cid}/autorizacoes", json={"usuario_id": carla.id})
+        assert r.status_code == 409 and r.json()["erro"]["codigo"] == "certificado_pendente", r.text
+        # uma autorização que já existia (cadastro de antes desta regra) também não vale
+        with estado.banco.conexao() as c:
+            c.execute("""INSERT INTO token_autorizacoes (id, certificado_id, usuario_id, concedido_por)
+                         VALUES (gen_random_uuid(), %s, %s, %s)""", (cid, carla.id, bruno.id))
+        assert cid not in _da_conta(carla)[0]
+        dc = _doc(carla, "Autorização antiga.pdf")
+        r, _ = carla.operar("assinar_token", [dc["versao_atual"]["id"]], None, certificado_token=cid)
+        assert r.status_code == 404
+        # só o titular confirma, com o login dele e conferindo o certificado
+        for outro in (admin, carla):
+            antes = _negados(estado, outro.id, "token.confirmar")
+            assert _confirmar(outro, cad).status_code == 404 and _negados(estado, outro.id, "token.confirmar") == antes + 1
+        chave = bruno.post("/api/v1/chaves-api", json={"nome": "tok", "escopos": ["arquivos:ler"]}).json()["chave"]
+        r = TestClient(bruno.c.app).post(f"/api/v1/token/certificados/{cid}/confirmar", headers={"Authorization": "Bearer " + chave},
+                                         json={"sha256": cad["sha256"]})
+        assert r.status_code == 403
+        r = _confirmar(bruno, cad, "0" * 64)
+        assert r.status_code == 422 and r.json()["erro"]["codigo"] == "certificado_diferente"
+        r = _confirmar(bruno, cad)
+        assert r.status_code == 200 and r.json()["confirmado"] is True, r.text
+        assert [a["id"] for a in r.json()["autorizados"]] == [carla.id]
+        assert _confirmar(bruno, cad).status_code == 409
+        assert _da_conta(bruno) == ([cid], []) and _da_conta(carla)[0].count(cid) == 1
+        r, t = bruno.operar("assinar_token", [d["versao_atual"]["id"]], executor, certificado_token=cid)
+        assert r.status_code == 202 and t["estado"] == "concluido", t.get("erro")
+        with estado.banco.conexao() as c:
+            a = c.execute("SELECT * FROM auditoria WHERE acao = 'token.confirmar' AND resultado = 'sucesso' AND objeto_id::text = %s", (cid,)).fetchall()
+        assert [str(x["ator_id"]) for x in a] == [bruno.id]
+    finally:
+        _tirar(admin, cad)
+
+
+def test_administracao_nao_fica_com_o_certificado_de_outra_pessoa(admin, contas, outro_certificado, estado, config, monkeypatch, capsys):
+    """O ataque do relatório: quem administra tira o certificado do titular e o cadastra em nome de outra conta que controla."""
+    from autospdf import __main__ as cli
+    monkeypatch.setattr("autospdf.config.carregar", lambda: config)
+    bruno, carla, sha = contas["bruno"], contas["carla"], _sha(outro_certificado)
+    # em nome próprio, a administração não confirma sozinha, nem se o código errar
+    cad = _propor(admin, outro_certificado, admin.id)
+    assert cad["exige_operador"] is True
+    r = _confirmar(admin, cad)
+    assert r.status_code == 409 and r.json()["erro"]["codigo"] == "confirmacao_do_operador", r.text
+    assert "autospdf confirmar-token" in r.json()["erro"]["mensagem"]
+    for valores in ("confirmado_por = titular_id", "confirmado_por = titular_id, exige_operador = false"):
+        with pytest.raises(psycopg.errors.CheckViolation), estado.banco.conexao() as c:
+            c.execute(f"UPDATE token_certificados SET confirmado_em = now(), confirmado_via = 'titular', {valores} WHERE id = %s", (cad["id"],))
+    assert _da_conta(admin)[1] == [cad["id"]]
+    _tirar(admin, cad)
+    # uma proposta errada, ainda não confirmada, pode ser refeita sem o operador
+    cad = _propor(admin, outro_certificado, bruno.id)
+    assert cad["exige_operador"] is False and _confirmar(bruno, cad).status_code == 200
+    _tirar(admin, cad)
+    # depois de confirmado para o Bruno, levar para outra conta depende do operador do servidor
+    cad = _propor(admin, outro_certificado, carla.id)
+    assert cad["exige_operador"] is True and _confirmar(carla, cad).status_code == 409
+    assert cli.main(["confirmar-token", "--certificado", sha, "--titular", "bruno@teste.local"]) == 3   # não é o titular proposto
+    assert cli.main(["confirmar-token", "--certificado", "f" * 64, "--titular", "carla@teste.local"]) == 3
+    assert _da_conta(carla)[0].count(cad["id"]) == 0
+    capsys.readouterr()
+    assert cli.main(["confirmar-token", "--certificado", sha.upper(), "--titular", "Carla@teste.local"]) == 0
+    assert "Bruno Teste" in capsys.readouterr().out and cad["id"] in _da_conta(carla)[0]
+    with estado.banco.conexao() as c:
+        a = c.execute("SELECT * FROM auditoria WHERE acao = 'token.confirmar' AND canal = 'cli' AND objeto_id::text = %s", (cad["id"],)).fetchall()
+        assert len(a) == 1 and a[0]["detalhe"]["titular_id"] == carla.id
+    assert cli.main(["confirmar-token", "--certificado", sha, "--titular", "carla@teste.local"]) == 3   # já confirmado
+    _tirar(admin, cad)
+    # de volta para quem já tinha confirmado: basta a confirmação da própria pessoa, a menos que outra a tenha tido depois
+    cad = _propor(admin, outro_certificado, bruno.id)
+    assert cad["exige_operador"] is True
+    _tirar(admin, cad)
+
+
+def test_comando_do_operador_nao_leva_nada_para_o_shell(app, admin, outro_certificado, estado):
+    """O comando é copiado da tela para o terminal do servidor, e quem administra escolhe o e-mail da conta."""
+    import shlex
+    email = "a;{curl,fora.example};$(id)`id`'x@teste.local"
+    r = admin.post("/api/v1/usuarios", json={"nome": "Isca", "email": email})
+    assert r.status_code == 201, r.text
+    with estado.banco.conexao() as c:
+        c.execute("UPDATE token_certificados SET removido_em = now() WHERE sha256 = %s AND removido_em IS NULL", (_sha(outro_certificado),))
+    cad = _propor(admin, outro_certificado, r.json()["id"])
+    try:
+        assert "comando_do_operador" not in cad   # só aparece quando é o operador quem confirma
+        with estado.banco.conexao() as c:
+            c.execute("UPDATE token_certificados SET exige_operador = true WHERE id = %s", (cad["id"],))
+        cad = next(x for x in admin.get("/api/v1/admin/token").json()["cadastrados"] if x["id"] == cad["id"])
+        assert shlex.split(cad["comando_do_operador"]) == ["docker", "compose", "exec", "plataforma", "autospdf", "confirmar-token",
+                                                           "--certificado", cad["sha256"], "--titular", email]
+        isca = Usuario(app, email, r.json()["senha_inicial"])
+        m = _confirmar(isca, cad).json()["erro"]["mensagem"]
+        assert m.endswith(cad["comando_do_operador"])
+        assert "comando_do_operador" not in isca.get("/api/v1/token/certificados").json()["pendentes"][0]
+    finally:
+        _tirar(admin, cad)
+    js = (Path(token_a3.__file__).parent / "web" / "paineis.js").read_text(encoding="utf-8")
+    assert "confirmar-token" not in js, "o comando vem pronto do servidor, que sabe protegê-lo"
+
+
+def test_atualizacao_reconhece_certificado_que_ja_foi_de_outra_conta(url_banco):
+    """Antes desta regra, o certificado foi usado por uma conta e depois passou para outra: quem confirma é o operador."""
+    from importlib import resources
+    nome, atual = "autospdf_mig_" + uuid.uuid4().hex[:8], url_banco.split("?")[0].rsplit("/", 1)[1]
+    base, url = url_banco.replace(f"/{atual}", "/postgres", 1), url_banco.replace(f"/{atual}", f"/{nome}", 1)
+    arquivos = sorted((f for f in resources.files("autospdf.migracoes").iterdir() if f.name.endswith(".sql")), key=lambda f: f.name)
+    with psycopg.connect(base, autocommit=True) as c:
+        c.execute(f'CREATE DATABASE "{nome}"')
+    try:
+        with psycopg.connect(url, autocommit=True) as c:
+            c.execute("CREATE TABLE esquema_migracoes (versao text PRIMARY KEY, aplicada_em timestamptz NOT NULL DEFAULT now())")
+            for a in arquivos:
+                if a.name < "022":
+                    c.execute(a.read_text(encoding="utf-8"))
+                    c.execute("INSERT INTO esquema_migracoes (versao) VALUES (%s)", (a.name.removesuffix(".sql"),))
+            org = c.execute("SELECT id FROM organizacoes WHERE principal").fetchone()[0]
+            adm, vera, bia = (c.execute("INSERT INTO usuarios (id, email, nome, papel, organizacao_id) VALUES (gen_random_uuid(), %s, 'x', 'usuario', %s) RETURNING id",
+                                        (f"{n}@teste.local", org)).fetchone()[0] for n in ("adm", "vera", "bia"))
+
+            def cadastro(apelido, titular, sha, usado=False, removido=False, por=adm):
+                c.execute("""INSERT INTO token_certificados (id, organizacao_id, titular_id, apelido, titular, emissor, numero_serie, valido_de,
+                                                             valido_ate, sha256, algoritmo, certificado_der, cadastrado_por, usado_em, removido_em)
+                             VALUES (gen_random_uuid(), %s, %s, %s, 'x', 'x', '1', now(), now(), %s, 'RSA', '', %s,
+                                     CASE WHEN %s THEN now() END, CASE WHEN %s THEN now() END)""",
+                          (org, titular, apelido, sha, por, usado, removido))
+
+            cadastro("usado por outra", vera, "a" * 64, usado=True, removido=True)
+            cadastro("passou para outra", bia, "a" * 64)
+            cadastro("proposta que ninguém usou", vera, "b" * 64, removido=True)
+            cadastro("primeira conta", bia, "b" * 64, usado=True)
+            cadastro("em nome próprio", adm, "c" * 64)
+        db.migrar(url)
+        with psycopg.connect(url) as c:
+            assert dict(c.execute("SELECT apelido, exige_operador FROM token_certificados WHERE removido_em IS NULL").fetchall()) == {
+                "passou para outra": True, "primeira conta": False, "em nome próprio": True}
+    finally:
+        with psycopg.connect(base, autocommit=True) as c:
+            c.execute(f'DROP DATABASE IF EXISTS "{nome}" WITH (FORCE)')
 
 
 def test_so_o_titular_autoriza_e_revoga(contas, cadastrado, estado):
@@ -249,6 +440,7 @@ def test_titular_de_outra_organizacao_nao_e_aceito(admin, app, token_hw, assinad
         r = admin.post("/api/v1/admin/token/certificados", json={"sha256": _sha(c2), "titular_id": chefe.id})
         assert r.status_code == 201, r.text
         cid = r.json()["id"]
+        assert _confirmar(chefe, r.json()).status_code == 200
         # o titular da outra organização não autoriza conta da organização principal (404 e, no banco, o gatilho)
         principal = admin.get("/api/v1/eu").json()["id"]
         assert chefe.post(f"/api/v1/token/certificados/{cid}/autorizacoes", json={"usuario_id": principal}).status_code == 404

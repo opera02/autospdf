@@ -55,6 +55,8 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - N7 O cadastro e o SCIM respondem que um e-mail já existe na instalação. Reason: o e-mail é único por desenho. Source: `docs/arquitetura.md`, ADR 62.
 - N8 O código de um PDF muda os campos daquele mesmo PDF depois que a pessoa aceitou os riscos. Reason: é o que ela pediu; o alcance fora dos campos interessa. Source: `docs/arquitetura.md`, ADR 71.
 
+- N9 A administração que redefine a senha de alguém, ou cria uma conta em nome da pessoa, confirma por ela um certificado A3 nunca confirmado antes. Reason: limite conhecido, registrado na auditoria. Source: `docs/arquitetura.md`, ADR 74.
+
 ## Validation
 - V1 O achado diz quem envia a requisição ou o arquivo, a rota ou o leitor que o recebe e o caminho até o dano, com arquivo e linha.
 - V2 Negação de serviço conta quando um pedido de P1, P2 ou P5, ou poucos pedidos de P3, atinge as outras pessoas apesar dos limites de memória, tempo e tamanho.
@@ -72,6 +74,9 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
   - I4 Rotas de conta, certificado e token A3 só aceitam sessão web, nunca chave de API. Enforced: `plataforma/autospdf/app.py` `so_sessao`.
   - I5 Administração só alcança a própria organização. Enforced: `plataforma/autospdf/app.py` `_conta_da_organizacao`, `_equipe_da_organizacao`.
   - I21 Sem credencial válida, só 1 MB do corpo é lido. Enforced: `plataforma/autospdf/limites.py` `LimiteDeCorpo`.
+  - I28 Conferir senha tem limite de cálculos ao mesmo tempo, não ocupa conexão do banco e responde no mesmo tempo com ou sem a conta. Enforced: `plataforma/autospdf/contas.py` `VagasSenha`, `plataforma/autospdf/app.py` `_com_vaga`.
+  - I29 Abrir e encerrar acesso de uma conta passam pela mesma trava, e o que foi conferido antes dela é conferido de novo, inclusive para gravar uma credencial nova. Enforced: `plataforma/autospdf/contas.py` `travar`, `acesso_vigente`, `encerrar_acessos`, `plataforma/autospdf/nuvens.py` `concluir`.
+  - I30 Documento acima de 1 MB só fica inteiro na memória com reserva; download e miniatura não o carregam, o envio espera em disco, e o núcleo recebe um tanto por vez. Enforced: `plataforma/autospdf/memoria.py` `Orcamento`, `Fila`, `compose.yaml` `AUTOSPDF_DIR_ENVIOS`, `plataforma/autospdf/armazenamento.py` `Conteudo`.
 - sinks: consultas SQL, leitura de objetos decifrados, criação de trabalhos
 
 ### S2 Regras de negócio dos documentos
@@ -88,6 +93,7 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - input: respostas OIDC e SAML, corpo e filtros SCIM
 - invariants:
   - I8 Fluxo, asserção e bilhete de SSO são de uso único e presos ao navegador que começou. Enforced: `plataforma/autospdf/sso.py` `consumir_fluxo`, `registrar_assercao`, `consumir_bilhete`.
+  - I31 Desfazer o login único revoga também tokens SCIM, links externos, nuvens ligadas, autorizações do token A3 e confirmações dele feitas pela tela desde a ligação. Enforced: `plataforma/autospdf/contas.py` `encerrar_acessos_comprometidos`.
   - I9 O SCIM não vê, altera nem cria contas de administração. Enforced: `plataforma/autospdf/scim.py`.
 
 ### S4 Armazenamento, cópia e servidores
@@ -111,7 +117,7 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - reached by: P3, P4, P5
 - input: parâmetros e bytes autorizados; respostas do núcleo e do PdfCraft
 - invariants:
-  - I13 A autorização é conferida de novo na execução, com os escopos da chave que pediu o trabalho. Enforced: `plataforma/autospdf/trabalhos.py` `_quem_pediu`.
+  - I13 A autorização é conferida de novo na execução, com os escopos e o prazo da chave que pediu o trabalho. Enforced: `plataforma/autospdf/trabalhos.py` `_quem_pediu`.
   - I22 Todo trabalho tem duração máxima, e ninguém ocupa a fila sozinho. Enforced: `plataforma/autospdf/trabalhos.py` `prazo_total`, `conferir_fila`, `reivindicar`.
   - I14 A verificação de tarjas falha fechada e vale só para o SHA-256 daquela versão. Enforced: `plataforma/autospdf/trabalhos.py`, `plataforma/autospdf/servicos.py` `verificacao_vigente`.
 
@@ -130,6 +136,7 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - input: resumo a assinar, certificado escolhido
 - invariants:
   - I16 Só o titular autoriza pessoas, e a autorização é conferida de novo na execução. Enforced: `plataforma/autospdf/token_a3.py` `para_usar`, `do_titular`.
+  - I32 O certificado só vale depois da confirmação do titular; se quem cadastra é o titular ou o certificado já foi de outra conta, a confirmação é do operador (P9). Enforced: `plataforma/autospdf/token_a3.py` `cadastrar`, `confirmar`, `para_usar`.
   - I17 Um PIN recusado não é tentado de novo. Enforced: `plataforma/autospdf/assinador.py` `_pin_ja_recusado`.
 
 ### S9 Serviços externos, IA e métricas
@@ -139,13 +146,15 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - invariants:
   - I18 O envio para fora vem desligado e exige a confirmação de quem usa. Enforced: `plataforma/autospdf/nuvens.py` `exportar_ligado`, `plataforma/autospdf/app.py`.
   - I19 Uma proposta da IA só roda depois de confirmada e revalidada. Enforced: `plataforma/autospdf/ia.py` `revalidar`, `abrir_passos`.
+  - I33 O corpo da resposta do modelo é lido até um tamanho e um prazo totais, sem compressão. Enforced: `plataforma/autospdf/adaptadores/modelo.py` `_limitar_resposta`.
 
 ### S10 Implantação e instalação
 - paths: `compose*.yaml`, `implantacao/**`, `nucleo/Dockerfile`, `plataforma/Dockerfile`, `scripts/gerar-segredos.sh`, `scripts/obter-upstream.sh`, `scripts/instalar-offline.sh`, `scripts/pacote_offline.py`, `plataforma/autospdf/config.py`, `plataforma/autospdf/__main__.py`
-- reached by: P1, P9
-- input: variáveis, imagens, fontes baixadas
+- reached by: P1, P9; quem alcança a mídia do pacote sem internet
+- input: variáveis, imagens, fontes baixadas, pacote de instalação
 - invariants:
   - I20 Só o proxy publica porta; núcleo, verificador e assinador ficam em redes internas. Enforced: `compose.yaml` `networks`.
+  - I34 O instalador sem internet só roda com a soma do pacote recebida por outro caminho, e o guia o confere antes de executar. Enforced: `scripts/instalar-offline.sh`, `docs/instalacao.md`, seção 2.
 
 ### S11 Coletor de páginas da web (opcional)
 - paths: `plataforma/autospdf/coletor.py`, `plataforma/autospdf/folhas_estilo.py`, `compose.pagina-web.yaml`

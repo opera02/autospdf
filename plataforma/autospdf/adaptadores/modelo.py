@@ -16,6 +16,7 @@ import ipaddress
 import json
 import logging
 import socket
+import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -87,6 +88,49 @@ def chamar(cfg, pedido: Pedido, *, transporte: httpx.BaseTransport | None = None
     return dados
 
 
+# ------------------------------------------------------------------ tamanho e tempo da resposta
+SEM_COMPRESSAO = {"Accept-Encoding": "identity"}   # comprimida, uma resposta pequena poderia crescer muito ao ser aberta
+
+
+def _limitar_resposta(cfg, fluxo: type, erro: type[ErroModelo]) -> Callable:
+    """Gancho de resposta do cliente HTTP: o corpo para de ser lido em `ia_max_resposta_bytes` e em `ia_timeout_s` no total (o
+    prazo do cliente vale só entre um pedaço e outro). Serve ao httpx e ao httpx2, que o SDK da Anthropic usa: `fluxo` é o
+    SyncByteStream de cada um. Vale também para o corpo das respostas de erro."""
+    maximo = cfg.ia_max_resposta_bytes
+
+    def excesso() -> ErroModelo:
+        log.warning("resposta do modelo acima de %s bytes", maximo)
+        return erro("resposta_excessiva", "O modelo devolveu uma resposta grande demais, e ela foi descartada. Tente com menos páginas.")
+
+    class Limitado(fluxo):
+        def __init__(self, origem) -> None:
+            self._origem = origem
+
+        def __iter__(self):
+            total, fim = 0, time.monotonic() + cfg.ia_timeout_s
+            for bloco in self._origem:
+                total += len(bloco)
+                if total > maximo:
+                    raise excesso()
+                if time.monotonic() > fim:
+                    raise erro("tempo_excedido", "O modelo demorou demais para responder. Tente com menos páginas.", 504)
+                yield bloco
+
+        def close(self) -> None:
+            self._origem.close()
+
+    def gancho(resposta) -> None:
+        if resposta.headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
+            log.warning("resposta do modelo comprimida sem ter sido pedida")
+            raise erro("resposta_invalida", "O modelo devolveu uma resposta fora do formato combinado. Tente de novo.")
+        declarado = resposta.headers.get("content-length", "")
+        if declarado.isdigit() and int(declarado) > maximo:
+            raise excesso()
+        resposta.stream = Limitado(resposta.stream)
+
+    return gancho
+
+
 # ------------------------------------------------------------------ modelo local
 def _endereco_aceito(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
@@ -122,9 +166,10 @@ def _local(cfg, pedido: Pedido, transporte, resolver) -> str:
         "messages": [{"role": "system", "content": pedido.sistema}, {"role": "user", "content": pedido.usuario}],
         "response_format": {"type": "json_schema", "json_schema": {"name": pedido.tarefa, "strict": True, "schema": pedido.esquema}},
     }
-    cabecalhos = {"Authorization": f"Bearer {cfg.ia_chave}"} if cfg.ia_chave else {}
+    cabecalhos = {**SEM_COMPRESSAO, **({"Authorization": f"Bearer {cfg.ia_chave}"} if cfg.ia_chave else {})}
     try:
-        with httpx.Client(transport=transporte, timeout=cfg.ia_timeout_s, follow_redirects=False, trust_env=False) as cli:
+        with httpx.Client(transport=transporte, timeout=cfg.ia_timeout_s, follow_redirects=False, trust_env=False,
+                          event_hooks={"response": [_limitar_resposta(cfg, httpx.SyncByteStream, ErroModelo)]}) as cli:
             r = cli.post(str(url).rstrip("/") + "/chat/completions", json=corpo, headers=cabecalhos)
     except httpx.TimeoutException:
         raise ErroModelo("tempo_excedido", "O modelo demorou demais para responder. Tente com menos páginas.", 504) from None
@@ -152,9 +197,15 @@ def _local(cfg, pedido: Pedido, transporte, resolver) -> str:
 # ------------------------------------------------------------------ Anthropic (SDK oficial)
 def _anthropic(cfg, pedido: Pedido, http_client) -> str:
     import anthropic  # só quando o provedor externo está configurado
+    import httpx2
 
-    cliente = anthropic.Anthropic(api_key=cfg.ia_chave, timeout=float(cfg.ia_timeout_s), max_retries=1,
-                                  **({"http_client": http_client} if http_client is not None else {}))
+    class ErroNoSDK(ErroModelo, anthropic.AnthropicError):
+        """O SDK repassa os erros da própria família sem embrulhar e sem tentar de novo."""
+
+    http = http_client or anthropic.DefaultHttpxClient(timeout=float(cfg.ia_timeout_s))
+    http.event_hooks = {"response": [_limitar_resposta(cfg, httpx2.SyncByteStream, ErroNoSDK)]}
+    cliente = anthropic.Anthropic(api_key=cfg.ia_chave, timeout=float(cfg.ia_timeout_s), max_retries=1, http_client=http,
+                                  default_headers=SEM_COMPRESSAO)
     try:
         resp = cliente.beta.messages.create(
             model=nome_modelo(cfg), max_tokens=16000, system=pedido.sistema,
@@ -174,6 +225,9 @@ def _anthropic(cfg, pedido: Pedido, http_client) -> str:
     except anthropic.APIStatusError as e:
         log.warning("provedor externo respondeu HTTP %s", e.status_code)
         raise ErroModelo("modelo_erro", "O provedor externo respondeu com erro.", 502) from None
+    finally:
+        if http_client is None:
+            cliente.close()
     if resp.stop_reason == "refusal":
         raise ErroModelo("modelo_recusou", "O modelo se recusou a responder a este pedido.", 422)
     if resp.stop_reason == "max_tokens":

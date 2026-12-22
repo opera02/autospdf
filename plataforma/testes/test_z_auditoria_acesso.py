@@ -114,6 +114,40 @@ def test_chave_revogada_com_trabalho_na_fila(app, admin, executor):
     assert len(u.get(f"/api/v1/arquivos/{d['id']}").json()["versoes"]) == 1
 
 
+def test_chave_expirada_com_trabalho_na_fila(app, admin, executor, estado):
+    u = _conta(app, admin, "expira")
+    d = _doc(u)
+    kid, h = _chave(u, "arquivos:ler", "arquivos:escrever", "operacoes:executar")
+    r = TestClient(app).post("/api/v1/operacoes/girar", headers=h, json={"entradas": [d["versao_atual"]["id"]], "parametros": {}})
+    assert r.status_code == 202, r.text
+    with estado.banco.conexao() as c:
+        c.execute("UPDATE chaves_api SET expira_em = now() - interval '1 second' WHERE id::text = %s", (kid,))
+    executor.executar_pendentes()
+    t = u.get(f"/api/v1/trabalhos/{r.json()['id']}").json()
+    assert t["estado"] == "falhou" and t["erro"]["codigo"] == "acesso_revogado", t
+    assert len(u.get(f"/api/v1/arquivos/{d['id']}").json()["versoes"]) == 1
+
+
+def test_chave_expirada_durante_o_processamento_nao_publica(app, admin, executor, estado, monkeypatch):
+    u = _conta(app, admin, "expira-meio")
+    d = _doc(u)
+    kid, h = _chave(u, "arquivos:ler", "arquivos:escrever", "operacoes:executar")
+    r = TestClient(app).post("/api/v1/operacoes/girar", headers=h, json={"entradas": [d["versao_atual"]["id"]], "parametros": {}})
+    assert r.status_code == 202, r.text
+    original = executor._passo
+
+    def expira_no_meio(*a, **kw):
+        saida = original(*a, **kw)
+        with estado.banco.conexao() as c:
+            c.execute("UPDATE chaves_api SET expira_em = now() - interval '1 second' WHERE id::text = %s", (kid,))
+        return saida
+    monkeypatch.setattr(executor, "_passo", expira_no_meio)
+    executor.executar_pendentes()
+    t = u.get(f"/api/v1/trabalhos/{r.json()['id']}").json()
+    assert t["estado"] == "falhou" and t["erro"]["codigo"] == "acesso_revogado", t
+    assert len(u.get(f"/api/v1/arquivos/{d['id']}").json()["versoes"]) == 1
+
+
 def test_editor_rebaixado_durante_o_processamento_nao_publica_versao(app, admin, executor, monkeypatch):
     dona, editor = _conta(app, admin, "dona"), _conta(app, admin, "editor")
     d = _doc(dona)

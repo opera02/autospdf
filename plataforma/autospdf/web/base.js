@@ -444,7 +444,12 @@ export function urlImagem(caminho) {
   const p = new Promise((resolver, rejeitar) => {
     fila.push(async () => {
       try {
-        const r = await fetch(caminho, { credentials: "same-origin" });
+        let r = await fetch(caminho, { credentials: "same-origin" });
+        // servidor ocupado com arquivos grandes: tenta de novo algumas vezes antes de mostrar "Imagem indisponível"
+        for (let vez = 0; r.status === 503 && vez < 3; vez++) {
+          await new Promise((ok) => setTimeout(ok, 1000 * Math.min(Number(r.headers.get("Retry-After")) || 5, 30)));
+          r = await fetch(caminho, { credentials: "same-origin" });
+        }
         if (!r.ok) { const e = new Error("miniatura indisponível"); e.status = r.status; throw e; }
         resolver(URL.createObjectURL(await r.blob()));
       } catch (e) { cacheImagens.delete(caminho); rejeitar(e); }

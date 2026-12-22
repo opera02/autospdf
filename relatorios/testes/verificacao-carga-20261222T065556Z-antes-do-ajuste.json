@@ -1,0 +1,55 @@
+{
+  "quando": "20261222T065556Z",
+  "url": "https://localhost:9643",
+  "etapas": [
+    {
+      "etapa": "12 downloads de 90 MB ao mesmo tempo chegam inteiros",
+      "ok": true,
+      "resultados": {
+        "inteiro": 12
+      }
+    },
+    {
+      "etapa": "miniaturas ao mesmo tempo: servidas ou com pedido para tentar de novo",
+      "ok": false,
+      "resultados": {
+        "503": 12
+      }
+    },
+    {
+      "etapa": "6 envios de 90 MB ao mesmo tempo: aceitos ou com pedido para tentar de novo",
+      "ok": false,
+      "resultados": {
+        "RemoteProtocolError": 1,
+        "400": 2,
+        "201": 3
+      }
+    },
+    {
+      "etapa": "60 logins errados ao mesmo tempo: recusados sem derrubar",
+      "ok": true,
+      "resultados": {
+        "503": 50,
+        "401": 10
+      }
+    },
+    {
+      "etapa": "a plataforma respondeu o tempo todo",
+      "ok": true,
+      "falhas": [],
+      "pior_espera_s": 3.0
+    },
+    {
+      "etapa": "depois da carga, a pessoa entra normalmente",
+      "ok": true
+    },
+    {
+      "etapa": "o contêiner não caiu nem perdeu processo por falta de memória",
+      "ok": true,
+      "partida": "2026-12-22T06:52:22.364767308Z",
+      "reinicios": 0,
+      "mortes_por_memoria": 0
+    }
+  ],
+  "resultado": "falha"
+}

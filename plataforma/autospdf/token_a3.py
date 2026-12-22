@@ -5,7 +5,8 @@ assinador (autospdf/assinador.py), que é o único programa que abre o token. O 
 conferido pelo validador do núcleo antes de virar versão nova.
 
 Quem pode assinar: o titular do certificado e as contas da mesma organização que ele autorizou. A administração da
-instalação cadastra cada certificado do token numa organização, com o titular; não autoriza ninguém em nome dele.
+instalação propõe o titular de cada certificado do token, numa organização; a proposta só vale depois de confirmada pelo
+titular, com o login dele (ADR 74), e a administração não autoriza ninguém em nome dele.
 A plataforma não afirma validade jurídica nem conformidade com a ICP-Brasil.
 """
 
@@ -14,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import shlex
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -123,9 +125,15 @@ def publico(c, r: dict, *, papel: str | None = None, com_autorizados: bool = Fal
          "algoritmo": r["algoritmo"], "expirado": r["valido_ate"] < agora, "ainda_nao_valido": r["valido_de"] > agora,
          "titular_conta": {"id": str(titular["id"]), "nome": titular["nome"]} if titular else None,
          "criado_em": r["criado_em"].isoformat(), "usado_em": r["usado_em"].isoformat() if r["usado_em"] else None,
-         "organizacao_id": str(r["organizacao_id"])}
+         "organizacao_id": str(r["organizacao_id"]), "numero_serie": r["numero_serie"],
+         "confirmado": r["confirmado_em"] is not None, "confirmado_em": r["confirmado_em"].isoformat() if r["confirmado_em"] else None,
+         "exige_operador": r["exige_operador"]}
     if papel:
         v["papel"] = papel
+    elif titular:   # tela da administração, que mostra o comando do operador
+        v["titular_conta"]["email"] = titular["email"]
+        if r["exige_operador"] and r["confirmado_em"] is None:
+            v["comando_do_operador"] = comando_do_operador(r["sha256"], titular["email"])
     if com_autorizados:
         v["autorizados"] = [{"id": str(a["id"]), "nome": a["nome"], "concedido_em": a["concedido_em"].isoformat()}
                             for a in c.execute("""SELECT u.id, u.nome, a.concedido_em FROM token_autorizacoes a
@@ -137,17 +145,34 @@ def publico(c, r: dict, *, papel: str | None = None, com_autorizados: bool = Fal
 
 # ---------------------------------------------------------------------- cadastro e autorizações
 def cadastrar(c, *, der: bytes, outros: list[bytes], titular: dict, apelido: str, por: uuid.UUID) -> dict:
+    """Proposta de titular, ainda sem efeito. A confirmação fica com o operador do servidor quando quem propõe é o próprio
+    titular ou quando o certificado já foi confirmado (ou usado, antes dessa regra) por outra conta."""
     d = descrever(der)
+    de_outra = c.execute("""SELECT 1 FROM token_certificados WHERE sha256 = %s AND titular_id <> %s
+                               AND (confirmado_em IS NOT NULL OR usado_em IS NOT NULL) LIMIT 1""", (d["sha256"], titular["id"])).fetchone()
     r = c.execute("""INSERT INTO token_certificados (id, organizacao_id, titular_id, apelido, titular, emissor, numero_serie,
-                       valido_de, valido_ate, sha256, algoritmo, certificado_der, cadeia_der, cadastrado_por)
-                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *""",
+                       valido_de, valido_ate, sha256, algoritmo, certificado_der, cadeia_der, cadastrado_por, exige_operador)
+                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *""",
                   (uuid.uuid4(), titular["organizacao_id"], titular["id"], (apelido or "").strip()[:120] or d["titular"][:120],
                    d["titular"], d["emissor"], d["numero_serie"], d["valido_de"], d["valido_ate"], d["sha256"], d["algoritmo"],
-                   der, cadeia(der, outros), por)).fetchone()
+                   der, cadeia(der, outros), por, titular["id"] == por or de_outra is not None)).fetchone()
     return r
 
 
+def confirmar(c, r: dict, *, por: uuid.UUID | None) -> dict:
+    """`por`: a conta do titular, ou None quando quem confirma é o operador do servidor, pela linha de comando."""
+    return c.execute("""UPDATE token_certificados SET confirmado_em = now(), confirmado_por = %s, confirmado_via = %s
+                         WHERE id = %s AND confirmado_em IS NULL RETURNING *""",
+                     (por, "titular" if por else "operador", r["id"])).fetchone()
+
+
+def comando_do_operador(sha256: str, email: str) -> str:
+    """Para copiar e colar no terminal do servidor. O e-mail vai protegido: quem o escolhe é a administração, não o operador."""
+    return f"docker compose exec plataforma autospdf confirmar-token --certificado {sha256} --titular {shlex.quote(email)}"
+
+
 def do_titular(c, usuario_id, certificado_id: str, *, travar: bool = False) -> dict | None:
+    """O certificado desta conta, confirmado ou não: quem chama confere `confirmado_em`."""
     return c.execute("SELECT * FROM token_certificados WHERE id::text = %s AND titular_id = %s AND removido_em IS NULL"
                      + (" FOR UPDATE" if travar else ""), (certificado_id, usuario_id)).fetchone()
 
@@ -156,7 +181,7 @@ def para_usar(c, usuario_id, certificado_id: str) -> tuple[dict, str] | None:
     """(certificado, papel) se a conta é titular ou está autorizada; senão None (a API responde 404)."""
     # O titular precisa estar ativo: quem saiu do escritório não continua assinando pela mão de quem autorizou.
     r = c.execute("""SELECT t.* FROM token_certificados t JOIN usuarios u ON u.id = t.titular_id AND u.ativo
-                      WHERE t.id::text = %s AND t.removido_em IS NULL""", (certificado_id,)).fetchone()
+                      WHERE t.id::text = %s AND t.removido_em IS NULL AND t.confirmado_em IS NOT NULL""", (certificado_id,)).fetchone()
     if r is None:
         return None
     if r["titular_id"] == usuario_id:
@@ -169,11 +194,17 @@ def para_usar(c, usuario_id, certificado_id: str) -> tuple[dict, str] | None:
 def visiveis(c, usuario_id) -> list[tuple[dict, str]]:
     rs = c.execute("""SELECT t.*, CASE WHEN t.titular_id = %(u)s THEN 'titular' ELSE 'autorizado' END AS papel
                         FROM token_certificados t JOIN usuarios u ON u.id = t.titular_id AND u.ativo
-                       WHERE t.removido_em IS NULL
+                       WHERE t.removido_em IS NULL AND t.confirmado_em IS NOT NULL
                          AND (t.titular_id = %(u)s OR EXISTS (SELECT 1 FROM token_autorizacoes a WHERE a.certificado_id = t.id
                                                                AND a.usuario_id = %(u)s AND a.revogado_em IS NULL))
                        ORDER BY t.apelido""", {"u": usuario_id}).fetchall()
     return [(r, r["papel"]) for r in rs]
+
+
+def pendentes(c, usuario_id) -> list[dict]:
+    """Propostas em nome desta conta que ainda esperam confirmação."""
+    return c.execute("""SELECT * FROM token_certificados WHERE titular_id = %s AND removido_em IS NULL AND confirmado_em IS NULL
+                         ORDER BY criado_em""", (usuario_id,)).fetchall()
 
 
 def autorizar(c, r: dict, usuario_id, por) -> dict:

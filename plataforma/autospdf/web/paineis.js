@@ -376,15 +376,15 @@ function cartaoTokenDaConta() {
   const carregar = async () => {
     let r, dir = { usuarios: [] };
     try { r = await api("GET", "/api/v1/token/certificados"); } catch (e) { corpo.replaceChildren(el("p", { class: "erro", texto: e.message })); return; }
-    const certs = r.certificados || [];
-    if (!certs.length) {
+    const certs = r.certificados || [], pendentes = r.pendentes || [];
+    if (!certs.length && !pendentes.length) {
       corpo.replaceChildren(el("p", { class: "ajuda", texto: r.disponivel
         ? "Nenhum certificado do token do servidor está em seu nome ou liberado para você."
         : "Este servidor não tem token A3 ligado." }));
       return;
     }
     if (certs.some((c) => c.papel === "titular")) { try { dir = await api("GET", "/api/v1/diretorio"); } catch { /* lista de pessoas indisponível */ } }
-    corpo.replaceChildren(el("p", { class: "ajuda", texto: r.aviso }));
+    corpo.replaceChildren(el("p", { class: "ajuda", texto: r.aviso }), ...pendentes.map((c) => cartaoTokenPendente(c, carregar)));
     for (const c of certs) {
       const dl = el("dl", { class: "lista-dados" });
       for (const [k, v] of [["Titular", c.titular], ["Emissor", c.emissor], ["Validade", `até ${quando(c.valido_ate)}`], ["Último uso", c.usado_em ? quando(c.usado_em) : "Nunca usado"]])
@@ -424,6 +424,30 @@ function cartaoTokenDaConta() {
   };
   carregar();
   return cartao("Token do servidor (A3)", corpo);
+}
+
+/** Certificado que a administração cadastrou em nome desta conta: não vale nada até a pessoa conferir e confirmar (ADR 74). */
+function cartaoTokenPendente(c, carregar) {
+  const dl = el("dl", { class: "lista-dados" });
+  for (const [k, v] of [["Titular", c.titular], ["Emissor", c.emissor], ["Número de série", c.numero_serie], ["Validade", `até ${quando(c.valido_ate)}`], ["Impressão digital (SHA-256)", c.sha256]])
+    dl.append(el("dt", { texto: k }), el("dd", { texto: v }));
+  const nomes = (c.autorizados || []).map((a) => a.nome).join(", ");
+  const sec = el("section", { class: "cartao-certificado ressalva" },
+    el("div", { class: "cartao-certificado-topo" }, icone("certificado", 18), el("strong", { texto: c.apelido }), el("span", { class: "selo selo-inconclusiva", texto: "Falta confirmar" })),
+    el("p", { texto: "A administração cadastrou este certificado do token do servidor em seu nome. Ninguém assina com ele enquanto você não confirmar. Se ele não for seu, não confirme e avise a administração." }), dl);
+  if (nomes) sec.append(el("p", { class: "ajuda", texto: `Autorizações que voltam a valer com a confirmação: ${nomes}.` }));
+  if (c.exige_operador) {
+    sec.append(el("p", { class: "ajuda", texto: "Este cadastro precisa ser confirmado por quem opera o servidor, porque foi você quem o fez ou porque o certificado já esteve em nome de outra conta. Peça a confirmação, informando a impressão digital acima." }));
+    return sec;
+  }
+  sec.append(el("div", { class: "linha-botoes" }, botao("Conferir e confirmar", { icone: "check", classe: "secundario pequeno", onclick: async () => {
+    const ok = await confirmarExplicito({ titulo: "Confirmar o seu certificado",
+      mensagem: `O certificado de ${c.titular}, emitido por ${c.emissor}, passa a poder assinar pela plataforma: por você e por quem você autorizar.${nomes ? ` Já estão autorizadas: ${nomes}.` : ""}`,
+      caixa: "Este certificado é meu e concordo que ele fique em meu nome.", acao: "Confirmar" });
+    if (!ok) return;
+    try { await api("POST", `/api/v1/token/certificados/${c.id}/confirmar`, { sha256: c.sha256 }); avisar("Certificado confirmado.", "ok"); carregar(); } catch (e) { avisar(e.message, "erro"); }
+  } })));
+  return sec;
 }
 
 async function paginaChaves(barra, conteudo) {
@@ -629,12 +653,21 @@ async function paginaUsuarios(barra, conteudo) {
     try { mostrarSenha(`Senha provisória de ${u.nome}`, await api("POST", `/api/v1/usuarios/${u.id}/redefinir-senha`)); listar(); }
     catch (e) { avisar(e.message, "erro"); }
   };
+  const resumoLoginUnico = (r) => {
+    const partes = [["tokens_scim_revogados", "token SCIM revogado", "tokens SCIM revogados"], ["links_revogados", "link externo revogado", "links externos revogados"],
+      ["conexoes_removidas", "nuvem desligada", "nuvens desligadas"], ["autorizacoes_token_revogadas", "autorização do token A3 revogada", "autorizações do token A3 revogadas"],
+      ["confirmacoes_token_desfeitas", "certificado do token A3 à espera do operador do servidor", "certificados do token A3 à espera do operador do servidor"]]
+      .filter(([k]) => r[k]).map(([k, um, varios]) => `${r[k]} ${r[k] === 1 ? um : varios}`);
+    const n = r.compartilhamentos_a_conferir;
+    return "Ligação com o provedor desfeita." + (partes.length ? ` Também: ${partes.join(", ")}.` : "")
+      + (n ? ` Confira ${n === 1 ? "o compartilhamento interno que esta conta fez" : `os ${n} compartilhamentos internos que esta conta fez`} desde a ligação.` : "");
+  };
   const desfazerLoginUnico = async (u) => {
     const ok = await confirmarExplicito({ titulo: "Desfazer login único",
-      mensagem: `A ligação de ${u.nome} com o provedor de login será desfeita. As sessões abertas serão encerradas e as chaves de API da conta, revogadas. No próximo login único, a conta é ligada de novo pelo e-mail confirmado pelo provedor. Use quando a pessoa errada foi ligada ou quando o provedor mudou.`,
+      mensagem: `A ligação de ${u.nome} com o provedor de login será desfeita. Deixa de valer tudo o que a pessoa errada pode ter deixado aberto: sessões, chaves de API, tokens SCIM, links externos, nuvens e Nextcloud ligados e autorizações para assinar com o token A3 desta conta. Os compartilhamentos com pessoas do escritório continuam. No próximo login único, a conta é ligada de novo pelo e-mail confirmado pelo provedor. Use quando a pessoa errada foi ligada ou quando o provedor mudou.`,
       caixa: "Confirmo que a ligação desta conta com o provedor deve ser desfeita.", acao: "Desfazer", perigo: true });
     if (!ok) return;
-    try { await api("DELETE", `/api/v1/usuarios/${u.id}/login-unico`); avisar("Ligação com o provedor desfeita.", "ok"); listar(); }
+    try { avisar(resumoLoginUnico(await api("DELETE", `/api/v1/usuarios/${u.id}/login-unico`)), "ok"); listar(); }
     catch (e) { avisar(e.message, "erro"); }
   };
   const acesso = (u) => {
@@ -932,14 +965,19 @@ async function paginaToken(barra, conteudo) {
       const apelido = el("input", { type: "text", maxlength: "120", placeholder: "Apelido", "aria-label": "Apelido" });
       acao = el("div", { class: "linha-botoes" }, sel, apelido, botao("Cadastrar", { classe: "secundario pequeno", onclick: async () => {
         if (!sel.value) { avisar("Escolha o titular.", "erro"); return; }
-        try { await api("POST", "/api/v1/admin/token/certificados", { sha256: c.sha256, titular_id: sel.value, apelido: apelido.value.trim() }); avisar("Certificado cadastrado.", "ok"); carregar(); }
+        try { await api("POST", "/api/v1/admin/token/certificados", { sha256: c.sha256, titular_id: sel.value, apelido: apelido.value.trim() }); avisar("Certificado cadastrado. Falta a confirmação.", "ok"); carregar(); }
         catch (e) { avisar(e.message, "erro"); }
       } }));
     }
     return el("tr", {}, td(c.titular), td(c.emissor), td(quando(c.valido_ate)), td(c.algoritmo), el("td", {}, acao));
   });
+  const situacaoCad = (c) => c.confirmado ? el("span", { class: "selo selo-sem_indicios", texto: "Confirmado" })
+    : el("div", {}, el("span", { class: "selo selo-inconclusiva", texto: c.exige_operador ? "Aguarda o operador do servidor" : "Aguarda o titular" }),
+      c.exige_operador ? el("details", {}, el("summary", { texto: "Como confirmar" }),
+        el("p", { class: "ajuda", texto: "Quem tem acesso ao servidor confere de quem é o certificado e roda:" }),
+        el("code", { class: "hash", texto: c.comando_do_operador || "" })) : null);
   const linhasCad = (r.cadastrados || []).map((c) => el("tr", { class: c.no_token ? null : "inativa" },
-    td(c.apelido), el("td", {}, el("div", { texto: c.titular_conta ? c.titular_conta.nome : c.titular }), el("div", { class: "ajuda", texto: c.organizacao })), td((c.autorizados || []).map((x) => x.nome).join(", ") || "Só o titular"),
+    td(c.apelido), el("td", {}, el("div", { texto: c.titular_conta ? c.titular_conta.nome : c.titular }), el("div", { class: "ajuda", texto: c.organizacao })), el("td", {}, situacaoCad(c)), td((c.autorizados || []).map((x) => x.nome).join(", ") || "Só o titular"),
     td(c.usado_em ? quando(c.usado_em) : "Nunca"), td(c.no_token ? "Sim" : "Não"),
     el("td", {}, botao("Tirar", { classe: "fantasma pequeno perigo-texto", "aria-label": `Tirar do cadastro: ${c.apelido}`, titulo: "Tirar do cadastro", onclick: async () => {
       const ok = await confirmarExplicito({ titulo: "Tirar certificado do cadastro", perigo: true,
@@ -953,8 +991,8 @@ async function paginaToken(barra, conteudo) {
     cartao("Serviço do token", situacao, ...extra),
     cartao("Certificados no token", linhasToken.length ? tabela(["Titular", "Emissor", "Válido até", "Chave", "Cadastro"], linhasToken, { legenda: "Certificados no token" })
       : vazio("Nenhum certificado lido do token agora.", "certificado"),
-    el("p", { class: "ajuda", texto: "O titular escolhido é quem autoriza outras pessoas, em Conta → Certificados. A administração não autoriza ninguém em nome dele. Titular de outra organização: cadastre pela API (POST /api/v1/admin/token/certificados)." })),
-    cartao("Cadastrados", linhasCad.length ? tabela(["Apelido", "Titular", "Autorizados", "Último uso", "No token", ""], linhasCad, { legenda: "Certificados cadastrados" })
+    el("p", { class: "ajuda", texto: "O cadastro é uma proposta: só vale depois que o titular confere e confirma, em Conta → Certificados. É ele quem autoriza outras pessoas; a administração não autoriza ninguém em nome dele. Se o titular for você, ou se o certificado já esteve em nome de outra conta, a confirmação é de quem opera o servidor. Titular de outra organização: cadastre pela API (POST /api/v1/admin/token/certificados)." })),
+    cartao("Cadastrados", linhasCad.length ? tabela(["Apelido", "Titular", "Situação", "Autorizados", "Último uso", "No token", ""], linhasCad, { legenda: "Certificados cadastrados" })
       : vazio("Nenhum certificado cadastrado.", "certificado")));
 }
 

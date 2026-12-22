@@ -32,12 +32,17 @@ FORMATO = "autospdf-backup/1"
 TABELAS = ["organizacoes", "usuarios", "equipes", "membros_equipe", "chaves_api", "configuracoes", "blobs", "documentos", "versoes",
            "derivacoes", "compartilhamentos", "verificacoes_tarja", "trabalhos", "auditoria", "conexoes_nextcloud",
            "certificados", "automacoes", "comentarios", "auditoria_exportacoes", "auditoria_ancoras", "conexoes_nuvem", "pedidos_assinatura",
-           "pedido_signatarios", "envios_celular", "envio_celular_documentos", "identidades_sso", "tokens_scim"]
+           "pedido_signatarios", "envios_celular", "envio_celular_documentos", "identidades_sso", "tokens_scim",
+           "token_certificados", "token_autorizacoes"]
+# Fora da cópia: sessões e o que dura minutos ou descreve os servidores no ar.
+FORA_DA_COPIA = {"sessoes", "autorizacoes_nuvem", "ia_propostas", "fluxos_sso", "bilhetes_sso", "assercoes_sso", "falhas_senha", "nos",
+                 "conjunto", "esquema_migracoes"}
 
 
 # Tabelas criadas por migrações posteriores à primeira entrega: uma cópia antiga pode não tê-las.
 OPCIONAIS = {"organizacoes", "conexoes_nextcloud", "certificados", "automacoes", "comentarios", "auditoria_exportacoes", "auditoria_ancoras", "conexoes_nuvem",
-             "pedidos_assinatura", "pedido_signatarios", "envios_celular", "envio_celular_documentos", "identidades_sso", "tokens_scim"}
+             "pedidos_assinatura", "pedido_signatarios", "envios_celular", "envio_celular_documentos", "identidades_sso", "tokens_scim",
+             "token_certificados", "token_autorizacoes"}
 _CONSULTA_ORDENADA = {"comentarios": "(SELECT * FROM comentarios ORDER BY criado_em, id)"}
 
 

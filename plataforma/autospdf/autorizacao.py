@@ -54,6 +54,7 @@ class Principal:
     deve_trocar_senha: bool = False  # senha provisória: só pode consultar a conta e trocar a senha
     organizacao_id: uuid.UUID | None = None   # organização da conta (ADR 62)
     org_principal: bool = False               # a conta é da organização principal
+    sessao_id: uuid.UUID | None = None        # sessão que autenticou o pedido (contas.acesso_vigente)
 
     @property
     def admin(self) -> bool:
@@ -185,8 +186,9 @@ def versao_para_leitura(conexao, p: Principal, versao_id: uuid.UUID | str, acao:
 def principal_do_usuario(conexao, usuario_id: uuid.UUID, canal: str = "automacao", *, escopos: list[str] | None = None,
                          chave_id: uuid.UUID | None = None) -> Principal:
     """Reconstrói o principal de quem pediu um trabalho, para reconferir o acesso na execução. Com `escopos`, vale só o que
-    a credencial do pedido podia fazer; com `chave_id`, a chave precisa continuar ativa."""
-    if chave_id is not None and conexao.execute("""SELECT 1 FROM chaves_api WHERE id = %s AND usuario_id = %s AND revogada_em IS NULL""",
+    a credencial do pedido podia fazer; com `chave_id`, a chave precisa continuar ativa e dentro do prazo."""
+    if chave_id is not None and conexao.execute("""SELECT 1 FROM chaves_api WHERE id = %s AND usuario_id = %s AND revogada_em IS NULL
+                                                    AND (expira_em IS NULL OR expira_em > now())""",
                                                 (chave_id, usuario_id)).fetchone() is None:
         raise NaoEncontrado("trabalho.executar", "chave_api", chave_id, "chave_revogada")
     u = conexao.execute("""SELECT u.id, u.papel, u.ativo, u.nome, u.organizacao_id, o.principal AS org_principal

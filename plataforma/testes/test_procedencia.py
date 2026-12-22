@@ -87,6 +87,16 @@ def test_compose_isola_nucleo_e_verificador():
         assert d.get("mem_limit") and d.get("pids_limit"), f"{nome} sem limite de memória ou de processos"
 
 
+def test_envios_esperam_no_disco_e_nao_na_memoria_do_conteiner():
+    """/tmp é tmpfs e conta no limite de memória: 6 envios de 90 MB ali enchem o contêiner (achado do teste de carga, ADR 73)."""
+    c = yaml.safe_load((RAIZ / "compose.yaml").read_text(encoding="utf-8"))
+    for nome in ("plataforma", "trabalhador"):
+        s = c["services"][nome]
+        pasta = s["environment"]["AUTOSPDF_DIR_ENVIOS"]
+        assert pasta.startswith("/dados/") and any(v.endswith(":/dados") for v in s["volumes"]), nome
+        assert not any(pasta.startswith(t.split(":")[0]) for t in s["tmpfs"]), nome
+
+
 def test_segredos_oauth_so_no_servico_que_fala_com_os_provedores():
     """Google e Microsoft: segredo do cliente em arquivo, só no serviço "plataforma", desligado por padrão."""
     import re

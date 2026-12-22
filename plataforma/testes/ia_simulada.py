@@ -153,6 +153,7 @@ class AnthropicSimulado(Comportamento):
         self.pedidos: list[dict] = []
         self.forcar: Any = None
         self.recusar = False
+        self.resposta_bruta: Any = None   # função que devolve (cabeçalhos, corpo) no lugar da resposta normal
 
     def responder(self, request):  # httpx2.Request -> httpx2.Response
         import httpx2
@@ -164,6 +165,9 @@ class AnthropicSimulado(Comportamento):
         credencial = cab.get("x-api-key") or cab.get("authorization", "").removeprefix("Bearer ")
         if credencial != self.chave:
             return httpx2.Response(401, json={"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})
+        if self.resposta_bruta is not None:
+            cabecalhos, conteudo = self.resposta_bruta()
+            return httpx2.Response(200, headers=cabecalhos, content=conteudo)
         fmt = corpo["output_config"]["format"]
         assert fmt["type"] == "json_schema"
         usuario = corpo["messages"][-1]["content"]

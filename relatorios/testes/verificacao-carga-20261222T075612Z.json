@@ -1,0 +1,69 @@
+{
+  "quando": "20261222T075612Z",
+  "url": "https://localhost:9643",
+  "etapas": [
+    {
+      "etapa": "12 downloads de 90 MB ao mesmo tempo chegam inteiros",
+      "ok": true,
+      "resultados": {
+        "inteiro": 12
+      }
+    },
+    {
+      "etapa": "miniaturas ao mesmo tempo: servidas ou com pedido para tentar de novo",
+      "ok": true,
+      "resultados": {
+        "200": 9,
+        "503": 3
+      }
+    },
+    {
+      "etapa": "6 envios de 90 MB ao mesmo tempo: aceitos ou com pedido para tentar de novo",
+      "ok": true,
+      "resultados": {
+        "503": 4,
+        "201": 2
+      }
+    },
+    {
+      "etapa": "miniaturas de arquivos grandes diferentes ao mesmo tempo aparecem todas",
+      "ok": true,
+      "resultados": {
+        "200": 4
+      }
+    },
+    {
+      "etapa": "60 logins errados ao mesmo tempo: recusados sem derrubar",
+      "ok": true,
+      "resultados": {
+        "401": 10,
+        "503": 50
+      }
+    },
+    {
+      "etapa": "a plataforma respondeu o tempo todo",
+      "ok": true,
+      "falhas": [],
+      "pior_espera_s": 2.1
+    },
+    {
+      "etapa": "depois da carga, a pessoa entra normalmente",
+      "ok": true
+    },
+    {
+      "etapa": "nem a plataforma nem o núcleo caíram ou perderam processo por falta de memória",
+      "ok": true,
+      "plataforma": {
+        "partida": "2026-12-22T07:53:06.849815887Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      },
+      "nucleo": {
+        "partida": "2026-12-22T07:52:34.447137446Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      }
+    }
+  ],
+  "resultado": "ok"
+}

@@ -23,6 +23,7 @@ import os
 import socket
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from importlib import resources
 from pathlib import Path
@@ -344,14 +345,23 @@ class No:
             log.warning("não foi possível marcar o encerramento do nó: %s", e)
 
 
-def iniciar(no: No, parar: threading.Event) -> threading.Thread:
-    """Sinal periódico numa thread; no fim, marca o nó como encerrado."""
+def iniciar(no: No, parar: threading.Event, tarefa: Callable[[bool], None] | None = None) -> threading.Thread:
+    """Sinal periódico numa thread; no fim, marca o nó como encerrado. `tarefa(fim)` roda depois de cada sinal e no fim."""
+    def depois(fim: bool):
+        try:
+            if tarefa is not None:
+                tarefa(fim)
+        except Exception as e:
+            log.warning("tarefa do sinal: %s", e)
+
     def laco():
         while not parar.wait(no.sinal_s):
             try:
                 no.sinal()
             except Exception as e:  # banco fora do ar: o /pronto já aponta; o estado anterior fica
                 log.warning("sinal do servidor sem banco: %s", e)
+            depois(False)
+        depois(True)
         no.encerrar()
 
     t = threading.Thread(target=laco, name="autospdf-sinal", daemon=True)

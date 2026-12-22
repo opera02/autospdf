@@ -140,7 +140,8 @@ class Stirling:
             raise ErroNucleo("resposta_invalida", "O núcleo devolveu um resultado que não é PDF.", tecnico=r.tipo)
         return r
 
-    def miniatura(self, dados: bytes, dpi: int = 40) -> bytes:
+    def miniatura(self, dados, dpi: int = 40) -> bytes:
+        """`dados`: o PDF em bytes ou um arquivo de leitura (armazenamento.Conteudo.arquivo), que não vai inteiro à memória."""
         r = self.chamar(
             "/api/v1/convert/pdf/img", [("documento.pdf", dados)],
             {"imageFormat": "png", "singleOrMultiple": "single", "pageNumbers": "1", "dpi": str(dpi), "colorType": "color",
@@ -151,13 +152,13 @@ class Stirling:
             raise ErroNucleo("resposta_invalida", "Não foi possível gerar a miniatura.", tecnico=r.tipo)
         return r.conteudo
 
-    def imagens_paginas(self, dados: bytes, inicio: int, fim: int, dpi: int, max_bytes: int = 64 * 1024 * 1024) -> list[bytes]:
-        """PNG de cada página de inicio a fim (inclusive), na ordem, via /api/v1/convert/pdf/img."""
+    def imagens_paginas(self, dados, inicio: int, fim: int, dpi: int, max_bytes: int = 64 * 1024 * 1024) -> list[bytes]:
+        """PNG de cada página de inicio a fim (inclusive), na ordem, via /api/v1/convert/pdf/img. `dados` como em miniatura."""
         r = self.chamar(
             "/api/v1/convert/pdf/img", [("documento.pdf", dados)],
             {"imageFormat": "png", "singleOrMultiple": "multiple", "pageNumbers": f"{inicio}-{fim}" if fim > inicio else str(inicio),
              "dpi": str(dpi), "colorType": "color", "includeAnnotations": "true"},  # carimbos, notas e campos preenchidos
-            timeout_s=120,
+            timeout_s=120, max_resposta=max_bytes,
         )
         if r.conteudo.startswith(b"\x89PNG"):
             return [r.conteudo]

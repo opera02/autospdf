@@ -48,6 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--senha-arquivo")
     q = sub.add_parser("redefinir-senha", help="gera uma senha provisória para uma conta (exibida uma vez) e encerra as sessões dela")
     q.add_argument("--email", required=True)
+    ct = sub.add_parser("confirmar-token", help="confirma o titular de um certificado do token A3 quando a tela exige o operador do "
+                        "servidor (ADR 74)")
+    ct.add_argument("--certificado", required=True, help="SHA-256 do certificado, como aparece em Administração → Token A3")
+    ct.add_argument("--titular", required=True, help="e-mail da conta que ficará como titular")
     sub.add_parser("gerar-chaves", help="cria o chaveiro de chaves mestras")
     rc = sub.add_parser("rotacionar-chave", help="nova chave mestra primária e re-embrulho das chaves de dados (em duas fases com "
                         "vários servidores: acrescenta, espera todos a terem e só então ativa)")
@@ -208,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
             if not u["ativo"]:
                 print("atenção: a conta está desativada; reative-a em Administração → Usuários")
             return 0
+        if args.cmd == "confirmar-token":
+            return _confirmar_token(banco, args)
         if args.cmd == "rotacionar-chave":
             return _rotacionar_chave(cfg, banco, args)
         if args.cmd == "copiar-objetos":
@@ -351,6 +357,25 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         banco.fechar()
     return 1
+
+
+def _confirmar_token(banco, args) -> int:
+    """Quem tem acesso ao servidor confere, fora do sistema, de quem é o certificado, e assume a confirmação."""
+    from . import auditoria, token_a3
+
+    with banco.conexao() as c:
+        r = c.execute("""SELECT t.*, u.nome AS conta FROM token_certificados t JOIN usuarios u ON u.id = t.titular_id
+                          WHERE t.sha256 = %s AND u.email = %s AND t.removido_em IS NULL FOR UPDATE OF t""",
+                      (args.certificado.strip().lower(), args.titular.strip().lower())).fetchone()
+        if r is None or r["confirmado_em"] is not None:
+            print("erro: " + ("esse certificado já está confirmado" if r else "não há cadastro pendente desse certificado para essa conta"),
+                  file=sys.stderr)
+            return 3
+        token_a3.confirmar(c, r, por=None)
+        auditoria.registrar(c, acao="token.confirmar", resultado="sucesso", canal="cli", ator_tipo="sistema", objeto_tipo="token_certificado",
+                            objeto_id=r["id"], detalhe={"certificado_sha256": r["sha256"][:16], "titular_id": str(r["titular_id"])})
+    print(f"confirmado: certificado de {r['titular']} (série {r['numero_serie']}) para a conta {r['conta']}")
+    return 0
 
 
 def _rotacionar_chave(cfg, banco, args) -> int:

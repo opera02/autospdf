@@ -79,6 +79,8 @@ def test_pdf_assinado_pela_plataforma_com_o_softhsm(app, admin, contas, executor
         cid = next(c["id"] for c in admin.get("/api/v1/admin/token").json()["cadastrados"] if c["sha256"] == sha)
         cad = next(c for c in admin.get("/api/v1/admin/token").json()["cadastrados"] if c["sha256"] == sha)
         assert cad["titular"] == "Titular Token Teste" and cad["no_token"] is True
+        if not cad["confirmado"]:
+            assert ana.post(f"/api/v1/token/certificados/{cid}/confirmar", json={"sha256": sha}).status_code == 200
         assert ana.post(f"/api/v1/token/certificados/{cid}/autorizacoes", json={"usuario_id": carla.id}).status_code in (201, 409)
         d = carla.enviar("Contrato SoftHSM.pdf", sinteticos.peticao()).json()
         r, t = carla.operar("assinar_token", [d["versao_atual"]["id"]], executor, certificado_token=cid, motivo="Teste SoftHSM")

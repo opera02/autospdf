@@ -87,6 +87,7 @@ def _servicos() -> list[dict]:
 def ensaiar(pacote: Path, manter: bool) -> int:
     pacote = pacote.resolve()
     etapa("pacote íntegro na origem (SHA256SUMS e manifesto)", pacote_offline.conferir(pacote) == 0, pacote=str(pacote.name))
+    soma = pacote_offline.soma_do_pacote(pacote)
     manifesto = json.loads((pacote / "manifesto.json").read_text(encoding="utf-8"))
     refs = [im["referencia"] for im in manifesto["imagens"]]
     img_plataforma = next(im["referencia"] for im in manifesto["imagens"] if "plataforma" in im["servicos"])
@@ -110,8 +111,11 @@ def ensaiar(pacote: Path, manter: bool) -> int:
         antes = texto(dentro("docker image ls -q | wc -l"))
         etapa("máquina isolada começa sem imagens", antes == "0", imagens=antes)
 
+        sem_soma = dentro(f"sh /pacote/instalar-offline.sh /pacote {INSTALACAO}", verificar=False)
+        etapa("instalar-offline.sh não roda sem a soma recebida por outro caminho",
+              sem_soma.returncode == 2 and texto(dentro("docker image ls -q | wc -l")) == "0", saida=texto(sem_soma)[-200:])
         # passos do guia (docs/instalacao.md, seção 2, "Instalação sem internet")
-        inst = dentro(f"sh /pacote/instalar-offline.sh /pacote {INSTALACAO}", verificar=False, tempo=1800)
+        inst = dentro(f"cd /pacote && {pacote_offline.comando_de_instalacao(soma, INSTALACAO)}", verificar=False, tempo=1800)
         carregadas = [ln.split()[-1] for ln in texto(inst).splitlines() if ln.strip().startswith("ok ")]
         etapa("instalar-offline.sh: somas conferidas, imagens carregadas com o digest do manifesto",
               inst.returncode == 0 and sorted(carregadas) == sorted(refs), carregadas=carregadas, saida=texto(inst)[-300:])

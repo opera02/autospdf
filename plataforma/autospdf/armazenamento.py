@@ -24,22 +24,28 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import io
 import json
 import logging
 import os
 import re
 import secrets
+import tempfile
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 log = logging.getLogger("autospdf.armazenamento")
 _SOBRA_CIFRA = 12 + 16   # nonce + etiqueta do GCM
+_BLOCO = 256 * 1024      # quanto do conteúdo passa pela memória de cada vez (ADR 73)
 
 
 class ErroIntegridade(Exception):
@@ -202,17 +208,27 @@ class DestinoLocal:
         return self.raiz / rel
 
     def gravar(self, rel: str, dados: bytes) -> None:
+        with self.gravando(rel) as f:
+            f.write(dados)
+
+    @contextmanager
+    def gravando(self, rel: str):
+        """Arquivo para escrever o objeto aos poucos; só aparece com o nome definitivo quando termina sem erro."""
         destino = self.caminho(rel)
         destino.parent.mkdir(parents=True, exist_ok=True)
         tmp = destino.with_suffix(".parcial")
         with open(tmp, "wb") as f:
-            f.write(dados)
+            yield f
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, destino)
 
     def ler(self, rel: str, limite: int | None = None) -> bytes:
         return self.caminho(rel).read_bytes()
+
+    def abrir(self, rel: str, limite: int, dir_temp=None):
+        """O objeto cifrado como arquivo, para ler em blocos."""
+        return open(self.caminho(rel), "rb")
 
     def existe(self, rel: str) -> bool:
         return self.caminho(rel).is_file()
@@ -247,8 +263,25 @@ class DestinoS3:
     def gravar(self, rel: str, dados: bytes) -> None:
         self.cliente.gravar(self.prefixo + rel, dados)
 
+    @contextmanager
+    def gravando(self, rel: str):
+        """O envio ao S3 leva o tamanho e o SHA-256 na assinatura do pedido: o objeto cifrado é montado antes, na memória."""
+        f = io.BytesIO()
+        yield f
+        self.gravar(rel, f.getvalue())
+
     def ler(self, rel: str, limite: int | None = None) -> bytes:
         return self.cliente.ler(self.prefixo + rel, limite=limite)
+
+    def abrir(self, rel: str, limite: int, dir_temp=None):
+        """O objeto vem para um arquivo temporário, ainda cifrado, e é lido dele em blocos."""
+        f = tempfile.TemporaryFile(dir=dir_temp)
+        try:
+            self.cliente.baixar(self.prefixo + rel, f, limite)
+        except BaseException:
+            f.close()
+            raise
+        return f
 
     def existe(self, rel: str) -> bool:
         return self.cliente.existe(self.prefixo + rel)
@@ -347,7 +380,127 @@ def criar_destino(cfg, tipo: str | None = None):
     raise ValueError(f"armazenamento desconhecido: {tipo} (use local ou s3)")
 
 
+def _cifrar(f, dek: bytes, dados: bytes, aad: bytes) -> None:
+    """nonce, conteúdo cifrado e etiqueta, como AESGCM.encrypt grava, sem uma segunda cópia do arquivo na memória."""
+    nonce = secrets.token_bytes(12)
+    cifra = Cipher(algorithms.AES(dek), modes.GCM(nonce)).encryptor()
+    cifra.authenticate_additional_data(aad)
+    f.write(nonce)
+    visao = memoryview(dados)
+    for i in range(0, len(visao), _BLOCO):
+        f.write(cifra.update(visao[i:i + _BLOCO]))
+    cifra.finalize()
+    f.write(cifra.tag)
+
+
+class Conteudo:
+    """Conteúdo de um objeto cifrado, lido em blocos (ADR 73). Quem recebe este objeto já tem a garantia de que ele confere:
+    `conferir` decifra tudo uma vez, sem entregar nada, antes de qualquer byte sair."""
+
+    def __init__(self, arquivo, dek: bytes, aad: bytes, tamanho: int, sha256: str, reserva=None) -> None:
+        self._arquivo, self._dek, self._aad, self._reserva = arquivo, dek, aad, reserva
+        self.tamanho, self.sha256 = tamanho, sha256
+
+    def blocos(self):
+        f, falta, resumo = self._arquivo, self.tamanho, hashlib.sha256()
+        f.seek(0)
+        nonce = f.read(12)
+        if len(nonce) != 12:
+            raise ErroIntegridade("conteúdo cifrado incompleto")
+        cifra = Cipher(algorithms.AES(self._dek), modes.GCM(nonce)).decryptor()
+        cifra.authenticate_additional_data(self._aad)
+        while falta:
+            bloco = f.read(min(_BLOCO, falta))
+            if not bloco:
+                raise ErroIntegridade("conteúdo cifrado incompleto")
+            falta -= len(bloco)
+            claro = cifra.update(bloco)
+            resumo.update(claro)
+            yield claro
+        etiqueta = f.read(17)
+        try:
+            if len(etiqueta) != 16:
+                raise ErroIntegridade("conteúdo cifrado não confere")
+            cifra.finalize_with_tag(etiqueta)
+        except InvalidTag as e:
+            raise ErroIntegridade("conteúdo cifrado não confere") from e
+        if resumo.hexdigest() != self.sha256:
+            raise ErroIntegridade("hash do conteúdo não confere")
+
+    def conferir(self) -> "Conteudo":
+        for _ in self.blocos():
+            pass
+        return self
+
+    def entregar(self):
+        """Os blocos para uma resposta HTTP; fecha ao terminar ou quando quem baixa desiste."""
+        try:
+            yield from self.blocos()
+        finally:
+            self.fechar()
+
+    def arquivo(self) -> "LeituraConteudo":
+        return LeituraConteudo(self)
+
+    def fechar(self) -> None:
+        self._arquivo.close()
+        reserva, self._reserva = self._reserva, None
+        if reserva is not None:
+            reserva.soltar()
+
+    def __enter__(self) -> "Conteudo":
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.fechar()
+
+    def __del__(self) -> None:   # resposta que nunca começou
+        self.fechar()
+
+
+class LeituraConteudo(io.RawIOBase):
+    """O conteúdo como arquivo só de leitura e em ordem, para mandar a outro serviço sem carregá-lo."""
+
+    def __init__(self, conteudo: Conteudo) -> None:
+        self._conteudo = conteudo
+        self._voltar()
+
+    def _voltar(self) -> None:
+        self._blocos, self._sobra, self._pos = self._conteudo.blocos(), b"", 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._pos
+
+    def seek(self, pos: int, de: int = os.SEEK_SET) -> int:
+        alvo = pos + (0 if de == os.SEEK_SET else self._pos if de == os.SEEK_CUR else self._conteudo.tamanho)
+        if alvo == 0:
+            self._voltar()
+        elif alvo == self._conteudo.tamanho:
+            self._blocos, self._sobra, self._pos = iter(()), b"", alvo
+        elif alvo != self._pos:
+            raise io.UnsupportedOperation("a leitura só volta ao início")
+        return alvo
+
+    def readinto(self, destino) -> int:
+        if not self._sobra:
+            self._sobra = memoryview(next(self._blocos, b""))
+        n = min(len(destino), len(self._sobra))
+        destino[:n] = self._sobra[:n]
+        self._sobra = self._sobra[n:]
+        self._pos += n
+        return n
+
+
 class Armazenamento:
+    dir_temp = None   # onde ficam as cópias temporárias, sempre cifradas (None: a pasta temporária do sistema)
+    disco = None      # memoria.Orcamento do disco temporário; só o processo que atende às pessoas tem um
+
     def __init__(self, destino, chaveiro: Chaveiro, destinos: dict | None = None) -> None:
         self.destino = DestinoLocal(destino) if isinstance(destino, (str, Path)) else destino
         self.chaveiro = chaveiro
@@ -356,7 +509,10 @@ class Armazenamento:
 
     @classmethod
     def da_config(cls, cfg, chaveiro: Chaveiro) -> "Armazenamento":
-        return cls(criar_destino(cfg), chaveiro, carregar_destinos(getattr(cfg, "destinos_arquivo", "")))
+        arm = cls(criar_destino(cfg), chaveiro, carregar_destinos(getattr(cfg, "destinos_arquivo", "")))
+        arm.dir_temp = cfg.dir_envios or cfg.dir_temp
+        arm.dir_temp.mkdir(parents=True, exist_ok=True)
+        return arm
 
     def no_destino(self, nome: str | None):
         d = self.destinos.get(nome or PADRAO)
@@ -409,10 +565,9 @@ class Armazenamento:
                 raise CotaExcedida(org["cota_bytes"], int(uso), len(dados))
         oid = uuid.uuid4()
         dek = AESGCM.generate_key(bit_length=256)
-        nonce = secrets.token_bytes(12)
-        cifrado = nonce + AESGCM(dek).encrypt(nonce, dados, oid.bytes)
         prefixo = prefixo_da_organizacao(org["id"], org["principal"])
-        destino.gravar(prefixo + rel_objeto(oid), cifrado)
+        with destino.gravando(prefixo + rel_objeto(oid)) as f:
+            _cifrar(f, dek, dados, oid.bytes)
         sha = hashlib.sha256(dados).hexdigest()
         kid = self.chaveiro.primaria
         conexao.execute(
@@ -424,24 +579,55 @@ class Armazenamento:
 
     _COLUNAS = "id, kek_id, dek_cifrada, sha256, tamanho, organizacao_id, chave_por_organizacao, prefixo, destino"
 
-    def ler(self, conexao, oid: uuid.UUID) -> bytes:
+    def registro(self, conexao, oid: uuid.UUID) -> dict:
+        """O que é preciso para abrir o objeto depois, já sem a conexão do banco."""
         reg = conexao.execute(f"SELECT {self._COLUNAS} FROM blobs WHERE id = %s", (oid,)).fetchone()
         if reg is None:
             raise FileNotFoundError(str(oid))
-        bruto = self.no_destino(reg["destino"]).ler(reg["prefixo"] + rel_objeto(reg["id"]), limite=reg["tamanho"] + _SOBRA_CIFRA)
-        return self._decifrar(reg, bruto)
+        return reg
 
-    def _decifrar(self, reg: dict, bruto: bytes) -> bytes:
-        """Abre o objeto cifrado do registro `reg`: confere a etiqueta GCM e o SHA-256 do conteúdo."""
+    def abrir(self, reg: dict, *, dono=None, destino=None) -> Conteudo:
+        """O conteúdo do registro, já conferido (etiqueta GCM e SHA-256) e pronto para sair em blocos."""
         oid = uuid.UUID(str(reg["id"]))
         dek = self._desembrulhar(oid, bytes(reg["dek_cifrada"]), reg["kek_id"], self._org_do_registro(reg))
+        destino = destino or self.no_destino(reg["destino"])
+        limite = reg["tamanho"] + _SOBRA_CIFRA
+        reserva = self.disco.reservar(limite, dono) if self.disco is not None and destino.tipo != "local" else None
         try:
-            dados = AESGCM(dek).decrypt(bruto[:12], bruto[12:], oid.bytes)
-        except Exception as e:
-            raise ErroIntegridade("conteúdo cifrado não confere") from e
-        if hashlib.sha256(dados).hexdigest() != reg["sha256"]:
-            raise ErroIntegridade("hash do conteúdo não confere")
-        return dados
+            f = destino.abrir(reg["prefixo"] + rel_objeto(oid), limite, self.dir_temp)
+        except BaseException:
+            if reserva is not None:
+                reserva.soltar()
+            raise
+        conteudo = Conteudo(f, dek, oid.bytes, reg["tamanho"], reg["sha256"], reserva)
+        try:
+            return conteudo.conferir()
+        except BaseException:
+            conteudo.fechar()
+            raise
+
+    def carregar(self, reg: dict) -> bytes:
+        """O conteúdo inteiro na memória, para quem não consegue trabalhar em blocos."""
+        oid = uuid.UUID(str(reg["id"]))
+        dek = self._desembrulhar(oid, bytes(reg["dek_cifrada"]), reg["kek_id"], self._org_do_registro(reg))
+        f = self.no_destino(reg["destino"]).abrir(reg["prefixo"] + rel_objeto(oid), reg["tamanho"] + _SOBRA_CIFRA, self.dir_temp)
+        saida = io.BytesIO()
+        with Conteudo(f, dek, oid.bytes, reg["tamanho"], reg["sha256"]) as conteudo:
+            for bloco in conteudo.blocos():   # a conferência termina com a leitura, antes de devolver
+                saida.write(bloco)
+        return saida.getvalue()
+
+    def ler(self, conexao, oid: uuid.UUID) -> bytes:
+        return self.carregar(self.registro(conexao, oid))
+
+    def reter(self, dados: bytes, dono=None) -> Conteudo:
+        """Guarda no disco temporário, cifrada com uma chave que só existe na memória, uma cópia feita agora (com marca
+        d'água, um anexo), para ela sair em blocos sem ocupar a memória enquanto a outra ponta recebe."""
+        reserva = self.disco.reservar(len(dados), dono) if self.disco is not None else None
+        dek, f = secrets.token_bytes(32), tempfile.TemporaryFile(dir=self.dir_temp)
+        conteudo = Conteudo(f, dek, b"copia-temporaria", len(dados), hashlib.sha256(dados).hexdigest(), reserva)
+        _cifrar(f, dek, dados, b"copia-temporaria")
+        return conteudo
 
     def recifrar_deks(self, conexao) -> int:
         """Re-embrulha as DEKs com a KEK primária atual (após rotação), já pela chave da organização: os objetos anteriores
@@ -531,7 +717,7 @@ def mover_organizacao(banco, arm: Armazenamento, organizacao_id, para: str, *, r
             if reg is None or reg["destino"] != b["destino"]:   # apagado ou já movido por outro processo
                 continue
             try:
-                arm._decifrar(reg, novo.ler(rel, limite=reg["tamanho"] + _SOBRA_CIFRA))
+                arm.abrir(reg, destino=novo).fechar()   # abrir confere tudo
             except ErroIntegridade:   # não fica cópia que não confere no destino novo; o banco segue apontando para a origem
                 novo.remover(rel)
                 raise
