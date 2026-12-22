@@ -9,6 +9,7 @@ caminhos, sem saída bruta). Não há servidor MCP do PdfCraft exposto.
   POST /bates     vários PDFs num corpo empacotado (ver empacotar); devolve os PDFs numerados no mesmo formato
   POST /cabecalho um PDF empacotado com o pedido (ver conferir_cabecalho); devolve o PDF com cabeçalho e rodapé
   POST /campos    corpo = PDF; devolve as lacunas do formulário impresso, sem criar nada
+  POST /linhas    um PDF empacotado com as páginas; devolve as linhas de texto e os espaços de marcar, com a posição
   POST /ocr/ler   um PDF empacotado com {idioma, paginas}; devolve {"leitura"} (palavras, caixas e confiança), sem alterar o PDF
   POST /ocr/aplicar  um PDF empacotado com {idioma, paginas, correcoes}; devolve o PDF revisado e a releitura, empacotados
   POST /oculto    corpo = PDF; devolve {"oculto"}: contagens por categoria e as revisões salvas (posições), sem conteúdo
@@ -16,6 +17,9 @@ caminhos, sem saída bruta). Não há servidor MCP do PdfCraft exposto.
   POST /acessibilidade  corpo = PDF; devolve {"acessibilidade"}: regras, estados e achados do verificador
   POST /acessibilidade/corrigir  um PDF empacotado com {titulo, idioma, ordem_tabulacao, marcar_texto}; devolve o PDF e o que foi feito
   POST /texto/substituir  um PDF empacotado com o pedido (ver conferir_substituicao); devolve o PDF e o resumo, empacotados
+  POST /desenhar  um PDF empacotado com os desenhos e carimbos (ver conferir_desenhos); devolve o PDF e o resumo
+  POST /javascript  um PDF, a cópia dele sem os scripts de abertura e o pedido (ver conferir_javascript); roda o código do PDF com o
+                    risco aceito pela pessoa e devolve o PDF e o que o código fez
   POST /anotar    um PDF empacotado com o pedido (ver conferir_anotacao); devolve o PDF e o resumo, empacotados
   POST /paragrafos/ler     um PDF empacotado com {paginas}; devolve {"leitura"} (texto e caixa de cada parágrafo), sem alterar o PDF
   POST /paragrafos/editar  um PDF empacotado com {edicoes} (ver conferir_edicoes_componente); devolve o PDF e as páginas lidas
@@ -42,9 +46,9 @@ from . import observabilidade
 
 from . import revisao_ocr
 from .adaptadores.pdfcraft import (CATEGORIAS_OCULTAS, IDIOMAS_OCR, MAX_BATES, Achado, DocumentoNumerado, FalhaExecucao, PdfCraft,
-                                   ResultadoAuditoria, conferir_anotacao, conferir_cabecalho, conferir_correcao_acessibilidade,
-                                   conferir_edicoes_componente, conferir_substituicao, paginas_paragrafos, validar_acessibilidade,
-                                   validar_correcao, validar_feito_paragrafos, validar_leitura, validar_leitura_paragrafos,
+                                   ResultadoAuditoria, conferir_anotacao, conferir_desenhos, conferir_cabecalho, conferir_correcao_acessibilidade,
+                                   conferir_edicoes_componente, conferir_javascript, conferir_substituicao, validar_linhas, paginas_paragrafos, validar_acessibilidade,
+                                   validar_correcao, validar_feito_javascript, validar_feito_paragrafos, validar_leitura, validar_leitura_paragrafos,
                                    validar_oculto)
 
 
@@ -55,9 +59,9 @@ MAX_RESPOSTA_PARAGRAFOS = 16 * 1024 * 1024  # as páginas editadas lidas antes e
 MAX_FILA = 4  # pedidos esperando cada vaga; além disso a resposta é "ocupado" na hora
 ESPERA_VAGA_S = 30
 TEMPO_CONEXAO_S = 60  # leitura ou escrita parada não segura a vaga indefinidamente
-_ROTAS = {"/auditar": 0, "/campos": 0, "/bates": MAX_CABECALHO, "/cabecalho": MAX_CABECALHO,  # rota → folga além do limite do arquivo
+_ROTAS = {"/auditar": 0, "/campos": 0, "/linhas": MAX_CABECALHO, "/bates": MAX_CABECALHO, "/cabecalho": MAX_CABECALHO,  # rota → folga além do limite do arquivo
           "/ocr/ler": MAX_CABECALHO, "/ocr/aplicar": MAX_CABECALHO_OCR, "/oculto": 0, "/oculto/remover": MAX_CABECALHO,
-          "/acessibilidade": 0, "/acessibilidade/corrigir": MAX_CABECALHO, "/texto/substituir": MAX_CABECALHO, "/anotar": MAX_CABECALHO,
+          "/acessibilidade": 0, "/acessibilidade/corrigir": MAX_CABECALHO, "/texto/substituir": MAX_CABECALHO, "/anotar": MAX_CABECALHO, "/desenhar": MAX_CABECALHO_EDICAO, "/javascript": MAX_CABECALHO_EDICAO,
           "/paragrafos/ler": MAX_CABECALHO, "/paragrafos/editar": MAX_CABECALHO_EDICAO}
 
 
@@ -185,10 +189,10 @@ def servir(porta: int = 8090, host: str | None = None) -> None:
                 return self._json(503, {"erro": "verificador_ocupado", "mensagem": "O serviço do PdfCraft está ocupado."})
             try:
                 {"/ocr/ler": self._ocr_ler, "/ocr/aplicar": self._ocr_aplicar,
-                 "/bates": self._bates, "/cabecalho": self._cabecalho, "/campos": self._campos, "/oculto": self._oculto,
+                 "/bates": self._bates, "/cabecalho": self._cabecalho, "/campos": self._campos, "/linhas": self._linhas, "/oculto": self._oculto,
                  "/oculto/remover": self._oculto_remover, "/acessibilidade": self._acessibilidade,
                  "/acessibilidade/corrigir": self._acessibilidade_corrigir, "/texto/substituir": self._substituir,
-                 "/anotar": self._anotar, "/paragrafos/ler": self._paragrafos_ler,
+                 "/anotar": self._anotar, "/desenhar": self._desenhar, "/javascript": self._javascript, "/paragrafos/ler": self._paragrafos_ler,
                  "/paragrafos/editar": self._paragrafos_editar}[self.path](self.rfile.read(n))
             except FalhaExecucao as f:
                 self._json(422, {"erro": f.codigo, "mensagem": f.mensagem})
@@ -209,6 +213,10 @@ def servir(porta: int = 8090, host: str | None = None) -> None:
             except (ValueError, KeyError, TypeError):
                 return self._json(400, {"erro": "pedido_invalido"})
             self._enviar(200, "application/pdf", pc.cabecalho_rodape(documentos[0], **pedido))
+
+        def _linhas(self, corpo: bytes) -> None:
+            if (r := self._paragrafos(corpo, "paginas", paginas_paragrafos, MAX_CABECALHO)) is not None:
+                self._json(200, {"linhas": pc.ler_linhas(r[1], r[0])})
 
         def _campos(self, corpo: bytes) -> None:
             self._json(200, {"campos": pc.detectar_campos(corpo)})
@@ -254,6 +262,20 @@ def servir(porta: int = 8090, host: str | None = None) -> None:
         def _anotar(self, corpo: bytes) -> None:
             self._com_pedido(corpo, conferir_anotacao, pc.anotar)
 
+        def _desenhar(self, corpo: bytes) -> None:
+            self._com_pedido(corpo, conferir_desenhos, pc.desenhar, MAX_CABECALHO_EDICAO)
+
+        def _javascript(self, corpo: bytes) -> None:
+            try:
+                cab, documentos = desempacotar(corpo, MAX_CABECALHO_EDICAO)
+                pedido = conferir_javascript({k: v for k, v in cab.items() if k != "tamanhos"})
+                if len(documentos) > 2:
+                    raise ValueError("documentos demais")
+            except (ValueError, KeyError, TypeError, FalhaExecucao):
+                return self._json(400, {"erro": "pedido_invalido"})
+            novo, feito = pc.executar_javascript(documentos[0], documentos[1] if len(documentos) == 2 else None, **pedido)
+            self._enviar(200, "application/octet-stream", empacotar({"feito": feito}, [novo]))
+
         def _paragrafos(self, corpo: bytes, chave: str, conferir, maximo: int):
             try:
                 cab, documentos = desempacotar(corpo, maximo)
@@ -273,9 +295,9 @@ def servir(porta: int = 8090, host: str | None = None) -> None:
                 novo, feito = pc.editar_paragrafos(r[1], r[0])
                 self._enviar(200, "application/octet-stream", empacotar({"feito": feito}, [novo]))
 
-        def _com_pedido(self, corpo: bytes, conferir, executar) -> None:
+        def _com_pedido(self, corpo: bytes, conferir, executar, maximo: int = MAX_CABECALHO) -> None:
             try:
-                cab, documentos = desempacotar(corpo)
+                cab, documentos = desempacotar(corpo, maximo)
                 if len(documentos) != 1:
                     raise ValueError("um documento por vez")
                 cab.pop("tamanhos", None)
@@ -369,6 +391,10 @@ class ClienteVerificador:
     def cabecalho_rodape(self, dados: bytes, **pedido) -> bytes:
         return self._pedir("/cabecalho", empacotar(pedido, [dados]), lambda r: r.content)
 
+    def ler_linhas(self, dados: bytes, paginas: list[int]) -> list[dict]:
+        paginas = paginas_paragrafos(paginas)
+        return self._pedir("/linhas", empacotar({"paginas": paginas}, [dados]), lambda r: validar_linhas(r.json()["linhas"], paginas))
+
     def detectar_campos(self, dados: bytes) -> list[dict]:
         def ler(r: httpx.Response) -> list[dict]:
             return [{"pagina": int(c["pagina"]), "tipo": str(c["tipo"]), "nome": str(c["nome"]), "casas": c["casas"],
@@ -417,6 +443,19 @@ class ClienteVerificador:
     def anotar(self, dados: bytes, **pedido) -> tuple[bytes, dict]:
         conferir_anotacao(pedido)
         return self._pedir("/anotar", empacotar(pedido, [dados]), self._pdf_e_feito, self.timeout_s * 8)
+
+    def desenhar(self, dados: bytes, **pedido) -> tuple[bytes, dict]:
+        conferir_desenhos(pedido)
+        return self._pedir("/desenhar", empacotar(pedido, [dados]), self._pdf_e_feito, self.timeout_s * 8)
+
+    def executar_javascript(self, dados: bytes, sem_abertura: bytes | None, **pedido) -> tuple[bytes, dict]:
+        conferir_javascript(pedido)
+
+        def ler(r: httpx.Response) -> tuple[bytes, dict]:
+            novo, feito = self._pdf_e_feito(r)
+            return novo, validar_feito_javascript(feito)
+
+        return self._pedir("/javascript", empacotar(pedido, [dados, *([sem_abertura] if sem_abertura else [])]), ler, self.timeout_s * 6)
 
     def ler_paragrafos(self, dados: bytes, paginas: list[int]) -> dict:
         """A leitura volta conferida de novo aqui (validar_leitura_paragrafos): o serviço processa arquivos não confiáveis."""

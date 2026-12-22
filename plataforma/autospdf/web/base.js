@@ -193,6 +193,21 @@ export function confirmarExplicito({ titulo, mensagem, caixa, acao, perigo = fal
   });
 }
 
+/**
+ * Chama `enviar()`; se o servidor recusar por risco (409 risco_requer_aceite), mostra os riscos e a declaração que ele mandou
+ * e só repete com o aceite da pessoa. Vale para um arquivo por vez: nada fica guardado. Devolve null se a pessoa desistir.
+ */
+export async function comAceiteDeRiscos(nome, enviar) {
+  try { return await enviar(); }
+  catch (e) {
+    const risco = e.codigo === "risco_requer_aceite" && e.dados && e.dados.risco;
+    if (!risco) throw e;
+    const aceitou = await confirmarExplicito({ titulo: risco.titulo, mensagem: `“${nome}” foi recusado por segurança. Leia antes de decidir:`,
+      extra: el("ul", { class: "lista-riscos" }, risco.pontos.map((p) => el("li", { texto: p }))), caixa: risco.declaracao, acao: risco.acao, perigo: true });
+    return aceitou ? enviar(risco.aceite) : null;
+  }
+}
+
 export async function copiar(texto, rotulo = "Copiado.") {
   try { await navigator.clipboard.writeText(texto); avisar(rotulo, "ok", { duracao: 2500 }); }
   catch { avisar("Não foi possível copiar automaticamente. Selecione o texto e copie manualmente.", "erro"); }
@@ -312,8 +327,8 @@ export const nomeOperacao = (id) => (operacao(id) || {}).nome || id;
 export const SITUACAO = { pendente: "Na fila", executando: "Processando", concluido: "Concluído", falhou: "Falhou", cancelado: "Cancelado" };
 
 /** Envia a operação e acompanha o trabalho até terminar. `aoMudar(trabalho)` recebe cada atualização. */
-export async function executarOperacao(opId, parametros, entradas, { aoMudar, sinal } = {}) {
-  const t = await api("POST", "/api/v1/operacoes/" + opId, { entradas, parametros, chave_idempotencia: uuid() });
+export async function executarOperacao(opId, parametros, entradas, { aoMudar, sinal, aceite } = {}) {
+  const t = await api("POST", "/api/v1/operacoes/" + opId, { entradas, parametros, chave_idempotencia: uuid(), ...(aceite ? { aceite_riscos: aceite } : {}) });
   if (aoMudar) aoMudar(t);
   return acompanharTrabalho(t.id, { aoMudar, sinal });
 }

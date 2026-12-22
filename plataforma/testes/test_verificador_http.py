@@ -38,8 +38,11 @@ def verificador(tmp_path_factory):
     env = {**os.environ, "AUTOSPDF_VERIFICADOR_TOKEN": token, "AUTOSPDF_PDFCRAFT_CLI": PDFCRAFT,
            "AUTOSPDF_DIR_TEMP": str(tmp), "AUTOSPDF_MAX_UPLOAD_MB": "2", "AUTOSPDF_VERIFICADOR_HOST": "127.0.0.1", "AUTOSPDF_TESSERACT": TESSERACT,
            "PYTHONPATH": str(RAIZ / "plataforma")}
+    # Registros em arquivo: num PIPE que ninguém lê, o serviço trava quando o canal enche.
+    registros = open(tmp_path_factory.mktemp("verificador-registros") / "stderr.txt", "w+b")
     proc = subprocess.Popen([sys.executable, "-m", "autospdf", "verificador", "--porta", str(porta)], env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                            stdout=subprocess.DEVNULL, stderr=registros)
+    proc.registros = registros
     url = f"http://127.0.0.1:{porta}"
     for _ in range(100):
         try:
@@ -53,6 +56,7 @@ def verificador(tmp_path_factory):
     yield url, token, tmp, proc
     proc.terminate()
     proc.wait(timeout=10)
+    registros.close()
 
 
 def test_quatro_cenarios_via_http(verificador):
@@ -286,6 +290,35 @@ def test_editar_pagina_via_http(verificador):
     assert list(tmp.iterdir()) == []
 
 
+def test_desenhos_linhas_e_javascript_via_http(verificador):
+    """ADR 68, 69 e 71 pelo serviço: ele só aceita o pedido do contrato, e o que o código do PDF diz volta só como dado."""
+    from autospdf import execucao_js
+    from autospdf.verificador import empacotar
+    from test_y_executar_javascript import ABRIR, BOTAO
+
+    url, token, tmp, _ = verificador
+    cli = ClienteVerificador(url, token, timeout_s=30)
+    peticao, planilha = sinteticos.peticao(), sinteticos.formulario_com_javascript(ABRIR, BOTAO)
+    traco = {"tipo": "tinta", "pagina": 1, "tracos": [[[100, 100], [160, 140]]], "cor": "#112233", "espessura": 2.0, "opacidade": 1.0, "comentario": ""}
+    novo, _ = cli.desenhar(peticao, desenhos=[traco], autor="Ana")
+    assert [a.get_object()["/Subtype"] for a in PdfReader(io.BytesIO(novo)).pages[0]["/Annots"]] == ["/Ink"]
+    assert cli.ler_linhas(peticao, [1])
+    pedido, copia = execucao_js.preparar(planilha, "botao")
+    novo, feito = cli.executar_javascript(planilha, copia, **pedido)
+    assert PdfReader(io.BytesIO(novo)).get_fields()["total"]["/V"] == "40"
+    assert feito["abertura"]["avisos"] == ["Bem-vindo 1"] and feito["acao"]["pedidos"] == [{"tipo": "submit", "alvo": "http://exemplo.invalid/x"}]
+
+    def status(rota, cab, docs):
+        return httpx.post(url + rota, content=empacotar(cab, docs), headers={"X-Verificador-Token": token}, timeout=60).status_code
+
+    for ruim in ({}, {"abertura": []}, {"abertura": "x", "botao": ""}, {"abertura": [], "botao": 1}, {"abertura": [], "botao": "", "extra": 1},
+                 {"abertura": [], "botao": "x" * 201}):
+        assert status("/javascript", ruim, [planilha]) == 400, ruim
+    assert status("/javascript", {"abertura": [], "botao": ""}, [planilha] * 3) == 400
+    assert status("/desenhar", {"desenhos": [{**traco, "path": "/etc/passwd"}], "autor": ""}, [peticao]) == 400
+    assert list(tmp.iterdir()) == []
+
+
 def test_editor_de_paragrafos_via_http(verificador):
     """PDF-32 pelo serviço: ler os parágrafos e editar; o serviço só aceita o pedido do contrato e a resposta é conferida."""
     from autospdf.verificador import empacotar
@@ -322,7 +355,8 @@ def test_logs_do_servico_sem_nomes_por_ultimo(verificador):
     url, token, _, proc = verificador
     httpx.post(url + "/auditar", content=sinteticos.anexo_tarja_falsa(), headers={"X-Verificador-Token": token})
     proc.terminate()
-    _, err = proc.communicate(timeout=10)
-    texto = err.decode("utf-8", "replace")
+    proc.wait(timeout=10)
+    proc.registros.seek(0)
+    texto = proc.registros.read().decode("utf-8", "replace")
     assert "verificador POST" in texto
     assert "000.111.222-33" not in texto and "entrada.pdf" not in texto

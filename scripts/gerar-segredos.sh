@@ -17,6 +17,7 @@ gerar db_senha.txt 48
 gerar admin_senha.txt 36
 gerar verificador_token.txt 48
 gerar grafana_admin.txt 36        # painel de compose.observabilidade.yaml (opcional)
+gerar coletor_token.txt 48        # plataforma <-> coletor de páginas da web (compose.pagina-web.yaml, opcional)
 gerar assinador_token.txt 48      # plataforma <-> assinador do token A3 (compose.token.yaml, opcional)
 vazio() {  # $1 = arquivo que a administração preenche depois; vazio = integração desligada
   if [ -e "$DIR/$1" ]; then echo "mantido: $DIR/$1"; return; fi

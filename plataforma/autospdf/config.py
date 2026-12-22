@@ -76,7 +76,12 @@ class Config:
     nextcloud_ca: str = ""            # arquivo de CA extra (opcional); o TLS é sempre verificado
     nextcloud_exportar: bool = True   # permite enviar cópias ao Nextcloud (com confirmação a cada envio)
     nextcloud_timeout_s: int = 60
+    # Riscos recusados por padrão que a própria pessoa pode assumir a cada arquivo (ADR 67). False = nem com aceite.
+    permitir_macro_office: bool = True
+    permitir_javascript_pdf: bool = True
     tsa_url: str = ""                  # autoridade de carimbo de tempo RFC 3161 (vazio = carimbo desligado)
+    # Página da web → PDF (ADR 70): o serviço coletor, único com saída para a internet; vazio = função desligada.
+    url_coletor: str = ""
     # Token A3 ligado ao servidor (SIG-06, ADR 65): o serviço assinador, numa rede interna; vazio = função desligada.
     url_assinador: str = ""
     timeout_assinador_s: int = 90      # inclui a espera na fila do token (uma assinatura de cada vez)
@@ -225,7 +230,10 @@ def carregar() -> Config:
         nextcloud_ca=_env("NEXTCLOUD_CA", ""),
         nextcloud_exportar=_bool("NEXTCLOUD_EXPORTAR", True),
         nextcloud_timeout_s=int(_env("NEXTCLOUD_TIMEOUT_S", "60")),
+        permitir_macro_office=_bool("PERMITIR_MACRO_OFFICE", True),
+        permitir_javascript_pdf=_bool("PERMITIR_JAVASCRIPT_PDF", True),
         tsa_url=_env("TSA_URL", "").strip(),
+        url_coletor=(_env("URL_COLETOR", "") or "").strip().rstrip("/"),
         url_assinador=(_env("URL_ASSINADOR", "") or "").strip().rstrip("/"),
         timeout_assinador_s=max(5, int(_env("TIMEOUT_ASSINADOR_S", "90"))),
         retencao_resultados_dias=max(0, int(_env("RETENCAO_RESULTADOS_DIAS", "30"))),
@@ -296,5 +304,6 @@ def carregar() -> Config:
             "admin_senha": _segredo("ADMIN_SENHA"),
             "token_verificador": _segredo("VERIFICADOR_TOKEN") or "",
             "token_assinador": _segredo("ASSINADOR_TOKEN") or "",
+            "token_coletor": _segredo("COLETOR_TOKEN") or "",
         },
     )

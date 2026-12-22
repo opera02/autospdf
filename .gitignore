@@ -3,6 +3,7 @@ upstream/
 build/
 .venv/
 dados/
+!plataforma/testes/dados/
 segredos/
 .env
 implantacao/certificados/*.pem

@@ -51,12 +51,12 @@ def test_extensao_que_nao_corresponde_ao_conteudo_e_recusada(contas):
         assert r.status_code == 422 and r.json()["erro"]["codigo"] == "formato_invalido", (nome, r.text)
 
 
-def test_formatos_com_macro_antigos_ou_desconhecidos_sao_recusados(contas):
+def test_conteudo_antigo_com_extensao_nova_ou_formato_desconhecido_e_recusado(contas):
+    """Formatos de 97-2003 e arquivos com macro têm testes próprios em test_i_office_antigo.py."""
     ana = contas["ana"]
-    com_macro = sinteticos.acrescentar_zip(sinteticos.docx("a"), {"word/vbaProject.bin": b"\xd0\xcf\x11\xe0"})
     ole = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(600)
-    for nome, dados, trecho in (("macro.docx", com_macro, "macro"), ("macro.docm", com_macro, "macro"), ("antigo.doc", ole, "docx"),
-                                ("antigo.docx", ole, "senha"), ("programa.exe", b"MZ", "Formatos aceitos")):
+    for nome, dados, trecho in (("antigo.docx", ole, "formato antigo"), ("planilha.xlsb", sinteticos.xlsx([["a"]]), ".xlsx"),
+                                ("programa.exe", b"MZ", "Formatos aceitos")):
         r = _enviar(ana, nome, dados)
         assert r.status_code == 422 and trecho in r.json()["erro"]["mensagem"], (nome, r.text)
 

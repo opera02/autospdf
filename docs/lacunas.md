@@ -14,6 +14,8 @@ Atualizado em 2026-12-21, ao fechar a etapa 4: saíram da lista o rastreamento d
 
 Atualizado em 2026-12-21, com o token A3 no servidor: SIG-06 deixou de ser bloqueado e passou a parcial. Continua fora só o token ligado ao computador de cada pessoa.
 
+Atualizado em 2026-12-22: saíram da lista o Office no formato antigo e os arquivos com macro (PDF-19), o desenho à mão livre, as formas e os carimbos em português (PDF-32), a detecção de campos por IA (IA-02, parcial até ser testada com um modelo real), a página da web para PDF (PDF-36) e a execução do JavaScript do PDF (PDF-37). Correção: esta lista dizia que o núcleo recusava DOC, XLS e PPT; ele os converte, e quem os recusava era a plataforma.
+
 ## 1. Stirling: o núcleo já faz, falta integrar
 
 Nada fica nesta seção: o lote 3 integrou imagem e cor (PDF-30) e a inspeção avançada (PDF-31), com tela, API, limites e testes, conferidos também no Docker em 2026-12-20. "Substituir e inverter cores" depende do Ghostscript, que só existe na imagem Docker do núcleo.
@@ -22,12 +24,7 @@ Nada fica nesta seção: o lote 3 integrou imagem e cor (PDF-30) e a inspeção 
 
 | Função | Motivo | ID |
 |---|---|---|
-| Desenho à mão livre na página | Precisa de uma tela de desenho própria. O editor de parágrafos, “Substituir texto” e “Anotar e destacar” (destaque, sublinhado, risco, caixa de texto, retângulo e nota) já existem, pelo PdfCraft; remover anotações é a categoria “comentários” de “Remover informação oculta”, e alto contraste está em “Substituir e inverter cores” | PDF-32 |
-| Word, Excel e PowerPoint no formato antigo (DOC, XLS, PPT) | O próprio núcleo os recusa; a plataforma explica como salvar no formato atual | PDF-19 |
-| Arquivos do Office com macro | Recusados por segurança, com a mesma orientação | PDF-19 |
-| Detecção de campos por IA | O modelo não faz parte do núcleo aberto. A plataforma usa a detecção sem IA do PdfCraft, que reconhece linhas, caixas e quadradinhos | PDF-28 |
 | Assinar com o token A3 ligado ao computador da pessoa | O servidor não o alcança; exigiria um programa em cada computador, fora do escopo. Com o token no USB do **servidor**, a assinatura pelo navegador existe (parcial, ver seção 3) | SIG-06 |
-| Página da web para PDF | Desligada no núcleo. O servidor abriria endereços escolhidos por usuários (risco de acesso à rede interna) | — |
 | PDF para CBR | Precisa do programa `rar`, que não é livre; CBZ cobre o mesmo uso | — |
 
 ## 3. Stirling: funções de conta, servidor e equipe
@@ -44,24 +41,26 @@ Parciais: assinatura com o token A3 no servidor (SIG-06), testada com token simu
 
 ## 4. PdfCraft
 
-São usados a verificação de tarjas, a numeração Bates contínua, o cabeçalho e rodapé, a detecção de campos de formulário, a revisão de OCR (com o Tesseract instalado na imagem da plataforma), a informação oculta e as revisões anteriores, a acessibilidade, a substituição de texto, as anotações e o editor de parágrafos (`text_paragraphs` e `text_edit`). Regra do projeto: quando os dois atendem, vale o Stirling; o PdfCraft entra onde o teste provar vantagem.
+São usados a verificação de tarjas, a numeração Bates contínua, o cabeçalho e rodapé, a detecção de campos de formulário, a revisão de OCR (com o Tesseract instalado na imagem da plataforma), a informação oculta e as revisões anteriores, a acessibilidade, a substituição de texto, as anotações, os desenhos e carimbos, o editor de parágrafos (`text_paragraphs` e `text_edit`), a leitura das linhas para a detecção de campos por IA e a execução do JavaScript do PDF. Regra do projeto: quando os dois atendem, vale o Stirling; o PdfCraft entra onde o teste provar vantagem.
 
 | Função | Motivo de não estar incorporada | ID |
 |---|---|---|
-| Tinta à mão livre, polígono, nuvem, seta, carimbos padrão em inglês | Os carimbos padrão do PDF saem em inglês (APPROVED, DRAFT); o carimbo em português já existe em “Carimbo de texto”. Os demais dependem de uma tela de desenho | PDF-32 |
 | Comparação com relatório em PDF | Testado; a comparação própria já atende | PDF-23 |
 | Unir, dividir, girar, senha, marcadores, metadados, PDF/A, Word, compactar, assinar | Já atendidos pelo núcleo Stirling | — |
 | Medição, camadas, 3D, pré-impressão, XFA, modelos de página | Uso especializado; sem demanda identificada no escritório | — |
 | Impressão, certificados do Windows ou macOS, controle da janela | Só fazem sentido no programa instalado no computador | — |
 | Servidor MCP próprio | Proibido pelo requisito do projeto (um único MCP, com as nossas permissões) | — |
-| Executar JavaScript do PDF | Risco de segurança; a plataforma remove scripts, não os executa | — |
 
 ## 5. Limites conhecidos do que já existe
 
 | Onde | Limite |
 |---|---|
 | Lista de arquivos | A tela carrega 100 por vez, informa o total e tem "Carregar mais"; a busca por nome (sem diferenciar maiúsculas nem acentos), as pastas e "Selecionar todos" valem para a lista inteira. Cada execução aceita até 100 arquivos. A API entrega até 500 por pedido e o MCP, 200; os dois informam o total e como pedir o restante |
-| Conversão do Office | Conferida pelo texto, com arquivos simples. A aparência de documentos complexos não foi medida |
+| Conversão do Office | Conferida pelo texto, com arquivos simples. A aparência de documentos complexos não foi medida. Os formatos de 97-2003 (DOC, XLS, PPT) entram; protegidos por senha, não |
+| Office com macro | Recusado até a pessoa declarar que aceita os riscos, um arquivo de cada vez e só na interface. A macro nunca é executada: valores que ela calcularia ficam como estavam no arquivo |
+| Desenhar na página | Até 200 desenhos por vez. Ficam como anotações, que outros programas podem mover ou apagar; para fixá-los, use “Achatar” na página inteira, que a converte em imagem. Não entra em automações |
+| Detecção de campos por IA | Usa o assistente configurado (desligado por padrão) e só foi testada com modelos simulados. Só páginas com texto; até 50 páginas e 300 campos. É uma sugestão para conferir antes de criar |
+| Página da web para PDF | Desligada por padrão (`compose.pagina-web.yaml`). Não executa JavaScript: página montada por script sai vazia ou incompleta, e a tela avisa. Não entra em sites com login. Fontes do site não são usadas; a aparência é próxima, não idêntica. Testada com um site sintético |
 | Recortar | Esconde, não apaga. Para eliminar o que ficou fora há uma opção, que converte as páginas em imagem |
 | Token A3 no servidor | Um token por vez e uma assinatura por vez, um arquivo por pedido; só chaves RSA. O PIN fica num arquivo do servidor, e quem o titular autoriza assina sem digitá-lo. Sem token, a ferramenta avisa e não assina. Carimbo de tempo é outra operação. Não funciona com vários servidores em conjunto (ADR 60): a fila é comum, e o servidor sem o token recusaria o trabalho |
 | Anexos e portfólio | 20 arquivos e 15 MB por vez; portfólio de até 100 MB |
@@ -79,7 +78,8 @@ São usados a verificação de tarjas, a numeração Bates contínua, o cabeçal
 | Inverter todas as cores, efeito de digitalização e marca d'água com a opção de converter em imagem | A página vira imagem: o texto deixa de ser selecionável e pesquisável (a tela e o resultado avisam). Substituir e inverter cores depende do Ghostscript, que o núcleo local de desenvolvimento não tem |
 | Carimbo de texto | Texto literal ("@date" sai como escrito), até 300 caracteres, com as fontes padrão do PDF |
 | Propriedades e PDF/A | O PDF/A é verificado pelo veraPDF do núcleo: é conformidade de formato, não garante a aceitação por um tribunal específico |
-| JavaScript | Mostrado como texto, nunca executado; até 200 scripts e 20.000 caracteres de cada um no relatório |
+| Mostrar JavaScript | Mostrado como texto, sem executar; até 200 scripts e 20.000 caracteres de cada um no relatório |
+| Executar JavaScript | Recusado até a pessoa declarar que aceita os riscos, um arquivo de cada vez e só na interface. Usa o motor do PdfCraft, que não tem todos os recursos do Acrobat. Só os campos podem mudar; o que o código pede fora do documento é relatado, não atendido |
 | Incorporar fontes | Usa fontes equivalentes do servidor quando a original não está disponível; a aparência pode mudar levemente |
 | Remover assinatura digital | O carimbo visível da assinatura, se houver, continua desenhado, sem valor de assinatura. Não entra em automações nem no MCP |
 | Renomear pelo título | Usa o texto da primeira página; página digitalizada precisa de OCR antes. Só o dono renomeia |

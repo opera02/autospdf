@@ -49,7 +49,7 @@ def test_catalogo_inspecao():
     assert "assinatura" in ops["remover_assinatura_digital"].observacao and "preservad" in ops["remover_assinatura_digital"].observacao
     assert "mcp" not in ops["remover_assinatura_digital"].canais  # no MCP a “confirmação” viria do agente, não de uma pessoa
     assert ops["renomear_pelo_titulo"].saida == "relatorio" and not ops["renomear_pelo_titulo"].altera_conteudo
-    assert "nunca é executado" in ops["javascript_pdf"].observacao
+    assert "não é executado" in ops["javascript_pdf"].observacao
 
 
 def test_propriedades_do_pdf(contas, executor):

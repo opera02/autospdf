@@ -23,6 +23,8 @@ pretende dar. São especialmente úteis relatos sobre:
 - uma pessoa ou organização que lê, altera ou apaga arquivos de outra;
 - login, sessão, chaves de API, SSO, SCIM e links externos;
 - um arquivo malicioso que executa código, lê o servidor, acessa a rede ou derruba o serviço;
+- JavaScript de um PDF ou macro que rode sem o aceite da pessoa, ou que alcance algo além do próprio arquivo;
+- página da web que faça o servidor acessar a rede interna;
 - uma tarja dada como conferida quando o texto continua recuperável;
 - uso indevido de certificado A1 ou do token A3.
 

@@ -1,7 +1,7 @@
 // Bancada (workbench): barra com troca de vistas, grade de arquivos, envio por arrastar e soltar,
 // seleção ordenada e o painel "Biblioteca" (pastas, donos, fontes).
 
-import { $, abrirMenu, acompanharTrabalho, api, app, avisar, baixarComo, botao, dialogo, el, estado, imagemPreguicosa, MAX_LOTE, plural, quando, seloAssinado, seloVerificacao, SITUACAO, tamanho, vazio } from "./base.js";
+import { $, abrirMenu, acompanharTrabalho, api, app, avisar, baixarComo, botao, comAceiteDeRiscos, dialogo, el, estado, imagemPreguicosa, MAX_LOTE, plural, quando, seloAssinado, seloVerificacao, SITUACAO, tamanho, vazio } from "./base.js";
 import { icone } from "./icones.js";
 import { rotuloNuvem } from "./nuvens.js";
 
@@ -279,8 +279,9 @@ app.desenharBarra = (barra) => {
       botao("Limpar seleção", { icone: "limpar-selecao", soIcone: true, classe: "fantasma", onclick: app.limparSelecao }));
   }
   if (estado.escopo !== "compartilhados") {
+    if (estado.eu && estado.eu.recursos && estado.eu.recursos.pagina_web) fim.append(botao("Página da web em PDF", { icone: "link", soIcone: true, classe: "fantasma", onclick: paginaDaWeb }));
     fim.append(botao("Enviar do celular", { icone: "celular", soIcone: true, classe: "fantasma", onclick: () => app.enviarDoCelular() }),
-      botao("Enviar arquivos", { icone: "enviar", classe: "primario", onclick: () => $("#envio").click() }));
+      botao("Enviar arquivos", { icone: "enviar", titulo: "Enviar arquivos", classe: "primario", onclick: () => $("#envio").click() }));
   }
   barra.append(vistas, meio, fim);
   atualizarContadorBarra();
@@ -289,12 +290,16 @@ app.desenharBarra = (barra) => {
 };
 
 // Com Nextcloud, Google Drive e Microsoft as abas podem não caber ao lado da busca: os rótulos viram só ícones (com dica).
+// Se ainda faltar lugar, "Enviar arquivos" também fica só com o ícone.
 let observadorBarra = null;
 function ajustarBarra(barra) {
-  barra.classList.remove("barra-compacta");
+  barra.classList.remove("barra-compacta", "barra-apertada");
   const meio = barra.querySelector(".barra-meio");
   const campo = meio && meio.firstElementChild;
-  if (barra.scrollWidth > barra.clientWidth + 1 || (campo && campo.getBoundingClientRect().width > meio.clientWidth + 1)) barra.classList.add("barra-compacta");
+  for (const aperto of ["barra-compacta", "barra-apertada"]) {
+    if (barra.scrollWidth <= barra.clientWidth + 1 && !(campo && campo.getBoundingClientRect().width > meio.clientWidth + 1)) return;
+    barra.classList.add(aperto);
+  }
 }
 
 function atualizarContadorBarra() {
@@ -493,9 +498,9 @@ function avisarAutomacoes(iniciadas, naoExecutadas) {
 }
 
 const MAX_IMAGENS = 50;
-const FORMATOS_OFFICE = ["docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "csv", "txt"];
-// Os formatos antigos e com macro também vão ao servidor, que explica como convertê-los.
-const ehOffice = (f) => FORMATOS_OFFICE.some((x) => f.name.toLowerCase().endsWith("." + x)) || /\.(doc|xls|ppt|docm|xlsm|pptm)$/i.test(f.name);
+const FORMATOS_OFFICE = ["docx", "xlsx", "pptx", "doc", "dot", "xls", "xlt", "ppt", "pps", "pot", "odt", "ods", "odp", "rtf", "csv", "txt"];
+// Os arquivos com macro também vão ao servidor, que só os converte com o aceite de riscos da pessoa (ADR 67).
+const ehOffice = (f) => FORMATOS_OFFICE.some((x) => f.name.toLowerCase().endsWith("." + x)) || /\.(docm|dotm|xlsm|xltm|xlsb|pptm|ppsm|potm)$/i.test(f.name);
 // Convertidos pela plataforma, que nunca busca nada fora do arquivo (imagens externas, scripts e folhas de estilo ficam de fora).
 const FORMATOS_DOCUMENTO = ["html", "htm", "md", "markdown", "eml", "svg", "epub", "cbz"];
 const ehDocumento = (f) => FORMATOS_DOCUMENTO.some((x) => f.name.toLowerCase().endsWith("." + x));
@@ -564,6 +569,31 @@ app.enviarArquivos = async (arquivos) => {
   else if (imagens.length) await converterImagens(imagens);
 };
 
+// Página da web → PDF (PDF-36, ADR 70). O botão só aparece quando a administração ligou o serviço que abre os endereços.
+async function paginaDaWeb() {
+  const pasta = estado.escopo === "meus" && estado.pasta ? estado.pasta : "/";
+  const novo = await dialogo("Página da web em PDF", (corpo, fechar) => {
+    const url = el("input", { type: "text", inputmode: "url", id: "url-pagina", placeholder: "www.exemplo.com.br/noticia", maxlength: "2000", autocomplete: "off", spellcheck: "false" });
+    const situacao = el("p", { class: "ajuda", role: "status", "aria-live": "polite" });
+    const converter = botao("Converter", { classe: "primario", onclick: async () => {
+      const endereco = url.value.trim();
+      if (!endereco) { url.focus(); return; }
+      converter.disabled = url.disabled = true;
+      situacao.className = "ajuda"; situacao.textContent = "Abrindo a página e convertendo. Isso pode levar até um minuto.";
+      try { fechar(await api("POST", "/api/v1/arquivos/de-pagina", { url: endereco, pasta })); }
+      catch (e) { situacao.className = "erro"; situacao.textContent = e.message; converter.disabled = url.disabled = false; url.focus(); }
+    } });
+    url.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); converter.click(); } });
+    corpo.append(el("label", { class: "campo", for: "url-pagina" }, el("span", { class: "rotulo", texto: "Endereço da página" }), url),
+      el("p", { class: "ajuda", texto: "Só páginas públicas, que abrem sem senha. Scripts não são executados: o que o site monta no navegador pode faltar. O PDF leva no alto o endereço e a hora da captura; isso não é certificação de autoria nem de data. O site visitado vê o endereço deste servidor." }),
+      situacao, el("div", { class: "dialogo-acoes" }, botao("Cancelar", { classe: "secundario", onclick: () => fechar(null) }), converter));
+    setTimeout(() => url.focus(), 0);
+  });
+  if (!novo) return;
+  await app.carregarArquivos(); app.atualizarTudo();
+  avisar(`“${novo.nome}” foi criado.${novo.avisos.length ? ` ${novo.avisos.join(" ")}` : ""}`, novo.avisos.length ? "info" : "ok", { duracao: novo.avisos.length ? 15000 : 6000 });
+}
+
 async function enviarUmAUm(arquivos, rota, rotulos) {
   const pasta = pastaDeEnvio();
   let ok = 0;
@@ -572,9 +602,15 @@ async function enviarUmAUm(arquivos, rota, rotulos) {
   $("#avisos").append(progresso);
   for (const [i, arq] of arquivos.entries()) {
     progresso.querySelector("p").textContent = `${rotulos.gerundio} ${i + 1} de ${arquivos.length}…`;
-    const f = new FormData(); f.append("arquivo", arq); f.append("pasta", pasta);
+    const mandar = (aceite) => {
+      const f = new FormData(); f.append("arquivo", arq); f.append("pasta", pasta);
+      if (aceite) f.append("aceite_riscos", aceite);
+      return api("POST", rota, f);
+    };
     try {
-      const r = await api("POST", rota, f); ok++;
+      const r = await comAceiteDeRiscos(arq.name, mandar);
+      if (!r) continue; // a pessoa leu os riscos e desistiu deste arquivo
+      ok++;
       if (r && r.avisos && r.avisos.length) avisar(`“${arq.name}”: ${r.avisos.join(" ")}`, "info", { duracao: 15000 });
       const au = r && r.automacao;
       if (au && au.estado === "enfileirada") iniciadas.push({ nome: au.nome, trabalho_id: au.trabalho_id, arquivo: arq.name });

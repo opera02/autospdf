@@ -192,6 +192,22 @@ def sugerir(dados: bytes, lacunas: list[dict]) -> list[dict]:
     return saida
 
 
+def existentes(dados: bytes) -> tuple[set[str], dict[int, list[tuple[float, float, float, float]]]]:
+    """Nomes dos campos do PDF e a posição de cada um, por página, em frações da página exibida."""
+    leitor = _leitor(dados)
+    posicoes: dict[int, list[tuple[float, float, float, float]]] = {}
+    for n, p in enumerate(leitor.pages, 1):
+        x0, y0, w, h = _caixa(p)
+        for a in p.get("/Annots") or []:
+            a = a.get_object()
+            if a.get("/Subtype") != "/Widget" or len(a.get("/Rect") or []) != 4:
+                continue
+            r = [float(v) for v in a["/Rect"]]
+            esq, dir_, alto, baixo = min(r[0], r[2]), max(r[0], r[2]), max(r[1], r[3]), min(r[1], r[3])
+            posicoes.setdefault(n, []).append(_na_tela(_rotacao(p), (esq - x0) / w, (y0 + h - alto) / h, (dir_ - esq) / w, (alto - baixo) / h))
+    return set(leitor.get_fields() or {}), posicoes
+
+
 def _valor(tipo: str, bruto: str | None) -> Any:
     if tipo == "caixa":
         return bool(bruto) and bruto != "Off"

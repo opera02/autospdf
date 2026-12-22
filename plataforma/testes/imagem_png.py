@@ -45,3 +45,13 @@ def png(larg: int, alt: int, rgb: tuple[int, int, int] = (0, 0, 0)) -> bytes:
 
     return (b"\x89PNG\r\n\x1a\n" + bloco(b"IHDR", struct.pack(">IIBBBBB", larg, alt, 8, 2, 0, 0, 0))
             + bloco(b"IDAT", zlib.compress((b"\0" + bytes(rgb) * larg) * alt)) + bloco(b"IEND", b""))
+
+
+def png_solido(larg: int, alt: int, cor: tuple[int, int, int]) -> bytes:
+    """PNG de uma cor só, para servir de imagem de teste."""
+    def bloco(tipo: bytes, dados: bytes) -> bytes:
+        return struct.pack(">I", len(dados)) + tipo + dados + struct.pack(">I", zlib.crc32(tipo + dados))
+
+    linhas = (b"\0" + bytes(cor) * larg) * alt
+    return (b"\x89PNG\r\n\x1a\n" + bloco(b"IHDR", struct.pack(">IIBBBBB", larg, alt, 8, 2, 0, 0, 0)) + bloco(b"IDAT", zlib.compress(linhas))
+            + bloco(b"IEND", b""))

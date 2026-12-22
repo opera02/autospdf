@@ -9,6 +9,7 @@ import "./assinatura.js";
 import "./campos.js";
 import "./automacoes.js";
 import "./visualizador.js";
+import "./desenho.js";
 import "./revisao_ocr.js";
 import "./editor_texto.js";
 import "./detalhes.js";

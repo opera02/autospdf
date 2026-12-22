@@ -108,7 +108,7 @@ O script confere:
 
 O relatório fica em `relatorios/testes/verificacao-implantacao-*.json`.
 
-Para conferir também as funções das etapas 1 a 3, rode o verificador complementar (precisa também de `cryptography`): ele cria uma conta de teste e confere a exportação para Word, um certificado de teste descartável, a assinatura digital e a visual, uma automação com tarja, um lote, um comentário, o painel de uso, a conversão do Office e dos demais formatos (inclusive que nada é buscado fora do arquivo), as exportações, as divisões, o layout de páginas, os formulários, os anexos, a numeração Bates e o cabeçalho e rodapé. Com `--registros`, na máquina do Docker, confere também que nomes de arquivos, campos e anexos não aparecem nos registros dos contêineres.
+Para conferir também as funções das etapas 1 a 3, rode o verificador complementar (precisa também de `cryptography`): ele cria uma conta de teste e confere a exportação para Word, um certificado de teste descartável, a assinatura digital e a visual, uma automação com tarja, um lote, um comentário, o painel de uso, a conversão do Office e dos demais formatos (inclusive os de 97-2003 e que nada é buscado fora do arquivo), a recusa e o aceite de riscos de macro e de JavaScript, os desenhos na página, as exportações, as divisões, o layout de páginas, os formulários, os anexos, a numeração Bates e o cabeçalho e rodapé. Com `--registros`, na máquina do Docker, confere também que nomes de arquivos, campos e anexos não aparecem nos registros dos contêineres.
 
 ```sh
 .venv-verif/bin/pip install cryptography
@@ -274,6 +274,15 @@ docker compose -f compose.yaml -f compose.token.yaml up -d
 
 **O que foi validado:** token simulado, SoftHSM2 (biblioteca PKCS#11 real, sem hardware) na imagem Linux da plataforma, o `pcscd` e o polkit de verdade em contêineres, sem leitora, e uma assinatura com um token físico no Windows, direto pelo código do assinador. **Falta** a assinatura com o token no USB de um servidor Linux: faça a primeira numa instância de homologação, com um PDF sintético.
 
+### 4.3.7 Arquivos com macro e JavaScript do PDF
+
+Os dois são recusados por padrão. Quem usa pode liberar **um arquivo de cada vez**, na interface: a tela mostra os riscos, a pessoa marca que os aceita, e a declaração fica na auditoria ("Risco aceito para um arquivo", com a versão do texto). Chaves de API, MCP, lotes e automações não podem liberar.
+
+- **Office com macro:** a macro nunca é executada; o arquivo é só convertido em PDF.
+- **JavaScript do PDF** (ferramenta "Executar JavaScript"): roda no verificador, sem rede, e só pode mudar os campos do formulário.
+
+Para proibir em toda a instalação, no `.env`: `AUTOSPDF_PERMITIR_MACRO_OFFICE=false` ou `AUTOSPDF_PERMITIR_JAVASCRIPT_PDF=false`, e `docker compose up -d`. O que já estiver na fila também deixa de rodar.
+
 ### 4.4 Métricas (Prometheus)
 
 Crie, com uma conta de administrador da organização principal, uma chave de API só com o escopo `metricas` (lê as métricas e nada mais) e use-a como *bearer token*. O painel pronto, com Prometheus, Grafana e alertas, está na seção 4.12:
@@ -376,6 +385,28 @@ PDF digitalizado sem texto precisa passar antes pelo OCR.
 **Depois de mudar o `.env` ou a chave:** `docker compose up -d plataforma`. Instalações anteriores precisam rodar `./scripts/gerar-segredos.sh` antes, para criar o `segredos/ia_chave.txt` vazio; os segredos existentes são mantidos.
 
 **Validado só contra modelos simulados** (`plataforma/testes/test_x_ia.py`). Falta conferir com o modelo real do escritório e com a chave real. Limites em [`lacunas.md`](lacunas.md).
+
+### 4.8.1 Página da web para PDF (opcional)
+
+Desligada por padrão, porque faz o servidor abrir endereços escolhidos por quem usa. Quem os abre é um contêiner separado, o `coletor`: ele não tem banco, arquivos nem os segredos dos outros serviços, e recusa qualquer endereço que não seja público.
+
+1. Numa instalação que já existia, crie o segredo que falta: `./scripts/gerar-segredos.sh` (os existentes são mantidos).
+2. Suba com a sobreposição, junto das que você já usa:
+
+   ```sh
+   docker compose -f compose.yaml -f compose.pagina-web.yaml up -d
+   ```
+
+3. Em Meus arquivos aparece o botão **Página da web em PDF**. Para desligar, suba de novo sem a sobreposição, com `--remove-orphans`.
+
+O que saber antes de ligar:
+
+- O `coletor` é o único serviço que abre os endereços digitados. No firewall do servidor, a saída dele só precisa de DNS e das portas 80 e 443; bloqueie ali também as redes internas, como segunda barreira.
+- O site visitado vê o endereço IP do servidor.
+- A página é montada sem executar JavaScript e sem login. Páginas que dependem disso saem incompletas, e a tela avisa.
+- A auditoria guarda só o nome do site, não o endereço completo.
+
+Para conferir, rode `scripts/verificar_funcoes.py` (seção 3) com a sobreposição ligada: ele tenta alcançar os outros contêineres, a própria máquina e o endereço de metadados das nuvens, e todos precisam ser recusados. Com `--pagina-publica https://example.com/`, converte também uma página de verdade, saindo para a internet.
 
 ### 4.9 Login único (OIDC ou SAML) e provisionamento SCIM (opcional)
 
@@ -575,6 +606,7 @@ O AutosPDF publica as métricas de todos os servidores do conjunto em `/api/v1/m
   - Conversores sem privilégios: `cap_drop: ALL`, `read_only`, `no-new-privileges`, `tmpfs`.
   - Limites de memória (sem swap), CPU e processos em cada contêiner, conferidos por `python scripts/verificar_limites.py` na máquina do Docker. O `/tmp` de cada serviço é memória e conta no limite do contêiner: encher o `/tmp` derruba só aquele contêiner. Ao mudar `AUTOSPDF_TMP_*`, mantenha-o compatível com `AUTOSPDF_MEMORIA_*`.
   - Núcleo e verificador sem rede externa nem volumes de usuários.
+  - Office com macro e JavaScript do PDF recusados; liberados um a um, por quem usa, com aceite de riscos auditado (seção 4.3.7).
   - Leitores de PDF, imagens e outros formatos com teto de passos, de saída e de tempo. Ao bater no teto, a operação recusa o arquivo ou avisa que a conferência ficou incompleta.
   - Fila com duração máxima por trabalho, limite por pessoa e rodízio, para que ninguém segure a vez dos outros.
 - **Acesso**
@@ -589,6 +621,7 @@ O AutosPDF publica as métricas de todos os servidores do conjunto em `/api/v1/m
 - **Rede e terceiros**
   - Cabeçalhos CSP estrita, HSTS, `nosniff`, `DENY` e `no-referrer`.
   - Telemetria do núcleo desligada. Envio a serviços externos desligado.
+  - Página da web para PDF desligada; quando ligada, roda num serviço isolado que só abre endereços públicos (seção 4.8.1).
   - Assistente de IA desligado por padrão. Com provedor externo, cada envio pede a confirmação de quem usa. As ações propostas pelo modelo são validadas no servidor e só rodam depois de confirmadas.
 
 Esse conjunto segue as recomendações OWASP aplicáveis. Isso **não** é declaração de conformidade com a LGPD.
@@ -605,6 +638,7 @@ python -m venv .venv && .venv/Scripts/pip install -e "plataforma[teste]" -c plat
 .venv/Scripts/python scripts/dev_local.py --novo       # plataforma em http://127.0.0.1:8000 (PostgreSQL embutido)
 #   --nuvem-simulada liga o Google Drive e o Microsoft com os simuladores dos testes (página de consentimento local)
 #   --ia-simulada [local|externo] liga o assistente de IA com os modelos simulados dos testes (nada sai para a rede)
+#   --pagina-simulada liga a página da web em PDF com um site sintético local (http://site.teste/)
 #   --tsa-simulada liga o carimbo de tempo com a autoridade simulada dos testes (porta 18318; pare o dev_local antes da suíte)
 #   --keycloak-teste liga OIDC, SAML e SCIM com o Keycloak de teste (antes: scripts/keycloak_teste.py subir; --sso-exclusivo opcional)
 # login único contra um Keycloak real, local e descartável (contêiner autospdf-teste-kc, portas 18080/18444 só em 127.0.0.1):

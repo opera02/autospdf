@@ -1,0 +1,52 @@
+# Página da web para PDF (PDF-36, ADR 70): sobreposição opcional, desligada por padrão. Use junto do compose.yaml:
+#
+#   docker compose -f compose.yaml -f compose.pagina-web.yaml up -d
+#
+# Antes, em instalação que já existia, rode ./scripts/gerar-segredos.sh de novo: ele cria só o que falta (coletor_token.txt).
+#
+# O coletor é o único programa que abre endereços digitados por quem usa. Por isso roda separado: não tem banco, volumes
+# nem os segredos dos outros, e só ele fica na rede "saida", com acesso à internet. A plataforma fala com ele pela rede
+# interna "coleta". Ele recusa endereços de rede interna, mas quem administra pode somar um bloqueio no firewall do
+# servidor: a saída desta rede só precisa de DNS e das portas 80 e 443. O site visitado vê o endereço IP deste servidor.
+
+services:
+  coletor:
+    image: ${AUTOSPDF_IMAGEM_PLATAFORMA:-autospdf/plataforma:0.1.0}
+    command: ["coletor", "--porta", "8096"]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    read_only: true
+    logging:
+      driver: local
+      options: { max-size: "10m", max-file: "5" }
+    environment:
+      AUTOSPDF_COLETOR_TOKEN_ARQUIVO: /run/secrets/coletor_token
+    secrets: [coletor_token]
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    mem_limit: ${AUTOSPDF_MEMORIA_COLETOR:-768m}
+    memswap_limit: ${AUTOSPDF_MEMORIA_COLETOR:-768m}
+    cpus: ${AUTOSPDF_CPUS_COLETOR:-1}
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "autospdf", "saude", "--url", "http://127.0.0.1:8096/saude"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    networks: [coleta, saida]
+
+  plataforma:
+    environment:
+      AUTOSPDF_URL_COLETOR: http://coletor:8096
+      AUTOSPDF_COLETOR_TOKEN_ARQUIVO: /run/secrets/coletor_token
+    secrets: [coletor_token]
+    networks: [borda, interna, motor, isolada, coleta]
+
+networks:
+  coleta: { internal: true }
+  saida: {}
+
+secrets:
+  coletor_token:
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/coletor_token.txt

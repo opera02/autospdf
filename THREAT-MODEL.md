@@ -6,7 +6,7 @@ Os títulos e códigos em inglês seguem o formato lido pela ferramenta de audit
 ## System
 Plataforma web de PDF hospedada pelo próprio escritório (Docker Compose, Linux). Um proxy Caddy publica uma única porta com
 TLS; atrás dele ficam a plataforma (FastAPI), o trabalhador (fila no PostgreSQL), o núcleo Stirling-PDF (parte MIT, sem
-login), o verificador (PdfCraft) e, opcionalmente, o assinador do token A3. Pode ficar exposta à internet ou só na rede
+login), o verificador (PdfCraft) e, opcionalmente, o assinador do token A3 e o coletor de páginas da web. Pode ficar exposta à internet ou só na rede
 interna. Uma instalação pode ter várias organizações isoladas. Os documentos são sigilosos (advocacia).
 Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/dev_local.py`, `scripts/ensaio_*.py`, `relatorios/**`.
 
@@ -25,6 +25,7 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
   outra organização pela interface. Recupera a administração só de uma organização sem ninguém ativo nela.
 - P9 Operador do servidor: controla `.env`, `segredos/`, volumes e o Docker. Trusted for: tudo.
 - P10 Modelo de IA (local ou externo): devolve texto e propostas. Trusted for: nothing; suas ações dependem da confirmação da pessoa.
+- P11 Site aberto pelo coletor: controla a página, os redirecionamentos, as folhas de estilo e as imagens. Trusted for: nothing.
 
 ## Assets
 - A1 Conteúdo dos documentos, nomes de arquivos e comentários: sigilo profissional.
@@ -37,7 +38,7 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 ## Wanted
 - W1 Uma pessoa ou organização lê, altera ou apaga dados de outra sem permissão. Where: S1, S2, S4, S6. Why: A1.
 - W2 Entrar como outra pessoa, manter o acesso depois de encerrado ou ganhar papel de administração. Where: S1, S3. Why: A3.
-- W3 Um arquivo malicioso executa código, lê arquivos do servidor ou faz a plataforma acessar a rede (SSRF). Where: S5, S6. Why: A1, A4.
+- W3 Um arquivo malicioso executa código, lê arquivos do servidor ou faz a plataforma acessar a rede (SSRF). Where: S5, S6, S11. Why: A1, A4.
 - W4 Script de um arquivo ou nome de arquivo roda no navegador de outra pessoa. Where: S7, S2. Why: A3.
 - W5 Assinar em nome de outra pessoa, ou gastar tentativas do PIN do token. Where: S8, S2. Why: A2.
 - W6 Segredos, senhas ou texto de documentos em log, métrica, erro, URL ou relatório. Where: S1, S4, S9. Why: A1, A3.
@@ -52,6 +53,7 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - N5 O login OIDC liga a conta existente pelo e-mail confirmado, inclusive de administração e de outra organização. Reason: decisão documentada; o provedor é confiável para identificar pessoas. Source: `docs/arquitetura.md`, ADR 58 e 62.
 - N6 Redefinir a senha não revoga as chaves de API. Reason: a tela avisa, e elas são revogadas à parte. Source: `docs/arquitetura.md`, ADR 66.
 - N7 O cadastro e o SCIM respondem que um e-mail já existe na instalação. Reason: o e-mail é único por desenho. Source: `docs/arquitetura.md`, ADR 62.
+- N8 O código de um PDF muda os campos daquele mesmo PDF depois que a pessoa aceitou os riscos. Reason: é o que ela pediu; o alcance fora dos campos interessa. Source: `docs/arquitetura.md`, ADR 71.
 
 ## Validation
 - V1 O achado diz quem envia a requisição ou o arquivo, a rota ou o leitor que o recebe e o caminho até o dano, com arquivo e linha.
@@ -96,21 +98,24 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
   - I10 Todo objeto é cifrado com autenticação e preso à organização e ao identificador. Enforced: `plataforma/autospdf/armazenamento.py` `Chaveiro`, `Armazenamento`.
 
 ### S5 Leitura e conversão de arquivos
-- paths: `plataforma/autospdf/entradas.py`, `plataforma/autospdf/pdf_util.py`, `plataforma/autospdf/office.py`, `plataforma/autospdf/imagens.py`, `plataforma/autospdf/exportacao.py`, `plataforma/autospdf/inspecao.py`, `plataforma/autospdf/anexos.py`, `plataforma/autospdf/formularios.py`, `plataforma/autospdf/ferramentas_pdf.py`
+- paths: `plataforma/autospdf/entradas.py`, `plataforma/autospdf/pdf_util.py`, `plataforma/autospdf/office.py`, `plataforma/autospdf/ole2.py`, `plataforma/autospdf/riscos.py`, `plataforma/autospdf/imagens.py`, `plataforma/autospdf/exportacao.py`, `plataforma/autospdf/inspecao.py`, `plataforma/autospdf/anexos.py`, `plataforma/autospdf/formularios.py`, `plataforma/autospdf/ferramentas_pdf.py`
 - reached by: P5 por meio de P2, P3 ou P4
 - input: bytes de PDF, Office, HTML, e-mail, SVG, EPUB, CBZ, imagens, ZIP
 - invariants:
   - I11 O formato é conferido pelo conteúdo, e a expansão tem limite. Enforced: `plataforma/autospdf/entradas.py` `preparar`, `plataforma/autospdf/pdf_util.py` `validar_pdf`.
   - I12 HTML, e-mail, SVG e EPUB são convertidos sem script e sem buscar nada fora do arquivo. Enforced: `plataforma/autospdf/entradas.py`.
+  - I23 Arquivo com macro só entra com o aceite da própria pessoa, numa sessão web, e a macro nunca é executada. A macro é reconhecida pelo tipo declarado no pacote, não só pelo nome da parte. Enforced: `plataforma/autospdf/riscos.py` `exigir`, `plataforma/autospdf/office.py`.
 
 ### S6 Fila, núcleo e verificador
-- paths: `plataforma/autospdf/trabalhos.py`, `plataforma/autospdf/verificador.py`, `plataforma/autospdf/adaptadores/stirling.py`, `plataforma/autospdf/adaptadores/pdfcraft.py`
+- paths: `plataforma/autospdf/trabalhos.py`, `plataforma/autospdf/execucao_js.py`, `plataforma/autospdf/verificador.py`, `plataforma/autospdf/adaptadores/stirling.py`, `plataforma/autospdf/adaptadores/pdfcraft.py`
 - reached by: P3, P4, P5
 - input: parâmetros e bytes autorizados; respostas do núcleo e do PdfCraft
 - invariants:
   - I13 A autorização é conferida de novo na execução, com os escopos da chave que pediu o trabalho. Enforced: `plataforma/autospdf/trabalhos.py` `_quem_pediu`.
   - I22 Todo trabalho tem duração máxima, e ninguém ocupa a fila sozinho. Enforced: `plataforma/autospdf/trabalhos.py` `prazo_total`, `conferir_fila`, `reivindicar`.
   - I14 A verificação de tarjas falha fechada e vale só para o SHA-256 daquela versão. Enforced: `plataforma/autospdf/trabalhos.py`, `plataforma/autospdf/servicos.py` `verificacao_vigente`.
+
+  - I24 JavaScript de PDF só roda com o aceite gravado no trabalho, no verificador sem rede, e só pode mudar campos, nunca as ações deles. Enforced: `plataforma/autospdf/app.py` `_enfileirar_pedido`, `plataforma/autospdf/trabalhos.py` `_executar`, `plataforma/autospdf/execucao_js.py` `conferir`.
 
 ### S7 Interface web
 - paths: `plataforma/autospdf/web/**`
@@ -128,7 +133,7 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
   - I17 Um PIN recusado não é tentado de novo. Enforced: `plataforma/autospdf/assinador.py` `_pin_ja_recusado`.
 
 ### S9 Serviços externos, IA e métricas
-- paths: `plataforma/autospdf/ia.py`, `plataforma/autospdf/nuvens.py`, `plataforma/autospdf/adaptadores/nuvem.py`, `plataforma/autospdf/adaptadores/nextcloud.py`, `plataforma/autospdf/adaptadores/modelo.py`, `plataforma/autospdf/observabilidade.py`
+- paths: `plataforma/autospdf/ia.py`, `plataforma/autospdf/campos_ia.py`, `plataforma/autospdf/nuvens.py`, `plataforma/autospdf/adaptadores/nuvem.py`, `plataforma/autospdf/adaptadores/nextcloud.py`, `plataforma/autospdf/adaptadores/modelo.py`, `plataforma/autospdf/observabilidade.py`
 - reached by: P3, P5, P8, P10
 - input: endereços configurados, arquivos remotos, respostas do modelo
 - invariants:
@@ -141,6 +146,15 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - input: variáveis, imagens, fontes baixadas
 - invariants:
   - I20 Só o proxy publica porta; núcleo, verificador e assinador ficam em redes internas. Enforced: `compose.yaml` `networks`.
+
+### S11 Coletor de páginas da web (opcional)
+- paths: `plataforma/autospdf/coletor.py`, `plataforma/autospdf/folhas_estilo.py`, `compose.pagina-web.yaml`
+- reached by: P3, P11
+- input: endereço digitado, respostas do site, folhas de estilo e imagens
+- invariants:
+  - I25 Só endereço público, conferido depois da resolução do nome e a cada redirecionamento, com a conexão presa ao IP conferido. Enforced: `plataforma/autospdf/coletor.py` `Buscador`.
+  - I26 O coletor não tem banco, volumes nem segredos de outros serviços; fica fora das redes do banco, do núcleo e do verificador, e é o único que abre o endereço digitado. Enforced: `compose.pagina-web.yaml`.
+  - I27 Estilo e texto da página não buscam recurso por fora do coletor nem cobrem o endereço e a data do topo do PDF. Enforced: `plataforma/autospdf/folhas_estilo.py` `_so_aparencia`, `plataforma/autospdf/coletor.py` `_arrumar_estilos`.
 
 ## Global invariants
 - G1 Nenhuma consulta SQL é montada com texto de quem usa. Enforced: `plataforma/autospdf/db.py` e parâmetros `%s` em todas as consultas.

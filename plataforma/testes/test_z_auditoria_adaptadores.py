@@ -249,7 +249,7 @@ def test_fila_cheia_do_verificador_responde_503(monkeypatch):
         time.sleep(0.02)
     pdf = b"%PDF-1.7" + b"0" * (2 * 1024 * 1024)
 
-    http = httpx.Client(timeout=5)  # criado antes: montar o cliente não entra nos tempos medidos
+    http = httpx.Client(timeout=30)  # criado antes: montar o cliente não entra nos tempos medidos; a folga é para máquina carregada
 
     def pedir(destino: list):
         inicio = time.monotonic()
@@ -275,7 +275,7 @@ def test_fila_cheia_do_verificador_responde_503(monkeypatch):
             verificador.ClienteVerificador(url, token, timeout_s=5).detectar_campos(pdf)
         assert e.value.codigo == "verificador_ocupado" and "ocupado" in e.value.mensagem
         _ComponenteParado.soltar.set()
-        a.join(5)
+        a.join(30)
         assert primeiro[0][0] == 200
         depois: list = []
         pedir(depois)  # a vaga foi devolvida

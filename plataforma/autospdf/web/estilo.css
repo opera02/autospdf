@@ -436,7 +436,9 @@ h4.secao-painel { margin: 0.9rem 0 0.35rem; }
 .barra-meio .campo-busca { width: 100%; max-width: 22rem; min-width: 8.5rem; }
 .barra-fim { display: flex; align-items: center; gap: 0.4rem; flex: none; }
 .barra-compacta .vista-botao { padding: 0 0.55rem; }
-.barra-compacta .vista-botao > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.barra-compacta .vista-botao > span, .barra-apertada .barra-fim .botao.primario > span {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
 .contador-selecao { font-size: 0.8rem; font-weight: var(--font-weight-semibold); color: var(--c-accent-text); white-space: nowrap; }
 .contador-selecao:empty { display: none; }
 .grupo-exportar { display: inline-flex; gap: 0.35rem; }
@@ -537,6 +539,16 @@ h4.secao-painel { margin: 0.9rem 0 0.35rem; }
 .pagina-caixa.pequena .pagina-indisponivel .sutil { display: none; }
 .camada { position: absolute; inset: 0; }
 .desenhavel .camada { cursor: crosshair; touch-action: none; }
+.tela-desenho { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
+.formas-desenho { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.35rem; }
+.forma-desenho {
+  display: flex; flex-direction: column; align-items: center; gap: 0.2rem; padding: 0.45rem 0.2rem; border: 1px solid var(--c-border-strong);
+  border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 0.72rem; cursor: pointer;
+}
+.forma-desenho:hover { background: rgba(37, 99, 235, 0.06); }
+.forma-desenho[aria-checked="true"] { border-color: var(--c-primary-solid); background: rgba(37, 99, 235, 0.12); font-weight: 600; }
+.campos-desenho { display: flex; flex-direction: column; gap: 0.6rem; }
+.campos-desenho[hidden] { display: none; }
 .destaque-achado {
   position: absolute; border: 2px solid #dc2626; background: rgba(220, 38, 38, 0.2); border-radius: 2px;
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.7); animation: pulsar 1.6s ease-in-out 2;
@@ -785,6 +797,8 @@ dialog.dialogo::backdrop { background: var(--c-overlay); }
 .dialogo-corpo { padding: 1rem 1.1rem 1.1rem; overflow-y: auto; }
 .dialogo-acoes { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
 .texto-dialogo { margin: 0 0 0.75rem; font-size: 0.875rem; }
+.lista-riscos { margin: 0 0 0.75rem; padding-left: 1.1rem; font-size: 0.875rem; }
+.lista-riscos li { margin-bottom: 0.4rem; }
 
 .relatorio { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 0.75rem; }
 /* inspeção (propriedades, PDF/A, JavaScript) */

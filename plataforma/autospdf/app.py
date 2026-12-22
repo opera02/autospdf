@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import celular, limites, observabilidade, politicas, scim, servidores, sso
-from . import __version__, anexos, auditoria, automacoes, catalogo, certificados, comentarios, contas, db, divisao, entradas, exportacao, ferramentas_pdf, formularios, ia, imagens, manutencao, nuvens, office, paragrafos, pdf_util, pedidos_assinatura, revisao_ocr, seguranca, servicos, token_a3, trabalhos
+from . import __version__, anexos, auditoria, automacoes, campos_ia, catalogo, certificados, coletor, comentarios, contas, db, divisao, entradas, exportacao, ferramentas_pdf, formularios, ia, imagens, manutencao, nuvens, office, paragrafos, pdf_util, pedidos_assinatura, revisao_ocr, riscos, seguranca, servicos, token_a3, trabalhos
 from .autorizacao import PODE_LER
 from .adaptadores.pdfcraft import FalhaExecucao, PdfCraft
 from .adaptadores import modelo as modelo_ia
@@ -98,6 +98,7 @@ class Estado:
         token = config.extras.get("token_verificador", "")
         self.verificador = ClienteVerificador(config.url_verificador, token, config.timeout_pdfcraft_s + 30, timeout_ocr_s=config.timeout_ocr_s + 30) \
             if config.pdfcraft_modo == "servico" else None
+        self.coletor = coletor.ClienteColetor(config.url_coletor, config.extras.get("token_coletor", "")) if config.url_coletor else None
         self.miniaturas: OrderedDict[str, bytes] = OrderedDict()
         self.trava_miniaturas = threading.Lock()
         self.cache_info = CacheLRU(max_itens=500, max_bytes=8 * 1024 * 1024)       # páginas, metadados, marcadores
@@ -247,6 +248,7 @@ class PedidoOperacao(BaseModel):
     entradas: list[str] = Field(min_length=1, max_length=50)
     parametros: dict[str, Any] = Field(default_factory=dict)
     chave_idempotencia: str | None = Field(default=None, max_length=100)
+    aceite_riscos: str = Field(default="", max_length=100)   # só para operações com `risco` no catálogo (ADR 67 e 71)
 
 
 class AlteraPoliticas(BaseModel):
@@ -414,6 +416,17 @@ class PedidoPropostaIA(BaseModel):
 
 class PedidoClassificacaoIA(BaseModel):
     versao_id: str = Field(max_length=64)
+    confirmar_envio_externo: bool = False
+
+
+class PaginaWeb(BaseModel):
+    url: str = Field(min_length=1, max_length=2000)
+    pasta: str = Field(default="/", max_length=2000)
+
+
+class PedidoCamposIA(BaseModel):
+    versao_id: str = Field(max_length=64)
+    paginas: str | None = Field(default=None, max_length=200)
     confirmar_envio_externo: bool = False
 
 
@@ -597,6 +610,12 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     @app.exception_handler(comentarios.ErroComentario)
     async def _erro_comentario(request: Request, e: comentarios.ErroComentario):
         return _erro(e.status, e.codigo, e.mensagem)
+
+    @app.exception_handler(riscos.RiscoRecusado)
+    async def _risco_recusado(request: Request, e: riscos.RiscoRecusado):
+        if e.status == 403:
+            _auditar_negacao(request, "risco.aceitar", None, None, e.codigo)
+        return _erro(e.status, e.codigo, e.mensagem, **e.extra)
 
     @app.exception_handler(automacoes.ErroAutomacao)
     async def _erro_automacao(request: Request, e: automacoes.ErroAutomacao):
@@ -1047,7 +1066,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         return {"id": str(u["id"]), "email": u["email"], "nome": u["nome"], "papel": u["papel"], "preferencias": u["preferencias"],
                 "equipes": [{"id": str(x["id"]), "nome": x["nome"], "papel": x["papel"]} for x in eqs],
                 "credencial": p.tipo, "escopos": sorted(p.escopos), "versao": __version__,
-                "deve_trocar_senha": u["deve_trocar_senha"],
+                "deve_trocar_senha": u["deve_trocar_senha"], "recursos": {"pagina_web": E().coletor is not None},
                 "organizacao": {"id": str(u["org_id"]), "nome": u["org_nome"], "principal": u["org_principal"]}}
 
     @app.patch("/api/v1/eu/preferencias")
@@ -1295,16 +1314,25 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             return corpo
 
     @app.post("/api/v1/arquivos/de-office", status_code=201)
-    def enviar_office(arquivo: UploadFile = File(...), pasta: str = Form("/"), p: Principal = Depends(principal)):
-        """Word, Excel, PowerPoint, OpenDocument, RTF, texto ou CSV → um PDF novo em Meus arquivos (PDF-19). O documento de
-        origem não é guardado; o nome original não vai ao núcleo."""
+    def enviar_office(arquivo: UploadFile = File(...), pasta: str = Form("/"), aceite_riscos: str = Form("", max_length=40),
+                      p: Principal = Depends(principal)):
+        """Word, Excel, PowerPoint (também os de 97-2003), OpenDocument, RTF, texto ou CSV → um PDF novo em Meus arquivos
+        (PDF-19). O documento de origem não é guardado; o nome original não vai ao núcleo. Arquivo com macro só com o aceite
+        de riscos da própria pessoa (ADR 67); a macro nunca é executada."""
+        aceito = {}
+
         def converter(nome: str, dados: bytes):
             doc = office.validar(nome, dados)
+            avisos = ()
+            if doc.macro:
+                risco = riscos.exigir("office_macro", aceite_riscos, permitido=E().config.permitir_macro_office, canal=p.canal)
+                aceito.update(aceite=risco.aceite, origem_sha256=hashlib.sha256(dados).hexdigest())
+                avisos = ("A macro não foi executada e não está no PDF. Confira os valores que ela calcularia.",)
             r = E().stirling.chamar("/api/v1/convert/file/pdf", [], timeout_s=300,
                                     anexos=[("fileInput", f"entrada.{doc.formato}", doc.dados, "application/octet-stream")])
-            return r.conteudo, doc.formato, ()
+            return r.conteudo, doc.formato, avisos
 
-        return _converter_envio(arquivo, pasta, p, converter, "documento.converter_office")
+        return _converter_envio(arquivo, pasta, p, converter, "documento.converter_office", aceito)
 
     @app.post("/api/v1/arquivos/de-documento", status_code=201)
     def enviar_documento(arquivo: UploadFile = File(...), pasta: str = Form("/"), p: Principal = Depends(principal)):
@@ -1316,16 +1344,42 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
         return _converter_envio(arquivo, pasta, p, converter, "documento.converter")
 
-    def _converter_envio(arquivo: UploadFile, pasta: str, p: Principal, converter, acao: str) -> dict:
+    def _converter_envio(arquivo: UploadFile, pasta: str, p: Principal, converter, acao: str, aceito: dict | None = None) -> dict:
         """`converter(nome, dados)` devolve (PDF, formato, avisos). O arquivo de origem não é guardado, e o nome original não vai
-        ao núcleo."""
+        ao núcleo. `aceito`, preenchido por `converter`, é o risco assumido pela pessoa, que fica na trilha de auditoria."""
         p.exigir_escopo("arquivos:escrever", "documento.enviar")
         dados = arquivo.file.read(config.max_upload_bytes + 1)
         if len(dados) > config.max_upload_bytes:
             raise ErroApi(413, "arquivo_grande", f"O arquivo excede {config.max_upload_mb} MB.")
-        nome, e = arquivo.filename or "", E()
+        nome = arquivo.filename or ""
+        return _guardar_convertido(p, nome.rpartition(".")[0], pasta, lambda: converter(nome, dados), acao, {}, aceito)
+
+    @app.post("/api/v1/arquivos/de-pagina", status_code=201)
+    def enviar_pagina(dados: PaginaWeb, p: Principal = Depends(principal)):
+        """Página pública da web → um PDF novo em Meus arquivos (PDF-36, ADR 70). Quem abre o endereço é o coletor, um serviço
+        à parte; scripts não rodam. A trilha guarda só o nome do site, nunca o endereço completo nem o título."""
+        p.exigir_escopo("arquivos:escrever", "documento.enviar")
+        if E().coletor is None:
+            raise ErroApi(404, "pagina_web_desligada", "A conversão de páginas da web está desligada nesta instalação.")
+        url = dados.url.strip()
+        if not re.match(r"[a-z][a-z0-9+.-]*:", url, re.I):   # digitado sem o começo, como num navegador
+            url = "https://" + url
         try:
-            novo, formato, avisos = converter(nome, dados)
+            pagina = E().coletor.coletar(url)
+        except coletor.ColetaRecusada as ex:
+            raise ErroApi(503 if ex.codigo == "coletor_indisponivel" else 422, ex.codigo, ex.mensagem) from None
+
+        def converter():
+            doc = entradas._html(pagina.html)
+            return entradas.converter(E().stirling, doc), "pagina_web", (*pagina.avisos, *doc.avisos)
+
+        nome = re.sub(r"\s*[/\\]+\s*", " - ", pagina.titulo)
+        return _guardar_convertido(p, nome, dados.pasta, converter, "documento.converter_pagina", {"host": urlsplit(pagina.url).hostname or ""})
+
+    def _guardar_convertido(p: Principal, nome: str, pasta: str, converter, acao: str, detalhe: dict, aceito: dict | None = None) -> dict:
+        e = E()
+        try:
+            novo, formato, avisos = converter()
         except office.OfficeInvalido as ex:
             raise ErroApi(422, "formato_invalido", str(ex)) from None
         except ErroNucleo as ex:
@@ -1335,8 +1389,10 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                                                    "recurso que o conversor não reconhece. Abra no editor, salve de novo e reenvie.") from None
         pdf_util.validar_pdf(novo, config.max_upload_bytes * 4)
         with e.banco.conexao() as c:
-            d, v = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=servicos.nome_seguro(nome.rpartition(".")[0]), pasta=pasta, dados=novo)
-            _audit(c, p, acao, "documento", d["id"], detalhe={"formato": formato, "versao": str(v["id"])})
+            d, v = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=servicos.nome_seguro(nome), pasta=pasta, dados=novo)
+            _audit(c, p, acao, "documento", d["id"], detalhe={"formato": formato, **detalhe, "versao": str(v["id"])})
+            if aceito:
+                _audit(c, p, "risco.aceitar", "documento", d["id"], detalhe={**aceito, "versao": str(v["id"])})
             corpo = {"id": str(d["id"]), "nome": d["nome"], "pasta": d["pasta"], "versao_atual": _versao_publica(c, v), "avisos": list(avisos)}
             corpo["automacao"] = _disparar_pasta(c, p, d, v)
             return corpo
@@ -2269,6 +2325,8 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     def _disponivel(op_id: str, componente: str) -> bool:
         if componente == "pdfcraft" and config.pdfcraft_modo == "desligado":
             return False
+        if (risco := catalogo.OPERACOES[op_id].risco) and not riscos.permitido(config, risco):
+            return False
         if op_id == "carimbo_tempo" and not config.tsa_url:
             return False
         if op_id == "assinar_token" and not config.url_assinador:
@@ -2340,8 +2398,9 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     def _criar_trabalho(p: Principal, op_id: str, pedido: PedidoOperacao) -> dict:
         op, params = _validar_pedido(p, op_id, pedido.parametros, len(pedido.entradas))
+        aceito = riscos.exigir(op.risco, pedido.aceite_riscos, permitido=riscos.permitido(E().config, op.risco), canal=p.canal) if op.risco else None
         with E().banco.conexao() as c:
-            t = _enfileirar_pedido(c, p, op, params, pedido.entradas, pedido.chave_idempotencia)
+            t = _enfileirar_pedido(c, p, op, params, pedido.entradas, pedido.chave_idempotencia, aceito=aceito)
         return trabalhos.publico(t)
 
     def _relatorio_da_leitura(c, p: Principal, params: dict, versoes: list[dict], leitura_op: str, op_id: str) -> dict:
@@ -2373,9 +2432,13 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             raise catalogo.ParametroInvalido(f"“Alterações”: {ex}") from None
 
     def _enfileirar_pedido(c, p: Principal, op: catalogo.Operacao, params: dict, entradas: list, chave: str | None = None,
-                           lote_id: uuid.UUID | None = None) -> dict:
+                           lote_id: uuid.UUID | None = None, aceito: riscos.Risco | None = None) -> dict:
         op_id = op.id
         e = E()
+        if op.risco:   # nenhum caminho enfileira uma operação de risco sem a declaração conferida em _criar_trabalho
+            if aceito is None or aceito.id != op.risco:
+                raise ErroApi(422, "risco_requer_aceite", f"“{op.nome}” exige a declaração de aceite de riscos, um arquivo de cada vez.")
+            params = {**params, "_risco_aceito": aceito.aceite}
         versoes = [versao_para_leitura(c, p, vid, f"operacao.{op_id}") for vid in entradas]
         if p.tipo != "sistema":   # a verificação que a política da instalação exige não conta no limite da pessoa
             trabalhos.conferir_fila(c, e.config, solicitante_id=p.usuario_id, versoes=versoes, chave_idempotencia=chave)
@@ -2401,6 +2464,9 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                                  escopos=None if p.tipo == "sessao" else sorted(p.escopos), chave_id=p.chave_id)
         _audit(c, p, "trabalho.criar", "trabalho", t["id"], detalhe={"operacao": op_id, "entradas": [str(v["id"]) for v in versoes],
                                                                      **({"lote": str(lote_id)} if lote_id else {})})
+        if aceito is not None:
+            _audit(c, p, "risco.aceitar", "documento", versoes[0]["documento_id"],
+                   detalhe={"aceite": aceito.aceite, "trabalho": str(t["id"]), "versao": str(versoes[0]["id"])})
         if op_id == "assinar_token":   # quem pediu, em nome de quem, com qual certificado e em qual versão
             r, papel = _token_para_usar(c, p, params["certificado_token"])
             _audit(c, p, "token.usar", "token_certificado", r["id"],
@@ -2604,6 +2670,35 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             _audit(c, p, "ia.classificar", "documento", v["documento_id"], detalhe={**base, "pasta_existente": r["pasta_existente"]})
         return {**r, "documento_id": str(v["documento_id"]), "sou_dono": bool(v["sou_dono"]), "externo": base["externo"],
                 "modelo": base["modelo"]}
+
+    @app.post("/api/v1/ia/campos")
+    def ia_campos(dados: PedidoCamposIA, p: Principal = Depends(principal)):
+        """Campos de formulário propostos pela IA, no formato de `criar_campos`. Nada é criado (ADR 69)."""
+        ctx = _ia(p, "arquivos:ler", "ia.campos", dados.confirmar_envio_externo)
+        e = E()
+        with e.banco.conexao() as c:
+            v = versao_para_leitura(c, p, dados.versao_id, "ia.campos")
+            pdf = e.arm.ler(c, v["blob_id"])
+        motor = e.verificador or e.pdfcraft
+        if motor is None:
+            raise ErroApi(503, "desativado", "A detecção de campos depende do PdfCraft, que está desativado neste servidor.")
+        info = ferramentas_pdf.info_paginas(pdf)
+        paginas = ia.ler_paginas(dados.paginas, info["paginas"])
+        if len(paginas) > campos_ia.MAX_PAGINAS:
+            raise ErroApi(422, "paginas_demais", f"A IA procura campos em até {campos_ia.MAX_PAGINAS} páginas por vez. Escolha um intervalo menor.")
+        try:
+            leitura = motor.ler_linhas(pdf, paginas)
+            lacunas = formularios.sugerir(pdf, motor.detectar_campos(pdf))
+        except FalhaExecucao as f:
+            raise ErroApi(503 if f.codigo in ("verificador_indisponivel", "verificador_ocupado", "tempo_excedido", "componente_ausente") else 422, f.codigo, f.mensagem) from None
+        nomes, posicoes = formularios.existentes(pdf)
+        mapa = campos_ia.Mapa(leitura, lacunas, {n: tuple(info["tamanhos"][n - 1]) for n in paginas}, posicoes)
+        _, escolhidos = ia.preparar(ctx.cfg, [mapa.textos.get(n, "") for n in range(1, info["paginas"] + 1)], dados.paginas)
+        base = {"versao": str(v["id"]), **_meta_ia(ctx.cfg), "paginas": len(paginas), "caracteres": sum(len(t) for t in escolhidos.values())}
+        r = _consultar_ia(p, "ia.campos", v["documento_id"], lambda: campos_ia.propor(ctx, mapa, paginas, escolhidos, nomes), base)
+        with e.banco.conexao() as c:
+            _audit(c, p, "ia.campos", "documento", v["documento_id"], detalhe={**base, "campos": len(r["campos"]), "descartados": r["descartados"]})
+        return {**r, "versao_id": str(v["id"]), "externo": base["externo"], "modelo": base["modelo"]}
 
     # ------------------------------------------------------------------ automações e lotes (AUT-01, AUT-02, PRO-02)
     def _gerir_automacao(p: Principal, acao: str) -> None:

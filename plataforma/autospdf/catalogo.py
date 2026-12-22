@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
-from . import acessibilidade, anexos, cabecalhos, divisao, formularios, imagens, oculto, paragrafos, revisao_ocr
+from . import acessibilidade, anexos, cabecalhos, carimbos, desenhos, divisao, formularios, imagens, oculto, paragrafos, revisao_ocr
 
 
 class ParametroInvalido(Exception):
@@ -34,7 +34,7 @@ class Param:
     rotulo: str
     tipo: str  # texto | texto_longo | inteiro | numero | booleano | opcao | cor | multiplas | paginas | marcadores | regioes | plano_paginas | certificado | certificado_token | imagem | automacao
     #       | campos_valores | campos_novos | campos_alteracoes | arquivos | anexos | nome_arquivo | leitura_ocr | correcoes_ocr
-    #       | leitura_paragrafos | edicoes_paragrafos
+    #       | leitura_paragrafos | edicoes_paragrafos | desenhos
     campo: str | None = None  # campo multipart do núcleo
     padrao: Any = None
     opcoes: tuple = ()
@@ -49,7 +49,7 @@ class Param:
         if self.padrao is not None:
             d["padrao"] = self.padrao
         if self.opcoes:
-            d["opcoes"] = [{"valor": v, "rotulo": r} for v, r in self.opcoes]
+            d["opcoes"] = [{"valor": v, "rotulo": r, **(carimbos.aparencia(v) if self.tipo == "desenhos" else {})} for v, r in self.opcoes]
         if self.minimo is not None:
             d["minimo"] = self.minimo
         if self.maximo is not None:
@@ -86,6 +86,7 @@ class Operacao:
     verificar_apos: bool = False  # roda a verificação de tarjas (PdfCraft) sobre cada resultado
     fixar_paginas: bool = False  # o núcleo redesenha as páginas: rotação, recorte e anotações entram no conteúdo antes
     gera_varios: str = ""  # "sempre", ou o nome do parâmetro que faz a operação devolver vários arquivos
+    risco: str = ""  # id em riscos.RISCOS: recusada por padrão, só roda com a declaração de aceite de quem pede
     canais: tuple[str, ...] = ("web", "api", "mcp")  # canais que podem pedir a operação (assinatura: nunca pelo MCP/IA)
 
     def esquema(self) -> dict:
@@ -96,7 +97,7 @@ class Operacao:
             "permissao": self.permissao, "automatizavel": self.automatizavel, "altera_conteudo": self.altera_conteudo,
             "timeout_s": self.timeout_s, "falha": "repete uma vez em falha transitória; erro do arquivo não repete; temporários sempre removidos",
             "estado": self.estado, "observacao": self.observacao, "verificar_apos": self.verificar_apos,
-            "gera_varios": self.gera_varios, "canais": list(self.canais),
+            "gera_varios": self.gera_varios, "canais": list(self.canais), "risco": self.risco,
         }
 
 
@@ -641,7 +642,18 @@ _op(Operacao(
     "javascript_pdf", "Mostrar JavaScript", "Lista os scripts guardados no PDF (ao abrir, em links, campos e páginas) e mostra "
     "o código de cada um.",
     "nucleo-stirling", "/api/v1/misc/show-javascript", 1, 1, (), saida="relatorio", altera_conteudo=False, grupo="Segurança",
-    observacao="O código é mostrado como texto e nunca é executado.",
+    observacao="O código é mostrado como texto e não é executado aqui.",
+))
+_op(Operacao(
+    "executar_javascript", "Executar JavaScript", "Roda o código guardado no PDF (o de abertura e o cálculo dos campos e, se quiser, o de um "
+    "botão), num serviço isolado e sem rede, e mostra o que ele fez e o que tentou fazer.",
+    "pdfcraft", None, 1, 1,
+    (Param("botao", "Acionar o botão (opcional)", "texto", padrao="", maximo=200, sigiloso=True,
+           ajuda="Nome do botão do formulário, como aparece em “Mostrar JavaScript”. Vazio: só a abertura e o cálculo dos campos."),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (calculado)", grupo="Segurança", automatizavel=False, tentativas=1, timeout_s=300, canais=("web",), risco="javascript_pdf",
+    observacao="Recusada por padrão: antes de rodar, você lê os riscos e declara que os aceita, a cada arquivo. Só os campos do formulário podem "
+               "mudar; se o código mexer em outra coisa, o resultado é descartado.",
 ))
 _op(Operacao(
     "informacao_oculta", "Procurar informação oculta", "Conta o que fica escondido no PDF (metadados, anexos, comentários, texto "
@@ -744,6 +756,16 @@ _op(Operacao(
                  "na nota, o ícone."), P_DESTINO, P_CONFIRMA_ASSINATURA),
     sufixo=" (anotado)", grupo="Revisão", timeout_s=300,
     observacao="As anotações levam o seu nome como autor e passam a fazer parte do arquivo: quem receber o PDF poderá lê-las.",
+))
+_op(Operacao(
+    "desenhar", "Desenhar e carimbar", "Desenhe sobre a página com caneta ou marca-texto, trace linha, seta, polígono, nuvem ou "
+    "elipse, e aplique carimbos em português. Tudo fica por cima da página e o texto não muda.",
+    "pdfcraft", None, 1, 1,
+    (Param("desenhos", "Desenhos", "desenhos", obrigatorio=True, maximo=desenhos.MAX_DESENHOS, sigiloso=True,
+           opcoes=tuple((k, m.texto) for k, m in carimbos.MODELOS.items())), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (desenhado)", grupo="Revisão", automatizavel=False, timeout_s=300,
+    observacao="Os desenhos levam o seu nome como autor e passam a fazer parte do arquivo: quem receber o PDF poderá vê-los. Um carimbo "
+               "é só uma marca visual; não é assinatura.",
 ))
 _op(Operacao(
     "substituir_texto", "Substituir texto", "Troca um trecho do texto do PDF por outro, mantendo fonte, tamanho e cor do parágrafo. "
@@ -1287,7 +1309,7 @@ def _converter(p: Param, v: Any) -> Any:
                 raise erro from None
         try:
             return _ESTRUTURADOS[p.tipo](p, v)
-        except (formularios.ValorInvalido, anexos.PedidoInvalido, revisao_ocr.CorrecaoInvalida, paragrafos.EdicaoInvalida) as e:
+        except (formularios.ValorInvalido, anexos.PedidoInvalido, revisao_ocr.CorrecaoInvalida, paragrafos.EdicaoInvalida, desenhos.DesenhoInvalido) as e:
             raise ParametroInvalido(f"“{p.rotulo}”: {e}") from None
     if p.tipo in ("texto", "texto_longo"):
         if not isinstance(v, str):
@@ -1376,7 +1398,7 @@ _ESTRUTURADOS = {"marcadores": _marcadores, "regioes": _regioes, "plano_paginas"
                  "campos_alteracoes": lambda p, v: formularios.validar_alteracoes(v),
                  "arquivos": lambda p, v: anexos.validar_arquivos(v), "anexos": lambda p, v: anexos.validar_numeros(v),
                  "correcoes_ocr": lambda p, v: revisao_ocr.validar_correcoes(v),
-                 "edicoes_paragrafos": lambda p, v: paragrafos.validar_edicoes(v)}
+                 "edicoes_paragrafos": lambda p, v: paragrafos.validar_edicoes(v), "desenhos": lambda p, v: desenhos.validar(v)}
 ESTRUTURADOS = frozenset(_ESTRUTURADOS)  # listas e dicionários: viram JSON quando selados na fila
 
 

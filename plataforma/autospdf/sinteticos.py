@@ -8,6 +8,7 @@ anotações /Redact não aplicadas e trechos efetivamente removidos.
 from __future__ import annotations
 
 import io
+import struct
 import zipfile
 import zlib
 from dataclasses import dataclass, field
@@ -166,6 +167,42 @@ def peticao_com_javascript() -> bytes:
     return b.getvalue()
 
 
+def formulario_com_javascript(ao_abrir: str, no_botao: str) -> bytes:
+    """Formulário com total calculado (quantidade × valor), um script do documento e, se pedido, um botão com código."""
+    import io
+
+    from pypdf import PdfWriter
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, TextStringObject
+
+    def js(codigo: str) -> DictionaryObject:
+        return DictionaryObject({NameObject("/S"): NameObject("/JavaScript"), NameObject("/JS"): TextStringObject(codigo)})
+
+    def campo(tipo: str, nome: str, caixa: tuple, **extra) -> DictionaryObject:
+        d = DictionaryObject({NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/Widget"), NameObject("/FT"): NameObject(tipo),
+                              NameObject("/T"): TextStringObject(nome), NameObject("/F"): NumberObject(4), NameObject("/DA"): TextStringObject("/Helv 12 Tf 0 g"),
+                              NameObject("/Rect"): ArrayObject([NumberObject(v) for v in caixa])})
+        d.update({NameObject("/" + k): v for k, v in extra.items()})
+        return d
+
+    w = PdfWriter(clone_from=io.BytesIO(montar_pdf([Pagina().texto(72, 780, "Planilha de honorarios sintetica", 14)], titulo="Planilha")))
+    conta = 'event.value = this.getField("quantidade").value * this.getField("valor").value;'
+    campos = [w._add_object(campo("/Tx", n, (72, 700 - 40 * i, 220, 720 - 40 * i), V=TextStringObject(v)))
+              for i, (n, v) in enumerate((("quantidade", "3"), ("valor", "150")))]
+    total = w._add_object(campo("/Tx", "total", (72, 620, 220, 640), V=TextStringObject("0"), AA=DictionaryObject({NameObject("/C"): js(conta)})))
+    campos.append(total)
+    if no_botao:
+        campos.append(w._add_object(campo("/Btn", "botao", (260, 620, 360, 650), Ff=NumberObject(65536), A=js(no_botao))))
+    w.pages[0][NameObject("/Annots")] = ArrayObject(campos)
+    w._root_object[NameObject("/AcroForm")] = w._add_object(DictionaryObject({
+        NameObject("/Fields"): ArrayObject(campos), NameObject("/CO"): ArrayObject([total]), NameObject("/DA"): TextStringObject("/Helv 12 Tf 0 g")}))
+    if ao_abrir:
+        w._root_object[NameObject("/Names")] = DictionaryObject({NameObject("/JavaScript"): DictionaryObject(
+            {NameObject("/Names"): ArrayObject([TextStringObject("inicio"), js(ao_abrir)])})})
+    b = io.BytesIO()
+    w.write(b)
+    return b.getvalue()
+
+
 def nao_pdf() -> bytes:
     return b"PK\x03\x04 isto nao e um PDF, e um arquivo compactado falso\n"
 
@@ -276,6 +313,123 @@ def ods(linhas: list[list[str]]) -> bytes:
 def odp(texto: str) -> bytes:
     return _opendocument("presentation", '<draw:page draw:name="p1"><draw:frame svg:x="2cm" svg:y="2cm" svg:width="20cm" svg:height="4cm">'
                                          f"<draw:text-box><text:p>{escape(texto)}</text:p></draw:text-box></draw:frame></draw:page>")
+
+
+# ---------------------------------------------------------------- Office 97-2003 (contêiner OLE2)
+_LIVRE, _FIM, _SETOR_FAT = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD
+
+
+def ole2(fluxos: dict[str, bytes], pastas: tuple[str, ...] = ()) -> bytes:
+    """Contêiner OLE2 com setores de 512 bytes. Cada fluxo é completado até 4096 bytes, o que dispensa o mini-FAT."""
+    corpo, fat, inicio = b"", [], {}
+    for nome, d in fluxos.items():
+        d = d.ljust(max(4096, -(-len(d) // 512) * 512), b"\0")
+        inicio[nome] = (len(fat), len(d))
+        fat += [len(fat) + i + 1 for i in range(len(d) // 512 - 1)] + [_FIM]
+        corpo += d
+    nomes = [*fluxos, *pastas]
+    setores_dir, primeiro_dir = -(-(len(nomes) + 1) // 4), len(fat)
+    fat += [primeiro_dir + i + 1 for i in range(setores_dir - 1)] + [_FIM]
+    primeiro_fat, n_fat = len(fat), 1
+    while -(-(len(fat) + n_fat) // 128) > n_fat:
+        n_fat += 1
+    fat += [_SETOR_FAT] * n_fat
+    fat += [_LIVRE] * (n_fat * 128 - len(fat))
+    esq, dir_ = {}, {}
+
+    def arvore(itens: list[int]) -> int:
+        if not itens:
+            return _LIVRE
+        m = len(itens) // 2
+        esq[itens[m]], dir_[itens[m]] = arvore(itens[:m]), arvore(itens[m + 1:])
+        return itens[m] + 1
+
+    def entrada(nome: str, tipo: int, e: int, d: int, filho: int, setor: int, tamanho: int) -> bytes:
+        b = (nome + "\0").encode("utf-16-le")
+        return b.ljust(64, b"\0") + struct.pack("<HBBIII", len(b), tipo, 1, e, d, filho) + bytes(36) + struct.pack("<IQ", setor, tamanho)
+
+    raiz = arvore(sorted(range(len(nomes)), key=lambda i: (len(nomes[i]), nomes[i].upper())))
+    diretorio = entrada("Root Entry", 5, _LIVRE, _LIVRE, raiz, _FIM, 0)
+    for i, n in enumerate(nomes):
+        diretorio += entrada(n, 2 if n in fluxos else 1, esq[i], dir_[i], _LIVRE, *inicio.get(n, (0, 0)))
+    vazia = bytes(64) + struct.pack("<HBBIII", 0, 0, 0, _LIVRE, _LIVRE, _LIVRE) + bytes(48)
+    while len(diretorio) % 512:
+        diretorio += vazia
+    corpo += diretorio + struct.pack(f"<{len(fat)}I", *fat)
+    cab = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(16) + struct.pack("<HHHHH", 0x3E, 3, 0xFFFE, 9, 6) + bytes(6)
+    cab += struct.pack("<IIIIIIIII", 0, n_fat, primeiro_dir, 0, 4096, _FIM, 0, _FIM, 0)
+    return cab + struct.pack("<109I", *[primeiro_fat + i for i in range(n_fat)], *[_LIVRE] * (109 - n_fat)) + corpo
+
+
+def doc_antigo(*paragrafos: str, fluxos: dict[str, bytes] | None = None, pastas: tuple[str, ...] = (), cifrado: bool = False) -> bytes:
+    """Word 97-2003 mínimo: FIB, texto em UTF-16, propriedades vazias, folha de estilos com "Normal" e uma fonte."""
+    texto = "\r".join(paragrafos) + "\r"
+    t, fc, ccp = texto.encode("utf-16-le"), 1024, len(texto)
+    wd = bytearray(fc) + t
+    wd += bytes(-len(wd) % 512)
+    chpx = len(wd) // 512
+    wd += (struct.pack("<II", fc, fc + len(t)) + b"\0").ljust(511, b"\0") + b"\x01"
+    limites = [fc]
+    for x in paragrafos:
+        limites.append(limites[-1] + (len(x) + 1) * 2)
+    n, papx, pag = len(paragrafos), len(wd) // 512, bytearray(512)
+    struct.pack_into(f"<{n + 1}I", pag, 0, *limites)
+    for i in range(n):
+        pag[4 * (n + 1) + 13 * i] = 250
+    pag[500:504], pag[511] = bytes([0, 1, 0, 0]), n
+    wd += pag
+    tabela, posicoes = b"", {}
+
+    def por(indice: int, dados: bytes) -> None:
+        nonlocal tabela
+        posicoes[indice] = (len(tabela), len(dados))
+        tabela += dados
+
+    estilo = struct.pack("<HHHHHH", 0, 1 | (0xFFF << 4), 2, 0, 0, 6) + "Normal".encode("utf-16-le") + b"\0\0" + struct.pack("<HHH", 2, 0, 0)
+    folha = struct.pack("<HHHHHHHHH", 15, 10, 1, 15, 15, 0, 0, 0, 0)
+    por(1, struct.pack("<H", len(folha)) + folha + struct.pack("<H", len(estilo)) + estilo + bytes(28))
+    por(6, struct.pack("<IIHIH", 0, ccp, 0, _LIVRE, 0))
+    por(12, struct.pack("<III", fc, fc + len(t), chpx))
+    por(13, struct.pack("<III", fc, fc + len(t), papx))
+    fonte = "Times New Roman".encode("utf-16-le") + b"\0\0"
+    por(15, struct.pack("<HH", 1, 0) + bytes([39 + len(fonte), 0x16]) + struct.pack("<HBB", 400, 0, 0) + bytes(34) + fonte)
+    por(31, bytes(500))
+    por(33, b"\x02" + struct.pack("<IIIHIH", 16, 0, ccp, 0, fc, 0))
+    struct.pack_into("<HHHHHH", wd, 0, 0xA5EC, 0xC1, 0, 0x0416, 0, 0x1200 | (0x0100 if cifrado else 0))
+    struct.pack_into("<HHQII", wd, 12, 0xBF, 0, 0, fc, fc + len(t))
+    struct.pack_into("<H", wd, 32, 14)
+    struct.pack_into("<HI", wd, 62, 22, len(wd))
+    struct.pack_into("<I", wd, 76, ccp)
+    struct.pack_into("<H", wd, 152, 0x5D)
+    for i, (a, b) in posicoes.items():
+        struct.pack_into("<II", wd, 154 + 8 * i, a, b)
+    return ole2({"WordDocument": bytes(wd), "1Table": tabela, **(fluxos or {})}, pastas)
+
+
+def com_macro(pacote: bytes, parte: str, tipo_antes: str, tipo_depois: str) -> bytes:
+    """Pacote do Office com `vbaProject.bin` ligado à parte principal e o tipo de conteúdo "macroEnabled"."""
+    pasta, _, arquivo = parte.rpartition("/")
+    rels = f"{pasta}/_rels/{arquivo}.rels"
+    with zipfile.ZipFile(io.BytesIO(pacote)) as z:
+        m = {n: z.read(n) for n in z.namelist()}
+    ligacao = b'<Relationship Id="rIdVba" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/>'
+    m[rels] = m.get(rels, _relacoes().encode()).replace(b"</Relationships>", ligacao + b"</Relationships>")
+    m["[Content_Types].xml"] = m["[Content_Types].xml"].replace(f"{_OOXML}{tipo_antes}+xml".encode(), f"application/vnd.ms-{tipo_depois}+xml".encode()) \
+        .replace(b"<Override", b'<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/><Override', 1)
+    m[f"{pasta}/vbaProject.bin"] = ole2({"PROJECT": b'Name="Sintetico"', "dir": b""}, ("VBA",))
+    return _zipar(m)
+
+
+def docm(*paragrafos: str) -> bytes:
+    return com_macro(docx(*paragrafos), "word/document.xml", "wordprocessingml.document.main", "word.document.macroEnabled.main")
+
+
+def xlsm(linhas: list[list[str | int | float]]) -> bytes:
+    return com_macro(xlsx(linhas), "xl/workbook.xml", "spreadsheetml.sheet.main", "excel.sheet.macroEnabled.main")
+
+
+def pptm(texto: str) -> bytes:
+    return com_macro(pptx(texto), "ppt/presentation.xml", "presentationml.presentation.main", "powerpoint.presentation.macroEnabled.main")
 
 
 CONJUNTO = {

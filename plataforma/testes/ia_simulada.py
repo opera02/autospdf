@@ -89,7 +89,23 @@ class Comportamento:
                 "motivo": "Classificado pelas palavras do texto.",
                 "citacoes": [{"pagina": paginas[0][0], "trecho": primeira[:120]}] if primeira else []}
 
+    def campos_formulario(self, usuario: str) -> dict:
+        campos = []
+        for alvo, texto in re.findall(r"^([TML]\d+) \[[^\]]*\]: (.*)$", usuario, re.M):
+            base = {"alvo": alvo, "posicao": "sobre", "tipo": "texto", "obrigatorio": False, "multilinha": False}
+            if alvo[0] == "M":
+                campos.append({**base, "tipo": "caixa", "rotulo": texto.split("seguido de:")[-1].strip()})
+            elif alvo[0] == "L":
+                campos.append({**base, "rotulo": texto.split("depois de:")[-1].strip()})
+            elif texto.startswith("Assinatura"):
+                campos.append({**base, "posicao": "acima", "tipo": "assinatura", "rotulo": texto})
+            elif texto.endswith(":"):
+                campos.append({**base, "posicao": "direita", "rotulo": texto[:-1]})
+        return {"campos": campos}
+
     def tarefa(self, propriedades: dict) -> str:
+        if "campos" in propriedades:
+            return "campos_formulario"
         if "passos" in propriedades:
             return "proposta_acoes"
         if "tipo" in propriedades:

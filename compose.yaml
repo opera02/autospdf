@@ -41,6 +41,8 @@ x-plataforma-env: &plataforma-env
   AUTOSPDF_TIMEOUT_NUCLEO_S: ${AUTOSPDF_TIMEOUT_NUCLEO_S:-300}
   AUTOSPDF_TIMEOUT_PDFCRAFT_S: ${AUTOSPDF_TIMEOUT_PDFCRAFT_S:-60}
   AUTOSPDF_TIMEOUT_OCR_S: ${AUTOSPDF_TIMEOUT_OCR_S:-600}
+  AUTOSPDF_PERMITIR_MACRO_OFFICE: ${AUTOSPDF_PERMITIR_MACRO_OFFICE:-true}          # com aceite de risco, arquivo a arquivo (ADR 67)
+  AUTOSPDF_PERMITIR_JAVASCRIPT_PDF: ${AUTOSPDF_PERMITIR_JAVASCRIPT_PDF:-true}      # idem (ADR 71)
   AUTOSPDF_EXIGIR_VERIFICACAO_LINK: ${AUTOSPDF_EXIGIR_VERIFICACAO_LINK:-true}
   AUTOSPDF_SESSAO_HORAS: ${AUTOSPDF_SESSAO_HORAS:-12}
   AUTOSPDF_LOG: ${AUTOSPDF_LOG:-INFO}
@@ -115,7 +117,7 @@ services:
     environment:
       <<: *plataforma-env
       AUTOSPDF_TRABALHADORES: "0"           # a fila roda no serviço "trabalhador"
-      AUTOSPDF_PROXIES_CONFIAVEIS: "*"       # só o proxy alcança esta porta (rede "borda", sem porta publicada)
+      AUTOSPDF_PROXIES_CONFIAVEIS: "*"       # sem porta publicada: só os contêineres desta instalação alcançam esta porta
       AUTOSPDF_ADMIN_EMAIL: ${AUTOSPDF_ADMIN_EMAIL:-admin@exemplo.local}
       AUTOSPDF_ADMIN_SENHA_ARQUIVO: /run/secrets/admin_senha
       # Segredos dos aplicativos OAuth (arquivo vazio = integração desligada). Só este serviço fala com o

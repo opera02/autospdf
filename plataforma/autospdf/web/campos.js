@@ -2,7 +2,7 @@
 // e anexos (adicionar, escolher). Cada função devolve { campo, ler, sincronizar }, usada por ferramentas.js.
 // Nomes, rótulos e valores vêm do documento: entram na tela só como texto.
 
-import { $, api, app, avisar, baixarComo, botao, el, estado, plural, recusaDasAreas, tamanho } from "./base.js";
+import { $, api, app, avisar, baixarComo, botao, confirmarExplicito, el, estado, plural, recusaDasAreas, tamanho } from "./base.js";
 import { icone } from "./icones.js";
 
 const ajuda = (texto) => el("p", { class: "ajuda", texto });
@@ -223,16 +223,35 @@ app.campoNovos = (p, id) => {
   const existentes = el("div", {});
   let nomes = new Set();
   const situacao = el("p", { class: "ajuda", role: "status" });
-  const detectar = botao("Detectar campos", { icone: "ocr", classe: "secundario pequeno", title: "Procura linhas, caixas e quadradinhos impressos no documento", onclick: sugerir });
+  const detectar = botao("Detectar campos", { icone: "ocr", classe: "secundario pequeno", title: "Procura linhas, caixas e quadradinhos impressos no documento", onclick: () => sugerir(detectar, "Procurando linhas, caixas e quadradinhos no documento…",
+    (s) => api("GET", `/api/v1/versoes/${s.versao_id}/campos/sugeridos`)) });
+  const comIA = estado.ia && estado.ia.habilitado ? botao("Detectar com IA", { icone: "assistente", classe: "secundario pequeno",
+    title: "O assistente lê o texto e propõe campos também onde não há linha impressa", onclick: () => sugerir(comIA, "O assistente está lendo o documento…", pedirIA) }) : null;
   const limpar = botao("Remover todos", { icone: "lixeira", classe: "fantasma pequeno", onclick: () => { estado.regioes = []; situacao.textContent = ""; app.aoMudarRegioes(); detectar.focus(); } });
-  area.append(existentes, el("div", { class: "linha-botoes" }, detectar, limpar), situacao, lista);
-  /** Acrescenta às áreas desenhadas as lacunas que o PdfCraft achou no documento. Nada é criado antes de Executar. */
-  async function sugerir() {
+  area.append(existentes, el("div", { class: "linha-botoes" }, detectar, comIA, limpar),
+    comIA ? ajuda(estado.ia.externo ? `“Detectar com IA” envia o texto do arquivo à Anthropic (${estado.ia.modelo}), só depois da sua confirmação.`
+      : "“Detectar com IA” usa o modelo do escritório: o texto não sai da rede.") : el("span", { hidden: true }), situacao, lista);
+  /** Campos propostos pela IA; null se a pessoa não confirmar o envio externo. Só o texto vai ao modelo; as posições são do servidor. */
+  async function pedirIA(s) {
+    const corpo = { versao_id: s.versao_id };
+    if (estado.ia.externo) {
+      const ok = await confirmarExplicito({ titulo: "Enviar a um provedor externo?",
+        mensagem: "O assistente deste servidor usa a Anthropic, fora do escritório. O texto de todas as páginas do arquivo sai do servidor para ser processado.",
+        caixa: "Confirmo o envio do texto deste arquivo ao provedor externo.", acao: "Enviar" });
+      if (!ok) return null;
+      corpo.confirmar_envio_externo = true;
+    }
+    return api("POST", "/api/v1/ia/campos", corpo);
+  }
+  /** Acrescenta às áreas desenhadas os campos achados no documento, pelo PdfCraft ou pela IA. Nada é criado antes de Executar. */
+  async function sugerir(b, espera, buscar) {
     const s = estado.selecao.length === 1 ? estado.selecao[0] : null;
     if (!s) { situacao.textContent = "Selecione um arquivo para procurar os campos dele."; return; }
-    detectar.disabled = true; situacao.textContent = "Procurando linhas, caixas e quadradinhos no documento…";
+    b.disabled = true; situacao.textContent = espera;
     try {
-      const { campos } = await api("GET", `/api/v1/versoes/${s.versao_id}/campos/sugeridos`);
+      const achado = await buscar(s);
+      if (!achado) { situacao.textContent = ""; return; }
+      const { campos } = achado;
       if (!lista.isConnected || estado.selecao.length !== 1 || estado.selecao[0].versao_id !== s.versao_id) { situacao.textContent = ""; return; }
       if (estado.regioesDoc !== s.documento_id || estado.regioesVersao !== s.versao_id) { estado.regioes = []; estado.regioesDoc = s.documento_id; estado.regioesVersao = s.versao_id; }
       const cobre = (r, c) => r.pagina === c.pagina && Math.min(r.x + r.largura, c.x + c.largura) > Math.max(r.x, c.x) && Math.min(r.y + r.altura, c.y + c.altura) > Math.max(r.y, c.y);
@@ -248,7 +267,7 @@ app.campoNovos = (p, id) => {
       situacao.textContent = novos.length ? `${plural(novos.length, "campo encontrado", "campos encontrados")}. Confira cada um antes de executar.`
         : campos.length ? "Os campos encontrados já estão marcados." : "Nenhuma lacuna encontrada. Desenhe os campos sobre a página.";
     } catch (e) { situacao.textContent = ""; avisar(e.message, "erro"); }
-    finally { detectar.disabled = false; }
+    finally { b.disabled = false; }
   }
   const sincronizar = ligadoAoArquivo(existentes, "campos", (dados, s) => {
     nomes = new Set(dados ? dados.campos.map((c) => c.nome) : []);

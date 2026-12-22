@@ -35,7 +35,7 @@ class ErroModelo(Exception):
 
 @dataclass(frozen=True)
 class Pedido:
-    tarefa: str            # nome do esquema: resposta_documento | proposta_acoes | classificacao_documento
+    tarefa: str            # nome do esquema: resposta_documento | proposta_acoes | classificacao_documento | campos_formulario
     sistema: str
     usuario: str
     esquema: dict

@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from . import observabilidade, pedidos_assinatura, token_a3
-from . import acessibilidade, anexos, anotacoes, auditoria, automacoes, cabecalhos, carimbo, catalogo, certificados, comentarios, divisao, exportacao, ferramentas_pdf, formularios, imagem_cor, imagens, inspecao, layout, oculto, paragrafos, pdf_util, revisao_ocr, servicos
+from . import acessibilidade, anexos, anotacoes, auditoria, automacoes, cabecalhos, carimbo, catalogo, certificados, comentarios, desenhos, divisao, execucao_js, exportacao, ferramentas_pdf, formularios, imagem_cor, imagens, inspecao, layout, oculto, paragrafos, pdf_util, revisao_ocr, riscos, servicos
 from .adaptadores.pdfcraft import FalhaExecucao, PdfCraft, ResultadoAuditoria
 from .adaptadores.stirling import ErroNucleo, Stirling
 from .armazenamento import Armazenamento, CotaExcedida, DestinoIndisponivel
@@ -300,8 +300,14 @@ class Executor:
                 params[nome] = catalogo.abrir_valor(op, nome, self.arm.chaveiro.abrir(params[nome], f"trabalho:{t['id']}:{nome}"))
         if op.altera_conteudo and any(v["assinado"] for v in versoes) and not params.get("confirmar_alteracao_assinado"):
             raise AssinaturaRequerConfirmacao()
-        if op.id == "anotar":
+        if op.id in ("anotar", "desenhar"):
             params["_autor"] = p.nome or ""
+        if op.risco:   # o aceite vem do servidor, gravado no pedido; a administração pode ter proibido enquanto ele esperava
+            r = riscos.RISCOS[op.risco]
+            if not riscos.permitido(self.config, op.risco):
+                raise ErroTrabalho("risco_proibido", r.proibido)
+            if params.get("_risco_aceito") != r.aceite:
+                raise ErroTrabalho("risco_requer_aceite", f"{r.titulo}: falta a declaração de aceite de riscos.")
 
         if op.id == "verificar_tarjas":
             r = self._auditar(entradas[0])
@@ -319,6 +325,9 @@ class Executor:
             return
         if op.id in ("informacoes_pdf", "verificar_pdfa", "javascript_pdf", "informacao_oculta", "verificar_acessibilidade"):
             self._inspecionar(t, op, versoes, entradas[0])
+            return
+        if op.id == "executar_javascript":
+            self._executar_javascript(t, op, p, versoes, entradas[0], params)
             return
         if op.id == "renomear_pelo_titulo":
             self._renomear_pelo_titulo(t, op, versoes[0], entradas[0])
@@ -407,7 +416,7 @@ class Executor:
             return self._remover_assinatura(op, versao, dados)
         if op.id == "carimbo_tempo":
             return self._carimbo_tempo(op, versao, dados)
-        if op.id in ("anotar", "substituir_texto"):
+        if op.id in ("anotar", "desenhar", "substituir_texto"):
             return self._editar_pagina(op, versao, dados, params)
         if op.fixar_paginas:
             return self._layout(op, versao, dados, params)
@@ -869,8 +878,34 @@ class Executor:
         except FalhaExecucao as f:
             raise ErroTrabalho(f.codigo, f.mensagem, f.codigo in ("verificador_indisponivel", "tempo_excedido")) from None
 
+    def _executar_javascript(self, t: dict, op: catalogo.Operacao, p, versoes: list[dict], dados: bytes, params: dict) -> None:
+        """PDF-37 (ADR 71). Só vira versão nova se algum campo mudou; o relatório, com o texto do código, vai cifrado."""
+        botao = params.get("botao") or ""
+        try:
+            pedido, sem_abertura = execucao_js.preparar(dados, botao)
+        except execucao_js.ExecucaoInvalida as e:
+            raise ErroTrabalho(e.codigo, e.mensagem) from None
+        try:
+            novo, feito = self._pdfcraft(lambda m: m.executar_javascript(dados, sem_abertura, **pedido))
+        except ErroTrabalho as e:
+            if e.codigo != "falha_tecnica":
+                raise
+            raise ErroTrabalho("javascript_interrompido", "O código do PDF passou do limite de tempo ou de memória, ou tem um defeito que impede "
+                                                          "a execução. Nada foi alterado.") from None
+        pdf_util.validar_pdf(novo, self.config.max_upload_bytes * 4)
+        conferencia = execucao_js.conferir(dados, novo)
+        if conferencia["estado"] != "conferida":
+            raise ErroTrabalho("conferencia_divergente", "A conferência independente falhou: " + conferencia["motivo"] + " O resultado foi descartado.")
+        resumo, relatorio = execucao_js.relatorio(feito, conferencia, botao)
+        if not conferencia["mudancas"] and not conferencia["propriedades"]:
+            self._publicar_relatorio(t, op, versoes, {"inspecao": resumo}, relatorio)
+            return
+        nome = f"{servicos.nome_seguro(versoes[0]['documento_nome'])[:-4]}{op.sufixo}.pdf"
+        self._publicar_documentos(t, op, p, versoes, [Saida(novo, nome)], params, {"estado": "conferida", "leitor": "pypdf", "campos": len(conferencia["mudancas"])},
+                                  inspecao_=(resumo, relatorio))
+
     def _editar_pagina(self, op: catalogo.Operacao, versao: dict, dados: bytes, params: dict) -> tuple[list[Saida], dict]:
-        """PDF-32: anotar e substituir texto no PdfCraft; o resultado só é aceito depois da conferência pelo pypdf."""
+        """PDF-32: anotar, desenhar e substituir texto no PdfCraft; o resultado só é aceito depois da conferência pelo pypdf."""
         info = ferramentas_pdf.info_paginas(dados)
         try:
             if op.id == "substituir_texto":
@@ -878,11 +913,16 @@ class Executor:
                 novo, feito = self._pdfcraft(lambda m: m.substituir_texto(dados, **pedido))
                 if not feito["substituidos"] or not feito["alterado"]:
                     raise ErroTrabalho("texto_nao_encontrado", anotacoes.mensagem_nada_substituido(feito))
+            elif op.id == "desenhar":
+                pedido = desenhos.pedido(params["desenhos"], info, params.get("_autor", ""))
+                novo, feito = self._pdfcraft(lambda m: m.desenhar(dados, **pedido))
             else:
                 pedido = anotacoes.pedido_anotacao(params, info, params.get("_autor", ""))
                 novo, feito = self._pdfcraft(lambda m: m.anotar(dados, **pedido))
         except anotacoes.PedidoInvalido as e:
             raise ErroTrabalho("parametro_invalido", e.mensagem) from None
+        except desenhos.DesenhoInvalido as e:
+            raise ErroTrabalho("parametro_invalido", str(e)) from None
         pdf_util.validar_pdf(novo, self.config.max_upload_bytes * 4)
         conferencia = anotacoes.conferir(op.id, dados, novo, pedido, feito)
         if conferencia["estado"] == "divergente":
@@ -1173,7 +1213,8 @@ class Executor:
                                 detalhe={"entradas": [str(v["id"]) for v in versoes]})
 
     def _publicar_documentos(self, t: dict, op: catalogo.Operacao, p, versoes: list[dict], saidas: list[Saida], params: dict,
-                             conferencia: dict, verificacoes: list[ResultadoAuditoria] | None = None) -> None:
+                             conferencia: dict, verificacoes: list[ResultadoAuditoria] | None = None,
+                             inspecao_: tuple[dict, dict] | None = None) -> None:
         with self.banco.conexao() as c:
             if not self._travar(c, t):
                 return
@@ -1214,6 +1255,9 @@ class Executor:
                     verificados.append({"versao_id": str(v["id"]), "estado": r.estado, "achados": len(achados),
                                         "paginas": sorted({a["pagina"] for a in achados}), "codigo": r.codigo})
             resultado = {"saidas": criados, "conferencia": conferencia}
+            if inspecao_ is not None:   # o relatório tem texto do documento: vai cifrado, como em _publicar_relatorio
+                obj = self.arm.gravar(c, json.dumps(inspecao_[1], ensure_ascii=False).encode("utf-8"), _organizacao_de(c, t))
+                resultado |= {"inspecao": inspecao_[0], "_relatorio_blob": str(obj.id), "relatorio": True}
             if pedido is not None:
                 estado_pedido = pedidos_assinatura.registrar_assinatura(c, pedido, t["solicitante_id"], uuid.UUID(criados[0]["versao_id"]), t["id"])
                 resultado["pedido_assinatura"] = {"id": str(pedido["id"]), "estado": estado_pedido}

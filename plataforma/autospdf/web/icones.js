@@ -113,6 +113,13 @@ const ICONES = {
   achatar: [p("M12 3.5l9 4.8-9 4.8-9-4.8z"), p("M3 13l9 4.8 9-4.8")],
   reparar: [p("M15 3.5a5 5 0 0 0-4.7 6.7L3.8 16.7a2.1 2.1 0 0 0 3 3l6.5-6.5A5 5 0 0 0 20.2 8.5l-3 3-3.2-.7-.7-3.2 3-3a5 5 0 0 0-1.3-.1z")],
   marcador: [p("M6.5 3.5h11v17l-5.5-3.8-5.5 3.8z")],
+  caneta: [p("M4 20l1.2-4.6L15.6 5a2.1 2.1 0 0 1 3 0l.4.4a2.1 2.1 0 0 1 0 3L8.6 18.8z"), p("M13.5 7.1l3.4 3.4"), p("M12.5 20.5c2-1.6 3.6-1.6 4.8-.6s2 .8 3.2-.2")],
+  linha: [p("M5 19L19 5")],
+  seta: [p("M5 19L19 5"), p("M10.5 5H19v8.5")],
+  elipse: [["ellipse", { cx: 12, cy: 12, rx: 9, ry: 6 }]],
+  poligono: [p("M12 3.5l8.5 6.2-3.2 10H6.7l-3.2-10z")],
+  "nuvem-revisao": [p("M6 7a3 3 0 0 1 5.5-1.6 3 3 0 0 1 5.3 1.2A3 3 0 0 1 20 11.4a3 3 0 0 1-2.2 5.2 3 3 0 0 1-5.4 1.5 3 3 0 0 1-5.6-1.2A3 3 0 0 1 4 12a3 3 0 0 1 2-5z")],
+  carimbo: [p("M9.5 13V9.8A3.5 3.5 0 1 1 14.5 9.8V13"), p("M5 16.5V15a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1.5z"), p("M5 20h14")],
   assinatura: [p("M3 16.5c2.8-.6 4.7-5.5 6.6-5.5 2 0-.8 5.5 1.2 5.5 1.6 0 2.6-2.7 3.7-2.7 1 0 1.1 2.7 3 2.7H21"), p("M3 20.5h18")],
   "tarjar-area": [["rect", { x: 3, y: 3, width: 18, height: 18, rx: 2.5, "stroke-dasharray": "3.4 3" }],
     ["rect", { x: 7, y: 9.5, width: 10, height: 5, rx: 1, fill: "currentColor", stroke: "none" }]],
@@ -147,6 +154,7 @@ const ICONES = {
   "dividir-secoes": [["rect", { x: 3, y: 4, width: 18, height: 16, rx: 2 }], p("M12 2v3.5"), p("M12 8.5v2"), p("M12 13.5v2"), p("M12 18.5V22")],
   apresentacao: [["rect", { x: 3, y: 4, width: 18, height: 12, rx: 2 }], p("M12 16v4.5"), p("M8 20.5h8"), p("M8 12V9.5"), p("M12 12V7.5"), p("M16 12v-1.5")],
   "planilha-csv": [PAGINA, DOBRA, p("M8 12.5h8"), p("M8 15.5h8"), p("M8 18.5h8"), p("M12 12.5v6")],
+  executar: [["circle", { cx: 12, cy: 12, r: 9 }], p("M10 8.5v7l6-3.5z")],
   codigo: [p("M8 7l-5 5 5 5"), p("M16 7l5 5-5 5"), p("M13.5 4.5l-3 15")],
   "codigo-arquivo": [PAGINA, DOBRA, p("M10 12.5 7.5 15l2.5 2.5"), p("m14 12.5 2.5 2.5-2.5 2.5")],
   livro: [p("M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5z"), p("M5 20.5A2.5 2.5 0 0 0 7.5 21H19v-3"), p("M9 7.5h6")],
@@ -192,9 +200,9 @@ const ICONE_OPERACAO = {
   adicionar_anexos: "anexo", renomear_anexo: "renomear", excluir_anexos: "lixeira", extrair_anexos: "anexo-extrair", criar_portfolio: "portfolio", achatar_portfolio: "achatar",
   remover_imagens: "imagem", extrair_imagens: "imagem", separar_fotos: "recortar", adicionar_imagem: "imagem", carimbo_texto: "texto",
   marca_dagua_imagem: "marca-dagua", cores: "sol", efeito_digitalizacao: "lote", informacoes_pdf: "info", verificar_pdfa: "escudo-check",
-  javascript_pdf: "codigo", incorporar_fontes: "texto", remover_assinatura_digital: "assinatura", renomear_pelo_titulo: "renomear",
+  javascript_pdf: "codigo", executar_javascript: "executar", incorporar_fontes: "texto", remover_assinatura_digital: "assinatura", renomear_pelo_titulo: "renomear",
   gravar_comentarios: "comentario", carimbo_tempo: "carimbo_tempo", informacao_oculta: "olho", remover_informacao_oculta: "sanitizar", recuperar_revisao: "versoes",
-  verificar_acessibilidade: "acessibilidade", corrigir_acessibilidade: "acessibilidade", anotar: "destaque", substituir_texto: "editar", ler_paragrafos: "texto", editar_paragrafos: "editar",
+  verificar_acessibilidade: "acessibilidade", corrigir_acessibilidade: "acessibilidade", anotar: "destaque", desenhar: "caneta", substituir_texto: "editar", ler_paragrafos: "texto", editar_paragrafos: "editar",
 };
 
 function montar(pai, itens) {

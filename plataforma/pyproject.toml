@@ -17,6 +17,8 @@ dependencies = [
   "segno>=1.6",  # QR Code do envio pelo celular, desenhado no servidor (BSD-3-Clause, Python puro)
   "PyJWT>=2.10",  # login único OIDC: validação do ID token (MIT; usa o cryptography)
   "signxml>=5.6",  # login único SAML 2.0: assinatura XML da asserção (Apache-2.0; usa o lxml)
+  "lxml>=6",  # página da web e SAML: leitura de HTML e XML (BSD-3-Clause; já vinha com o signxml)
+  "certifi",  # página da web: autoridades certificadoras (MPL-2.0; já vinha com o httpx)
   "pyHanko>=0.38",  # assinatura PAdES com o token do servidor (MIT): monta o CMS; só o DigestInfo vai ao token (ADR 65)
 ]
 

@@ -8,7 +8,8 @@ redefinição de senha, documentos do Office para PDF, layout de páginas, formu
 contínua, divisão avançada (tamanho, capítulos, seções, folha separadora), conversão de HTML, Markdown, e-mail, SVG, EPUB e
 CBZ para PDF sem buscar nada fora do arquivo, exportações (PowerPoint, Excel, CSV, HTML, XML, EPUB, CBZ), cabeçalho e rodapé,
 detecção de campos, revisão de OCR (leitura com confiança e correções aplicadas), lista de arquivos em páginas com busca,
-informação oculta, acessibilidade, substituir texto e anotar, políticas obrigatórias desligadas e se a interface servida é a desta versão do código. Com --registros, confere também que nomes de arquivos, campos,
+informação oculta, acessibilidade, substituir texto e anotar, desenhar e carimbar, Office de 97-2003, recusa e aceite de riscos
+(macro do Office e JavaScript do PDF), página da web (desligada, ou ligada e recusando a rede interna), políticas obrigatórias desligadas e se a interface servida é a desta versão do código. Com --registros, confere também que nomes de arquivos, campos,
 anexos, valores e buscas não aparecem nos registros dos contêineres (usa `docker compose logs`). Usa apenas dados sintéticos; o certificado é gerado na
 hora e descartado. Requer: httpx, pypdf e cryptography.
 
@@ -103,8 +104,76 @@ def verificar_office(s: Sessao, marca: str) -> None:
         texto = " ".join(_textos(PdfReader(io.BytesIO(s.c.get(f"/api/v1/versoes/{r.json()['versao_atual']['id']}/conteudo").content)))) if ok else ""
         paginas[nome.rsplit(".", 1)[1]] = "Minuta de acordo" in texto if ok else r.status_code
     etapa("Word, Excel, PowerPoint e OpenDocument viram PDF com o texto", all(v is True for v in paginas.values()), formatos=paginas)
-    r = s.c.post("/api/v1/arquivos/de-office", files={"arquivo": ("antigo.doc", b"\xd0\xcf\x11\xe0" + b"0" * 600, "application/msword")}, data={"pasta": "/"})
-    etapa("formato antigo do Office recusado com explicação", r.status_code in (415, 422), status=r.status_code)
+    antigos = {}
+    amostras = RAIZ / "plataforma" / "testes" / "dados"
+    for nome, dados, esperado in ((f"Antigo {marca}.doc", sinteticos.doc_antigo("Minuta de acordo antiga"), "Minuta de acordo"),
+                                  (f"Antiga {marca}.xls", (amostras / "planilha-antiga.xls").read_bytes(), ""),
+                                  (f"Antigo {marca}.ppt", (amostras / "apresentacao-antiga.ppt").read_bytes(), "")):
+        r = s.c.post("/api/v1/arquivos/de-office", files={"arquivo": (nome, dados, "application/octet-stream")}, data={"pasta": "/Office"})
+        texto = _texto_enviado(s, r)
+        antigos[nome[-3:]] = bool(texto.strip()) and esperado in texto if r.status_code == 201 else r.status_code
+    etapa("Word, Excel e PowerPoint de 97-2003 viram PDF com o texto", all(v is True for v in antigos.values()), formatos=antigos)
+    r = s.c.post("/api/v1/arquivos/de-office", files={"arquivo": ("quebrado.doc", b"\xd0\xcf\x11\xe0" + b"0" * 600, "application/msword")}, data={"pasta": "/"})
+    etapa("arquivo antigo do Office quebrado recusado com explicação", r.status_code in (415, 422), status=r.status_code)
+
+
+def _texto_enviado(s: Sessao, r: httpx.Response) -> str:
+    if r.status_code != 201:
+        return ""
+    return " ".join(_textos(PdfReader(io.BytesIO(s.c.get(f"/api/v1/versoes/{r.json()['versao_atual']['id']}/conteudo").content))))
+
+
+def verificar_riscos(s: Sessao, marca: str) -> None:
+    """ADR 67 e 71: recusa por padrão, texto dos riscos, aceite por arquivo; a macro não roda e o JavaScript roda isolado."""
+    def enviar(**campos):
+        return s.c.post("/api/v1/arquivos/de-office", files={"arquivo": (f"Macro {marca}.docm", sinteticos.docm("Contrato com macro"), "application/octet-stream")},
+                        data={"pasta": "/Office", **campos})
+    r = enviar()
+    e = r.json().get("erro", {}) if r.status_code == 409 else {}
+    etapa("Office com macro recusado, com os riscos e a declaração", e.get("codigo") == "risco_requer_aceite" and len(e["risco"]["pontos"]) >= 3, status=r.status_code)
+    r = enviar(aceite_riscos=(e.get("risco") or {}).get("aceite", ""))
+    etapa("com o aceite, o arquivo com macro vira PDF", "Contrato com macro" in _texto_enviado(s, r), status=r.status_code)
+
+    planilha = sinteticos.formulario_com_javascript('app.alert("abriu"); app.launchURL("http://exemplo.invalid/");', "")
+    vid = s.enviar(f"calculo-{marca}.pdf", planilha)["versao_atual"]["id"]
+    pedir = lambda **k: s.c.post("/api/v1/operacoes/executar_javascript", json={"entradas": [vid], "parametros": {}, **k})  # noqa: E731
+    r = pedir()
+    aceite = ((r.json().get("erro") or {}).get("risco") or {}).get("aceite", "") if r.status_code == 409 else ""
+    etapa("JavaScript do PDF recusado sem o aceite", aceite != "", status=r.status_code)
+    r = pedir(aceite_riscos=aceite)
+    t = _esperar(s, r.json()["id"]) if r.status_code == 202 else {"estado": f"recusado ({r.status_code})"}
+    campos = _ler(s, t).get_fields() if t["estado"] == "concluido" and t["resultado"].get("saidas") else {}
+    rel = s.c.get(f"/api/v1/trabalhos/{t['id']}/relatorio").text if t["estado"] == "concluido" else ""
+    etapa("com o aceite, o cálculo do formulário roda no verificador e o pedido de abrir endereço só é relatado",
+          bool(campos) and str(campos["total"].get("/V")) == "450" and "exemplo.invalid" in rel and "abriu" in rel
+          and "exemplo.invalid" not in json.dumps(t["resultado"]), **_falha(t))
+
+
+def verificar_desenhos(s: Sessao, marca: str) -> None:
+    vid = s.enviar(f"desenho-{marca}.pdf", sinteticos.peticao())["versao_atual"]["id"]
+    traco = {"pagina": 1, "cor": "#D32F2F", "espessura": 2}
+    t = s.operar("desenhar", [vid], desenhos=[{"tipo": "tinta", "tracos": [[[0.1, 0.2], [0.2, 0.25]]], **traco}, {"tipo": "seta", "pontos": [[0.1, 0.5], [0.4, 0.5]], **traco},
+                                              {"tipo": "nuvem", "pontos": [[0.5, 0.2], [0.8, 0.2], [0.8, 0.3], [0.5, 0.3]], **traco},
+                                              {"tipo": "carimbo", "pagina": 1, "modelo": "aprovado", "x": 0.6, "y": 0.7, "largura": 0.25, "assinar": True}])
+    tipos = [str(a.get_object().get("/Subtype")) for a in (_ler(s, t).pages[0].get("/Annots") or [])] if t["estado"] == "concluido" else []
+    etapa("mão livre, seta, nuvem e carimbo em português gravados como anotações", {"/Ink", "/Line", "/Polygon", "/Stamp"} <= set(tipos), tipos=tipos, **_falha(t))
+
+
+def verificar_pagina_web(s: Sessao, publica: str | None) -> None:
+    """ADR 70. Nenhum endereço interno do Docker, da máquina ou de metadados de nuvem pode ser aberto pelo coletor."""
+    ligada = s.c.get("/api/v1/eu").json()["recursos"]["pagina_web"]
+    pedir = lambda url: s.c.post("/api/v1/arquivos/de-pagina", json={"url": url, "pasta": "/"}, timeout=90)  # noqa: E731
+    if not ligada:
+        etapa("página da web desligada por padrão", pedir("https://exemplo.invalid/").status_code == 404)
+        return
+    alvos = ("http://plataforma/", "http://nucleo/", "http://banco/", "http://127.0.0.1/", "http://169.254.169.254/latest/meta-data/", "http://host.docker.internal/",
+             "http://172.17.0.1/", "http://[::1]/", "http://plataforma.coleta/", "file:///etc/passwd")
+    codigos = {u: (pedir(u).json().get("erro") or {}).get("codigo") for u in alvos}
+    etapa("página da web: endereços internos recusados", all(c in ("endereco_recusado", "endereco_invalido", "endereco_nao_encontrado") for c in codigos.values()), codigos=codigos)
+    if publica:
+        r = pedir(publica)
+        etapa("página pública vira PDF, com o endereço no cabeçalho", publica.split("//")[1].split("/")[0] in _texto_enviado(s, r), status=r.status_code,
+              erro=(r.json().get("erro") or {}).get("codigo") if r.status_code != 201 else None)
 
 
 def verificar_layout(s: Sessao) -> None:
@@ -523,6 +592,7 @@ def main() -> None:
     ap.add_argument("--inseguro", action="store_true")
     ap.add_argument("--admin-email", required=True)
     ap.add_argument("--admin-senha-arquivo", required=True, type=Path)
+    ap.add_argument("--pagina-publica", metavar="URL", help="com a página da web ligada, converter também este endereço (sai para a internet)")
     ap.add_argument("--registros", action="store_true", help="conferir também os registros dos contêineres (docker compose logs)")
     a = ap.parse_args()
     verify = False if a.inseguro else (a.ca or True)
@@ -621,6 +691,9 @@ def main() -> None:
         verificar_oculto_acessibilidade(dora, marca)
         verificar_edicao_pagina(dora, marca)
         verificar_editor_paragrafos(dora, marca)
+        verificar_riscos(dora, marca)
+        verificar_desenhos(dora, marca)
+        verificar_pagina_web(dora, a.pagina_publica)
         pol = adm.c.get("/api/v1/politicas")
         dora_put = dora.c.put("/api/v1/politicas", json={"entrada_recusar_javascript": True})
         etapa("políticas obrigatórias desligadas numa instalação nova e só a administração altera",

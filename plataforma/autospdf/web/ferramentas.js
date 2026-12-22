@@ -1,7 +1,7 @@
 // Painel de ferramentas (à moda do ToolPanel/ToolPicker do Stirling-PDF v2): busca, categorias e,
 // ao escolher uma ferramenta, o formulário de opções gerado a partir do catálogo do servidor.
 
-import { $, api, app, avisar, baixarComo, baixarResultado, botao, resultadoDisponivel, dialogo, el, estado, executarLote, executarOperacao, MAX_LOTE, nomeDocumento, nomeOperacao, operacao, plural, quando, recusaDasAreas, resumoLote, resumoTrabalho, ROTULO_VERIF, SITUACAO, seloVerificacao, tamanho, TERMINAIS, tipoArquivo, vazio, versaoEntrada, revelarFase } from "./base.js";
+import { $, api, app, avisar, baixarComo, baixarResultado, botao, comAceiteDeRiscos, resultadoDisponivel, dialogo, el, estado, executarLote, executarOperacao, MAX_LOTE, nomeDocumento, nomeOperacao, operacao, plural, quando, recusaDasAreas, resumoLote, resumoTrabalho, ROTULO_VERIF, SITUACAO, seloVerificacao, tamanho, TERMINAIS, tipoArquivo, vazio, versaoEntrada, revelarFase } from "./base.js";
 import { icone, iconeOperacao } from "./icones.js";
 
 const ORDEM_GRUPOS = ["Organizar", "Layout da página", "Editar", "Formulários", "Anexos", "Segurança", "Revisão", "Assinatura", "Otimizar", "Converter", "Automação", "Avançado"];
@@ -13,9 +13,9 @@ const AUTOMATIZAR = { id: ID_AUTOMATIZAR, nome: "Automatizar", grupo: "Automaç�
 // do editor de texto (editor_texto.js), a partir do resultado de ler_paragrafos.
 const OCULTAS_NA_LISTA = new Set(["executar_automacao", "aplicar_revisao_ocr", "editar_paragrafos"]);
 // Parâmetros que dependem de um arquivo específico: a ferramenta não roda em lote.
-const TIPOS_SEM_LOTE = new Set(["regioes", "marcadores", "plano_paginas", "campos_valores", "campos_novos", "campos_alteracoes", "anexo", "anexos"]);
+const TIPOS_SEM_LOTE = new Set(["regioes", "marcadores", "plano_paginas", "campos_valores", "campos_novos", "campos_alteracoes", "anexo", "anexos", "desenhos"]);
 // Ferramentas em que se desenha ou se aponta na página: abrem o Visualizador.
-const TIPOS_NA_PAGINA = new Set(["regioes", "campos_valores", "campos_novos", "campos_alteracoes"]);
+const TIPOS_NA_PAGINA = new Set(["regioes", "campos_valores", "campos_novos", "campos_alteracoes", "desenhos"]);
 // Campos que só aparecem com certa escolha em outro campo.
 const SO_COM = {
   redimensionar_paginas: { escolha: "tamanho", valor: "CUSTOM", campos: ["largura", "altura"] },
@@ -140,6 +140,7 @@ function abrirFerramenta(id) {
 app.abrirFerramenta = abrirFerramenta;
 
 const usaTipo = (op, tipos) => !!op && op.parametros.some((p) => tipos.has(p.tipo));
+app.operacaoAberta = () => operacao(estado.ferramenta);
 /** Ferramenta aberta que trabalha com os campos de formulário do PDF (o visualizador contorna os campos). */
 app.ferramentaDeCampos = () => usaTipo(operacao(estado.ferramenta), new Set(["campos_valores", "campos_novos", "campos_alteracoes"]));
 
@@ -364,6 +365,10 @@ function campoParametro(p, op, destino = leitores) {
     }
     case "imagem": {
       ({ campo, ler } = app.campoImagemAssinatura(p, id, { soEnviar: op.id !== "assinatura_visual" }));
+      break;
+    }
+    case "desenhos": {
+      ({ campo, ler, sincronizar } = app.campoDesenhos(p, id));
       break;
     }
     case "campos_valores": {
@@ -735,6 +740,7 @@ function erroNoCampo(codigo, mensagem) {
 
 async function enviar(op, confirmado = false) {
   if (ocupada(execucao)) return;
+  const aceite = confirmado && execucao ? execucao.aceite : undefined;   // riscos já aceitos neste mesmo pedido
   let params;
   try {
     if (confirmado && execucao && execucao.params) {
@@ -759,6 +765,7 @@ async function enviar(op, confirmado = false) {
   const nomes = new Map(estado.selecao.map((s) => [s.versao_id, (app.arquivo(s.documento_id) || {}).nome || nomeDocumento(s.documento_id)]));
   execucao = { opId: op.id, fase: "enviando", trabalho: null, erro: null, confirmacao: null, sinal: { parar: false }, params: semSigilo(params), docsEntrada, emLote, nomes, lote: null };
   const minha = execucao;
+  minha.aceite = aceite;
   desenharExecucao();
   app.atualizarSelecaoFerramenta();
   try {
@@ -774,10 +781,16 @@ async function enviar(op, confirmado = false) {
       const r = resumoLote(lote);
       if (estado.ferramenta !== op.id) avisar(`Lote de “${op.nome}”: ${r.concluidos} de ${r.total} concluídos.`, r.falhas ? "erro" : "ok");
     } else {
-      const t = await executarOperacao(op.id, params, entradas, {
-        sinal: minha.sinal,
+      const pedir = (dado = minha.aceite) => executarOperacao(op.id, params, entradas, {
+        sinal: minha.sinal, aceite: (minha.aceite = dado),
         aoMudar: (t) => { minha.trabalho = t; minha.fase = t.estado; if (execucao === minha) desenharExecucao(); },
       });
+      // Operação de risco (ADR 71): o servidor recusa o primeiro pedido com o texto dos riscos, e só segue com o aceite da pessoa.
+      const t = op.risco ? await comAceiteDeRiscos(nomes.get(entradas[0]), pedir) : await pedir();
+      if (!t) {   // a pessoa leu os riscos e desistiu
+        if (execucao === minha) { execucao = null; desenharExecucao(); app.atualizarSelecaoFerramenta(); }
+        return;
+      }
       minha.trabalho = t; minha.fase = t.estado;
       if (t.estado === "concluido") {
         await app.carregarArquivos(app.documentosGerados(t));
@@ -785,6 +798,7 @@ async function enviar(op, confirmado = false) {
         app.desenharBarra($("#barra-bancada"));
         if (estado.ferramenta !== op.id) avisar(`“${op.nome}” concluído.`, "ok");
         if (usaTipo(op, new Set(["regioes", "campos_novos"]))) estado.regioes = [];
+        if (usaTipo(op, new Set(["desenhos"]))) app.limparDesenhos();
       } else if (t.estado === "falhou") {
         minha.erro = (t.erro && t.erro.mensagem) || "A operação falhou.";
         if (estado.ferramenta === op.id && t.erro && erroNoCampo(t.erro.codigo, minha.erro)) minha.noCampo = true;

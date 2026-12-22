@@ -34,6 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--porta", type=int, default=int(os.environ.get("AUTOSPDF_PORTA", "8000")))
     sub.add_parser("trabalhador", help="processa a fila de trabalhos")
     sub.add_parser("assinador", help="serviço do token A3 ligado ao servidor (ADR 65); opções em AUTOSPDF_TOKEN_*", add_help=False)
+    w = sub.add_parser("coletor", help="serviço isolado que abre páginas da web para converter em PDF (ADR 70)")
+    w.add_argument("--porta", type=int, default=8096)
     v = sub.add_parser("verificador", help="serviço isolado do PdfCraft")
     v.add_argument("--porta", type=int, default=8090)
     sub.add_parser("migrar", help="aplica migrações do banco")
@@ -85,6 +87,11 @@ def main(argv: list[str] | None = None) -> int:
 
         uvicorn.run(criar_app(), host=args.host, port=args.porta, access_log=False, proxy_headers=True,
                     forwarded_allow_ips=os.environ.get("AUTOSPDF_PROXIES_CONFIAVEIS", "127.0.0.1"), **opcoes_servidor())
+        return 0
+    if args.cmd == "coletor":
+        from .coletor import servir as servir_coletor
+
+        servir_coletor(args.porta)
         return 0
     if args.cmd == "verificador":
         from .verificador import servir

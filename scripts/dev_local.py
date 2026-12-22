@@ -7,6 +7,8 @@ Uso:  .venv/Scripts/python scripts/dev_local.py [--novo]
                     e troca a página de login dos provedores por uma página local de consentimento. Só para conferir a tela.
   --ia-simulada [local|externo]  liga o assistente de IA com os modelos simulados dos testes (testes/ia_simulada.py):
                     "local" imita um modelo do escritório; "externo" imita a API da Anthropic (pede confirmação a cada envio).
+  --pagina-simulada  liga "Página da web em PDF" com o coletor de verdade e o site sintético dos testes
+                    (testes/test_z_pagina_web.py): http://site.teste/ abre esse site; nada sai para a rede.
   --tsa-simulada  liga o carimbo de tempo com a autoridade simulada dos testes (testes/tsa_simulada.py) em
                     http://127.0.0.1:18318/tsr, endereço que o núcleo local (scripts/nucleo-local.sh) aceita.
   --keycloak-teste  liga o login único (OIDC e SAML) e o SCIM com o Keycloak de teste já no ar
@@ -37,6 +39,7 @@ def main() -> None:
     ap.add_argument("--porta", type=int, default=8000)
     ap.add_argument("--nuvem-simulada", action="store_true")
     ap.add_argument("--ia-simulada", nargs="?", const="local", choices=("local", "externo"))
+    ap.add_argument("--pagina-simulada", action="store_true")
     ap.add_argument("--tsa-simulada", action="store_true")
     ap.add_argument("--keycloak-teste", action="store_true")
     ap.add_argument("--sso-exclusivo", action="store_true")
@@ -72,6 +75,8 @@ def main() -> None:
         simular_nuvens(a.porta)
     if a.ia_simulada:
         simular_ia(a.ia_simulada)
+    if a.pagina_simulada:
+        simular_pagina()
     if a.keycloak_teste:
         ligar_keycloak(a.sso_exclusivo)
     if a.minio_teste:
@@ -191,6 +196,23 @@ def simular_nuvens(porta: int) -> None:
             return RedirectResponse(f"/api/v1/integracoes/{provedor}/retorno?" + urlencode(volta), status_code=302)
         return app
     modulo_app.criar_app = criar_app
+
+
+def simular_pagina() -> None:
+    """Coletor de verdade (ADR 70), com a resolução de nomes e a conexão trocadas pelas do site sintético dos testes."""
+    sys.path.insert(0, str(RAIZ / "plataforma" / "testes"))
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from autospdf import coletor
+    from test_z_pagina_web import Site, _resolver, conectar_ao
+
+    os.environ["AUTOSPDF_COLETOR_TOKEN"] = secrets.token_urlsafe(32)
+    site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    servico = coletor.criar_servidor(0, "127.0.0.1", lambda: coletor.Buscador(resolver=_resolver, conectar=conectar_ao(site.server_address[1])))
+    for s in (site, servico):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    os.environ["AUTOSPDF_URL_COLETOR"] = f"http://127.0.0.1:{servico.server_address[1]}"
 
 
 def simular_ia(tipo: str) -> None:

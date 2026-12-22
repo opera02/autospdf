@@ -193,7 +193,8 @@ app.vistaVisualizador = async (conteudo) => {
     botao("Comentários", { icone: "comentario", soIcone: true, classe: "fantasma", onclick: () => app.abrirComentarios(a.id) }),
     estado.ia && estado.ia.habilitado ? botao("Assistente de IA", { icone: "assistente", soIcone: true, classe: "fantasma", onclick: () => app.abrirAssistente(a.id) }) : null,
     botao("Detalhes do arquivo", { icone: "painel", soIcone: true, classe: "fantasma", onclick: () => app.abrirDetalhes(a.id) }));
-  const desenhando = app.modoDesenho();
+  const livre = app.modoDesenhoLivre();
+  const desenhando = livre || app.modoDesenho();
   const posicionando = !desenhando && !!(app.posicaoAssinatura && app.posicaoAssinatura());
   const aviso = desenhando ? el("div", { class: "faixa-desenho", role: "status" }, icone(desenhando.icone, 16), el("span", { texto: desenhando.texto }))
     : posicionando ? el("div", { class: "faixa-desenho", role: "status" }, icone("assinatura", 16),
@@ -208,7 +209,8 @@ app.vistaVisualizador = async (conteudo) => {
     caixa.style.width = `${largura}px`;
     vis.caixas.set(n, caixa);
     rolagem.append(el("div", { class: "pagina-vis" }, caixa, el("span", { class: "numero-pagina", texto: String(n) })));
-    if (desenhando) habilitarDesenho(caixa, n, a.id, vis.versao.id);
+    if (livre) app.habilitarDesenhoLivre(caixa, n, a.id, vis.versao.id);
+    else if (desenhando) habilitarDesenho(caixa, n, a.id, vis.versao.id);
     if (posicionando) habilitarPosicao(caixa, n, a.id);
   }
   rolagem.addEventListener("scroll", () => {
@@ -332,6 +334,7 @@ app.desenharSobreposicoes = () => {
       });
     }
   }
+  app.desenharQuadro(vis);
 };
 
 /** Retângulo da assinatura visual: x/y em pontos a partir do canto inferior esquerdo da página. */

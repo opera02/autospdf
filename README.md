@@ -17,23 +17,23 @@ assinaturas e automações.
 
 ## O que faz
 
-São 93 operações, na interface e na API:
+São 95 operações na interface; quase todas também na API:
 
 | Área | Recursos |
 |---|---|
 | **Organizar** | Unir, dividir, girar, reordenar e extrair páginas; marcadores, anexos e portfólios; numeração Bates em sequência por vários arquivos |
-| **Converter** | De Word, Excel, PowerPoint, OpenDocument, HTML, e-mail, imagens e EPUB para PDF; de PDF para PDF/A, Word, Excel, CSV, texto, imagens e outros |
+| **Converter** | De Word, Excel e PowerPoint (também os de 97-2003), OpenDocument, HTML, e-mail, imagens, EPUB e páginas da web para PDF; de PDF para PDF/A, Word, Excel, CSV, texto, imagens e outros |
 | **OCR** | Reconhecimento de texto, com revisão palavra a palavra sobre a imagem |
 | **Tarjar** | Por termo ou por área, com **verificação automática** de texto que continua recuperável sob a tarja |
-| **Editar** | Texto e parágrafos na própria página, anotações, carimbos, formulários, cabeçalho e rodapé |
+| **Editar** | Texto e parágrafos na própria página, anotações, desenho à mão livre, setas, carimbos em português, formulários, cabeçalho e rodapé |
 | **Assinar** | Certificado A1, token A3 ligado ao servidor, imagem da assinatura, carimbo de tempo e pedidos de assinatura a várias pessoas |
 | **Conferir** | Comparar versões, validar assinaturas, achar informação oculta, JavaScript, revisões antigas e problemas de acessibilidade |
 | **Trabalhar em equipe** | Equipes, papéis por arquivo, comentários, links com prazo, envio de fotos pelo celular com QR Code |
 | **Automatizar** | Sequências de operações, lotes, pastas monitoradas, políticas obrigatórias, API REST e servidor MCP |
 | **Administrar** | Auditoria encadeada, login único (OIDC e SAML), SCIM, organizações isoladas, S3, vários servidores, métricas e backup |
 
-Integrações opcionais, todas **desligadas por padrão**: Nextcloud, Google Drive, OneDrive/SharePoint e assistente de IA (modelo na
-sua rede ou provedor externo).
+Integrações opcionais, todas **desligadas por padrão**: Nextcloud, Google Drive, OneDrive/SharePoint, página da web em PDF e
+assistente de IA (modelo na sua rede ou provedor externo), que também sugere campos de formulário.
 
 <table>
 <tr>
@@ -69,6 +69,8 @@ O [guia de instalação](docs/instalacao.md) trata de TLS, backup, instalação 
 - A permissão é conferida no servidor, por arquivo e por ação. O original é preservado; cada operação cria uma versão nova.
 - Os documentos ficam cifrados em disco, com as chaves separadas dos dados.
 - Os conversores rodam em contêineres sem privilégios, sem internet e com limites de memória e tempo.
+- Arquivo do Office com macro e JavaScript de PDF são recusados. A pessoa pode liberar um arquivo de cada vez, depois de ler os riscos e
+  declarar que os aceita; a macro nunca é executada, e o JavaScript roda isolado. A administração pode proibir.
 - Só o proxy publica porta. Os logs e as métricas não levam nomes de arquivos, pessoas ou conteúdo.
 
 Em dezembro de 2026, o projeto passou por uma revisão de segurança com agentes de IA, e as falhas confirmadas foram corrigidas com
@@ -82,10 +84,10 @@ não abra uma issue pública.
 - **Validade jurídica.** A plataforma assina e confere a integridade, mas não garante validade jurídica nem a confiança na cadeia ICP-Brasil.
 - **Conformidade com a LGPD.** Ela depende de como o escritório usa e administra o sistema.
 - **Tarja infalível.** A verificação reduz o risco, mas não substitui a conferência humana.
-- **Paridade total com os planos pagos do Stirling-PDF.** De 101 itens acompanhados, 92 estão validados por teste, 8 parciais e 1 fora do
+- **Paridade total com os planos pagos do Stirling-PDF.** De 104 itens acompanhados, 94 estão validados por teste, 9 parciais e 1 fora do
   escopo (aplicativo de desktop). Veja a [matriz](docs/paridade.csv) e as [lacunas](docs/lacunas.md).
 
-Entre os itens parciais: Google Drive e Microsoft foram testados só com simuladores; a assinatura com token A3 funcionou com um token
+Entre os itens parciais: Google Drive, Microsoft e IA foram testados só com simuladores; a assinatura com token A3 funcionou com um token
 físico no Windows, mas falta repetir num servidor Linux.
 
 ## Como funciona

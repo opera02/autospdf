@@ -98,8 +98,8 @@ def conferir(op_id: str, antes: bytes, depois: bytes, pedido: dict, feito: dict)
         return {"estado": "nao_verificada", "leitor": "pypdf", "motivo": "O leitor independente não conseguiu ler o texto."}
     if len(ta) != len(td):
         return {"estado": "divergente", "leitor": "pypdf", "motivo": "O número de páginas mudou."}
-    if op_id == "anotar":
-        return _conferir_anotacao(ta, td, antes, depois, feito)
+    if op_id in ("anotar", "desenhar"):
+        return _conferir_anotacao(ta, td, antes, depois, feito, exato=op_id == "desenhar")
     return _conferir_substituicao(ta, td, pedido, feito)
 
 
@@ -119,7 +119,7 @@ def _conferir_substituicao(ta: list[str], td: list[str], pedido: dict, feito: di
     return {"estado": "conferida", "leitor": "pypdf", "paginas": sorted(mudadas)}
 
 
-def _conferir_anotacao(ta: list[str], td: list[str], antes: bytes, depois: bytes, feito: dict) -> dict:
+def _conferir_anotacao(ta: list[str], td: list[str], antes: bytes, depois: bytes, feito: dict, exato: bool = False) -> dict:
     mudou = [i + 1 for i, (a, d) in enumerate(zip(ta, td)) if a != d]
     if mudou:
         return {"estado": "divergente", "leitor": "pypdf", "motivo": f"O texto da página {mudou[0]} mudou; anotações não deveriam mudá-lo."}
@@ -131,6 +131,8 @@ def _conferir_anotacao(ta: list[str], td: list[str], antes: bytes, depois: bytes
     for i, (a, d) in enumerate(zip(na, nd), 1):
         if i in alvo and d <= a:
             return {"estado": "divergente", "leitor": "pypdf", "motivo": f"A página {i} ficou sem a anotação pedida."}
+        if i in alvo and exato and d - a != feito["paginas"][str(i)]:
+            return {"estado": "divergente", "leitor": "pypdf", "motivo": f"A página {i} não ficou com a quantidade de desenhos pedida."}
         if i not in alvo and d != a:
             return {"estado": "divergente", "leitor": "pypdf", "motivo": f"A página {i} ganhou anotações fora do pedido."}
     return {"estado": "conferida", "leitor": "pypdf", "anotacoes_novas": sum(nd) - sum(na), "paginas": sorted(alvo)}

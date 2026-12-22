@@ -60,6 +60,8 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .. import carimbos
+
 TIPOS = {
     "covered-text": "Texto ainda extraível sob retângulo opaco",
     "unapplied-mark": "Marcação de remoção (Redact) ainda não aplicada",
@@ -365,12 +367,14 @@ class PdfCraft:
             return numerados
 
 
-    def _roteiro(self, dados: bytes, passos: list[dict], salvar: bool, limite: float | None = None) -> tuple[list[dict], bytes]:
-        """Abre o PDF, roda os passos e, se pedido, salva. Devolve os resultados dos passos e o PDF novo."""
+    def _roteiro(self, dados: bytes, passos: list[dict], salvar: bool, limite: float | None = None,
+                 extras: dict[str, bytes] | None = None) -> tuple[list[dict], bytes]:
+        """Abre o PDF, roda os passos e, se pedido, salva. Devolve os resultados dos passos e o PDF novo. `extras` são
+        arquivos feitos pela plataforma (os carimbos), postos na pasta da tarefa."""
         roteiro = [{"tool": "doc_open", "args": {"path": "entrada.pdf"}}, *({"tool": p["tool"], "args": {"doc": 1, **p["args"]}} for p in passos)]
         if salvar:
             roteiro.append({"tool": "doc_save", "args": {"doc": 1, "path": "saida.pdf"}})
-        with self._tarefa({"entrada.pdf": dados, "passos.json": json.dumps(roteiro, ensure_ascii=False).encode("utf-8")}) as tarefa:
+        with self._tarefa({**(extras or {}), "entrada.pdf": dados, "passos.json": json.dumps(roteiro, ensure_ascii=False).encode("utf-8")}) as tarefa:
             ((codigo, saida, erro),) = self._comandos(tarefa, [["run", "--script", "passos.json", "--root", ".", "--report"]], limite or self.timeout_s * 2,
                                                       arquivo_mb=max(64, len(dados) // (1024 * 1024) * 2 + 16))
             resultados = interpretar_roteiro(codigo, saida, erro, len(roteiro))
@@ -378,6 +382,23 @@ class PdfCraft:
             if salvar and (novo.is_symlink() or not novo.is_file()):
                 raise FalhaExecucao("falha_tecnica", "O componente não produziu o arquivo.")
             return resultados[1:len(passos) + 1], novo.read_bytes() if salvar else b""
+
+    def executar_javascript(self, dados: bytes, sem_abertura: bytes | None, **pedido) -> tuple[bytes, dict]:
+        """Roda o código do próprio PDF (PDF-37, ADR 71): os scripts de abertura, o cálculo dos campos e, se pedido, um botão.
+        O componente roda os de abertura sozinho e calado; por isso `sem_abertura`, a cópia sem eles, é usada antes, sem
+        salvar, para recolher as mensagens. Ver conferir_javascript e interpretar_javascript."""
+        p = conferir_javascript(pedido)
+        abertura = _saida_js()
+        if sem_abertura and p["abertura"]:
+            try:
+                abertura = interpretar_javascript(self._roteiro(sem_abertura, [{"tool": "js_run", "args": {"script": s}} for s in p["abertura"]], False)[0])
+            except FalhaExecucao:
+                abertura["erros"].append("Um script de abertura foi interrompido (limite de tempo ou de memória) e as mensagens dele não puderam ser recolhidas.")
+        passos = [{"tool": "js_run", "args": {"script": "this.calculateNow();"}}]
+        if p["botao"]:
+            passos.append({"tool": "js_event", "args": {"field": p["botao"], "event": "mouse_up"}})
+        r, novo = self._roteiro(dados, passos, True, self.timeout_s * 2)
+        return novo, validar_feito_javascript({"abertura": abertura, "acao": interpretar_javascript(r)})
 
     def cabecalho_rodape(self, dados: bytes, **pedido) -> bytes:
         """Ver conferir_cabecalho para o formato do pedido."""
@@ -393,6 +414,13 @@ class PdfCraft:
     def detectar_campos(self, dados: bytes) -> list[dict]:
         """Lacunas de um formulário impresso. Nada é criado: só a proposta, em pontos e sem a rotação da página."""
         return interpretar_campos(self._roteiro(dados, [{"tool": "form_detect_fields", "args": {"add": False}}], False)[0])
+
+    def ler_linhas(self, dados: bytes, paginas: list[int]) -> list[dict]:
+        """Linhas de texto e espaços de marcar "( )" das páginas pedidas, com a posição (IA-02). Ver validar_linhas."""
+        paginas = paginas_paragrafos(paginas)
+        passos = [{"tool": "text_lines", "args": {"page": n}} for n in paginas] + [{"tool": "text_find", "args": {"query": q}} for q in MARCAS_DE_FORMULARIO]
+        r, _ = self._roteiro(dados, passos, False, self.timeout_s * 4)
+        return interpretar_linhas(r[:len(paginas)], r[len(paginas):], paginas)
 
     @staticmethod
     def _args_ocr(idioma: str, paginas: list[int] | None) -> dict:
@@ -498,6 +526,35 @@ class PdfCraft:
         resultados, novo = self._roteiro(dados, passos, True, self.timeout_s * 4)
         feito["anotacoes"] = len(resultados)
         return novo, feito
+
+    def desenhar(self, dados: bytes, **pedido) -> tuple[bytes, dict]:
+        """Tinta, marca-texto livre, linha, seta, polígono, nuvem, elipse e carimbos (PDF-32). Ver conferir_desenhos."""
+        p = conferir_desenhos(pedido)
+        passos, extras, paginas = [], {}, {}
+        for d in p["desenhos"]:
+            args: dict = {"page": d["pagina"]}
+            if p["autor"]:
+                args["author"] = p["autor"]
+            if d["tipo"] == "carimbo":
+                arquivo = f"carimbo-{len(extras) + 1}.pdf"
+                extras[arquivo] = carimbos.desenhar(d["modelo"], d["linha"])
+                passos.append({"tool": "stamp_custom", "args": {**args, "rect": d["retangulo"], "path": arquivo, "name": carimbos.MODELOS[d["modelo"]].nome}})
+            else:
+                args.update(type=FORMAS_DESENHO[d["tipo"]], color=d["cor"], width=d["espessura"], opacity=d["opacidade"])
+                if d["comentario"]:
+                    args["contents"] = d["comentario"]
+                if "tracos" in d:
+                    args["strokes"] = d["tracos"]
+                elif d["tipo"] == "elipse":
+                    args["rect"] = [*d["pontos"][0], *d["pontos"][1]]
+                elif d["tipo"] in ("linha", "seta"):
+                    args["from"], args["to"] = d["pontos"]
+                else:
+                    args["points"] = d["pontos"]
+                passos.append({"tool": "comment_add", "args": args})
+            paginas[str(d["pagina"])] = paginas.get(str(d["pagina"]), 0) + 1
+        resultados, novo = self._roteiro(dados, passos, True, self.timeout_s * 4, extras)
+        return novo, {"paginas": paginas, "anotacoes": len(resultados)}
 
     def ler_paragrafos(self, dados: bytes, paginas: list[int]) -> dict:
         """Os parágrafos das páginas pedidas (text_paragraphs), sem alterar o PDF (PDF-32). Ver interpretar_paragrafos."""
@@ -767,6 +824,52 @@ def conferir_anotacao(p: dict) -> dict:
     return saida
 
 
+FORMAS_DESENHO = {"tinta": "ink", "marca_texto": "freehand_highlight", "linha": "line", "seta": "arrow", "poligono": "polygon", "nuvem": "cloud",
+                  "elipse": "oval"}
+MAX_DESENHOS = 200
+MAX_PONTOS_DESENHO = 40_000
+
+
+def _ponto(p) -> list[float]:
+    if not isinstance(p, list) or len(p) != 2 or any(type(v) not in (int, float) or not 0 <= v <= 20_000 for v in p):
+        raise ValueError("ponto inválido")
+    return p
+
+
+def conferir_desenhos(p: dict) -> dict:
+    """Só o que está aqui chega ao componente: formas, pontos e carimbos de uma lista fechada; nenhum caminho de arquivo."""
+    if set(p) != {"desenhos", "autor"} or not isinstance(p["desenhos"], list) or not 1 <= len(p["desenhos"]) <= MAX_DESENHOS:
+        raise ValueError("pedido fora do contrato")
+    pontos = 0
+    for d in p["desenhos"]:
+        if not isinstance(d, dict) or type(d.get("pagina")) is not int or not 1 <= d["pagina"] <= 100_000:
+            raise ValueError("desenho inválido")
+        if d.get("tipo") == "carimbo":
+            if set(d) != {"tipo", "pagina", "modelo", "linha", "retangulo"} or d["modelo"] not in carimbos.MODELOS:
+                raise ValueError("carimbo inválido")
+            _texto_livre(d["linha"], 200, True)
+            r = d["retangulo"]
+            if not isinstance(r, list) or len(r) != 4 or _ponto(r[2:])[0] - _ponto(r[:2])[0] < 1 or r[3] - r[1] < 1:
+                raise ValueError("retângulo inválido")
+            continue
+        geometria = "tracos" if d.get("tipo") in ("tinta", "marca_texto") else "pontos"
+        if d.get("tipo") not in FORMAS_DESENHO or set(d) != {"tipo", "pagina", geometria, "cor", "espessura", "opacidade", "comentario"}:
+            raise ValueError("desenho fora do contrato")
+        if not isinstance(d["cor"], str) or not _COR.match(d["cor"]) or type(d["espessura"]) not in (int, float) or not 0 < d["espessura"] <= 40 \
+                or type(d["opacidade"]) not in (int, float) or not 0 < d["opacidade"] <= 1:
+            raise ValueError("aparência inválida")
+        _texto_livre(d["comentario"], MAX_TEXTO_ANOTACAO, True)
+        grupos = d[geometria] if geometria == "tracos" else [d[geometria]]
+        if not isinstance(grupos, list) or not grupos or any(not isinstance(g, list) or not g for g in grupos):
+            raise ValueError("geometria inválida")
+        if geometria == "pontos" and (len(grupos[0]) < 2 or (d["tipo"] in ("linha", "seta", "elipse") and len(grupos[0]) != 2)):
+            raise ValueError("geometria inválida")
+        pontos += sum(len([_ponto(x) for x in g]) for g in grupos)
+    if pontos > MAX_PONTOS_DESENHO:
+        raise ValueError("pontos demais")
+    return {"desenhos": p["desenhos"], "autor": _texto_livre(p["autor"], 120, True).replace("\n", " ")}
+
+
 def interpretar_busca(achados: dict, paginas: list[int]) -> dict[int, int]:
     """Ocorrências por página (só as páginas pedidas, se houver). O texto achado não sai daqui."""
     try:
@@ -882,6 +985,54 @@ def validar_correcao(d) -> dict:
         raise FalhaExecucao("falha_tecnica", "A resposta do verificador não segue o formato esperado.") from None
 
 
+MAX_SAIDAS_JS, MAX_SAIDA_JS = 200, 2000
+
+
+def _saida_js() -> dict:
+    return {"avisos": [], "console": [], "pedidos": [], "erros": []}
+
+
+def conferir_javascript(pedido: dict) -> dict:
+    """{"abertura": [código], "botao": nome ou ""}. FalhaExecucao em qualquer desvio."""
+    a, b = pedido.get("abertura"), pedido.get("botao")
+    if set(pedido) != {"abertura", "botao"} or not isinstance(a, list) or len(a) > 100 or not all(isinstance(s, str) and len(s) <= 256 * 1024 for s in a) \
+            or not isinstance(b, str) or len(b) > 200:
+        raise FalhaExecucao("pedido_invalido", "O pedido de execução do JavaScript é inválido.")
+    return {"abertura": a, "botao": b}
+
+
+def interpretar_javascript(resultados: list[dict]) -> dict:
+    """Junta as saídas dos passos. Tudo aqui foi escrito pelo código do PDF: é texto para mostrar, nunca para obedecer."""
+    s = _saida_js()
+    try:
+        for r in resultados:
+            s["avisos"] += [str(a["message"]) for a in r.get("alerts") or []]
+            s["console"] += [str(x) for x in r.get("console") or []]
+            for q in r.get("requests") or []:
+                tipo, alvo = next(iter(q.items())) if isinstance(q, dict) and q else ("outro", q)
+                s["pedidos"].append({"tipo": str(tipo)[:40], "alvo": alvo if isinstance(alvo, str) else json.dumps(alvo, ensure_ascii=False)})
+            s["erros"] += [str(e if not isinstance(e, dict) else e.get("message", e)) for e in (*([r["error"]] if r.get("error") else []), *(r.get("errors") or []),
+                                                                                               *(r.get("document_errors") or []))]
+    except (KeyError, TypeError, AttributeError):
+        raise FalhaExecucao("falha_tecnica", "A execução do JavaScript não seguiu o formato esperado.") from None
+    for chave in ("avisos", "console", "erros"):
+        s[chave] = [x[:MAX_SAIDA_JS] for x in s[chave][:MAX_SAIDAS_JS]]
+    s["pedidos"] = [{"tipo": q["tipo"], "alvo": q["alvo"][:MAX_SAIDA_JS]} for q in s["pedidos"][:MAX_SAIDAS_JS]]
+    return s
+
+
+def validar_feito_javascript(v) -> dict:
+    """Confere o relato, inclusive o que volta do serviço isolado. ValueError em qualquer desvio."""
+    if not isinstance(v, dict) or set(v) != {"abertura", "acao"}:
+        raise ValueError("relato fora do contrato")
+    for e in v.values():
+        if not isinstance(e, dict) or set(e) != set(_saida_js()) or any(not isinstance(x, list) or len(x) > MAX_SAIDAS_JS + 2 for x in e.values()) \
+                or any(not isinstance(x, str) or len(x) > MAX_SAIDA_JS for k in ("avisos", "console", "erros") for x in e[k]) \
+                or any(set(q) != {"tipo", "alvo"} or not isinstance(q["tipo"], str) or not isinstance(q["alvo"], str) or len(q["alvo"]) > MAX_SAIDA_JS for q in e["pedidos"]):
+            raise ValueError("relato fora do contrato")
+    return v
+
+
 def interpretar_roteiro(codigo: int, saida: bytes, erro: bytes, passos: int) -> list[dict]:
     """Resultado de cada passo. As mensagens do componente, que podem ter caminhos, não saem daqui."""
     try:
@@ -946,6 +1097,54 @@ def interpretar_campos(resultados: list[dict]) -> list[dict]:
         return campos[:MAX_CAMPOS_DETECTADOS]
     except (KeyError, TypeError, IndexError, AttributeError):
         raise falha from None
+
+
+MARCAS_DE_FORMULARIO = ("( )", "(  )", "(   )", "(    )", "()", "[ ]", "[  ]", "[]")
+MAX_LINHAS_PAGINA = 5000
+
+
+def interpretar_linhas(linhas: list[dict], marcas: list[dict], paginas: list[int]) -> list[dict]:
+    """[{pagina, linhas: [{texto, caixa}], marcas: [{texto, caixa}]}], com caixa = [x, y, largura, altura] em pontos a partir
+    do canto superior esquerdo da página exibida."""
+    def caixa(r) -> list[float]:
+        return [r[0], r[1], r[2] - r[0], r[3] - r[1]]
+
+    try:
+        achadas: dict[int, list[dict]] = {n: [] for n in paginas}
+        vistas = set()  # a busca ignora a quantidade de espaços: "( )" e "(  )" acham as mesmas marcas
+        for m in marcas:
+            for x in m["matches"]:
+                if x["page"] in achadas and len(x["rects"]) == 1:
+                    lugar = (x["page"], round(x["rects"][0][0]), round(x["rects"][0][1]))
+                    if lugar not in vistas:
+                        vistas.add(lugar)
+                        achadas[x["page"]].append({"texto": x["text"], "caixa": caixa(x["rects"][0])})
+        saida = []
+        for n, r in zip(paginas, linhas, strict=True):
+            if r["page"] != n:
+                raise ValueError
+            if any(not isinstance(x.get("text"), str) for x in r["lines"]):
+                raise FalhaExecucao("copia_proibida", "A segurança do documento não permite copiar o texto. Remova a proteção antes.")
+            saida.append({"pagina": n, "linhas": [{"texto": x["text"], "caixa": caixa(x["rect"])} for x in r["lines"]], "marcas": achadas[n]})
+        return validar_linhas(saida, paginas)
+    except FalhaExecucao:
+        raise
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+        raise FalhaExecucao("falha_tecnica", "A leitura das linhas não segue o formato esperado.") from None
+
+
+def validar_linhas(v, paginas: list[int]) -> list[dict]:
+    """Confere a leitura, inclusive a que volta do serviço isolado. ValueError em qualquer desvio."""
+    if not isinstance(v, list) or [p["pagina"] for p in v] != paginas:
+        raise ValueError("páginas diferentes das pedidas")
+    for p in v:
+        if set(p) != {"pagina", "linhas", "marcas"} or len(p["linhas"]) > MAX_LINHAS_PAGINA or len(p["marcas"]) > MAX_LINHAS_PAGINA:
+            raise ValueError("leitura fora do contrato")
+        for x in [*p["linhas"], *p["marcas"]]:
+            if set(x) != {"texto", "caixa"} or not isinstance(x["texto"], str) or len(x["texto"]) > MAX_TEXTO_PARAGRAFO or len(x["caixa"]) != 4 \
+                    or not all(_numero(n, -20_000, 20_000) for n in x["caixa"]) or x["caixa"][2] < 0 or x["caixa"][3] < 0:
+                raise ValueError("leitura fora do contrato")
+    return v
 
 
 def interpretar_bates(codigo: int, saida: bytes, erro: bytes, total: int, inicio: int) -> list[tuple[int, int, int]]:

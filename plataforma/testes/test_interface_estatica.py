@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from autospdf import automacoes, catalogo, entradas, exportacao, office
+from autospdf import automacoes, catalogo, desenhos, entradas, exportacao, office
 
 WEB = Path(__file__).resolve().parents[1] / "autospdf" / "web"
 MODULOS = sorted(WEB.glob("*.js"))
@@ -140,9 +140,23 @@ def test_editor_de_texto_tem_tela_propria():
     assert "abrirEditorTexto" in _web("ferramentas.js") and "abrirEditorTexto" in _web("paineis.js")
 
 
+def test_desenho_livre_tem_tela_propria_com_todas_as_formas_do_servidor():
+    assert 'import "./desenho.js";' in _web("app.js")
+    texto = _web("desenho.js")
+    formas = re.findall(r'\{ id: "(\w+)", rotulo: "[^"]+", icone: "([\w-]+)"', texto)
+    assert {f for f, _ in formas} == set(desenhos.FORMAS)
+    icones = set(re.findall(r'^  "?([\w-]+)"?: \[', _web("icones.js"), flags=re.M))
+    assert {i for _, i in formas} <= icones
+
+
+def test_campos_por_ia_confirmam_o_envio_externo_e_nao_mandam_posicao():
+    texto = _web("campos.js")
+    assert '"/api/v1/ia/campos"' in texto and "confirmar_envio_externo = true" in texto and "confirmarExplicito" in texto
+
+
 def test_campos_ligados_a_um_arquivo_nao_rodam_em_lote():
     sem_lote = _lista_js(_web("ferramentas.js"), "const TIPOS_SEM_LOTE")
-    assert {"regioes", "marcadores", "plano_paginas", "campos_valores", "campos_novos", "campos_alteracoes", "anexo", "anexos"} <= sem_lote
+    assert {"regioes", "marcadores", "plano_paginas", "campos_valores", "campos_novos", "campos_alteracoes", "anexo", "anexos", "desenhos"} <= sem_lote
 
 
 def test_envio_aceita_os_formatos_de_office_do_servidor():
@@ -250,3 +264,26 @@ def test_acoes_da_linha_de_comando_tem_rotulo_na_auditoria():
     rotulos = set(re.findall(r'"([\w.]+)": "', bloco[:bloco.index("};")]))
     assert {"armazenamento.copiar", "chaves.rotacionar"} <= acoes
     assert acoes <= rotulos, acoes - rotulos
+
+
+def test_o_que_vem_da_base_e_importado_por_quem_usa():
+    """`node --check` não acusa função usada sem import: o erro só apareceria no clique."""
+    base = (WEB / "base.js").read_text(encoding="utf-8")
+    nomes = set(re.findall(r"^export (?:async )?(?:function|const|let) (\w+)", base, re.M))
+    faltam = []
+    for arq in sorted(WEB.glob("*.js")):
+        texto = arq.read_text(encoding="utf-8")
+        if arq.name == "base.js" or 'from "./base.js"' not in texto:
+            continue
+        importados = {n.split(" as ")[-1].strip() for bloco in re.findall(r"import\s*\{([^}]*)\}", texto) for n in bloco.split(",")}
+        sem_texto = re.sub(r'"(?:[^"\\\n]|\\.)*"|//[^\n]*', "", texto)
+        for n in nomes - importados:
+            if n != "$" and re.search(rf"(?<![\w.$]){n}\(", sem_texto) and not re.search(rf"(?:function|const|let|var)\s+{n}\b|[(,{{]\s*{n}\s*[,)}}=]", sem_texto):
+                faltam.append(f"{arq.name}: {n}")
+    assert not faltam
+
+
+def test_operacao_de_risco_pede_o_aceite_e_pagina_da_web_so_aparece_ligada():
+    ferramentas, bancada = (WEB / "ferramentas.js").read_text(encoding="utf-8"), (WEB / "bancada.js").read_text(encoding="utf-8")
+    assert "op.risco ? await comAceiteDeRiscos(" in ferramentas
+    assert "estado.eu.recursos.pagina_web" in bancada and "/api/v1/arquivos/de-pagina" in bancada
