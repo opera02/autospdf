@@ -49,7 +49,8 @@ from .adaptadores import saml
 from .adaptadores.stirling import ErroNucleo, Stirling
 from .armazenamento import PADRAO, Armazenamento, Chaveiro, Conteudo, CotaExcedida, DestinoIndisponivel, ErroIntegridade
 from .autorizacao import (PAPEIS, NaoEncontrado, Principal, SemPermissao, documento_do_dono, documento_para_comentar,
-                          documento_para_editar, documento_para_leitura, escopos_da_sessao, versao_para_leitura)
+                          documento_para_editar, documento_para_leitura, escopos_da_sessao, principal_do_usuario,
+                          versao_para_leitura)
 from .config import Config, carregar
 from .verificador import ClienteVerificador
 
@@ -1447,13 +1448,20 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         envios.desistir(E().banco, E().arm, p.usuario_id, envio_id)
         return {"ok": True}
 
+    def _principal_atual_do_envio(c, original: Principal) -> Principal:
+        """Reconstrói a identidade sem ampliar os escopos nem perder a atribuição à chave que iniciou o envio."""
+        atual = principal_do_usuario(c, original.usuario_id, original.canal, escopos=sorted(original.escopos),
+                                     chave_id=original.chave_id)
+        return dataclasses.replace(atual, tipo=original.tipo, chave_id=original.chave_id, sessao_id=original.sessao_id)
+
     def _montar_envio(p: Principal, envio_id: str, sha256: str) -> None:
         """Fora do pedido, porque juntar, cifrar e conferir centenas de MB pode passar do prazo de um proxy."""
-        e, novo = E(), None
+        e, novo, original = E(), None, p
         with e.banco.conexao() as c:
             reg = envios.obter(c, p.usuario_id, envio_id)
         try:
             with e.banco.conexao() as c:
+                p = _principal_atual_do_envio(c, original)
                 d = documento_para_editar(c, p, str(reg["documento_id"]), "documento.nova_versao") if reg["documento_id"] else None
                 partes, sobras = envios.tomar_partes(c, e.arm, reg["id"])
                 exame = pdf_util.Exame()
@@ -1465,6 +1473,9 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                     with e.arm.direto(e.arm.registro(c, novo.id)) as arquivo:   # confere o que foi gravado
                         gravado = servicos.Gravado(novo, pdf_util.contar_paginas(arquivo), exame.assinado)
                         _politica_conteudo(p, arquivo)
+                    # A montagem pode ter demorado: conta, chave e acesso ao documento precisam continuar válidos ao publicar.
+                    p = _principal_atual_do_envio(c, original)
+                    d = documento_para_editar(c, p, str(reg["documento_id"]), "documento.nova_versao") if reg["documento_id"] else None
                     if d is None:
                         d, v = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=reg["nome"], pasta=reg["pasta"], dados=gravado)
                     else:
@@ -1485,8 +1496,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 e.arm.remover_arquivo(oid, prefixo, destino)
         except (envios.ErroEnvio, ErroApi, pdf_util.ArquivoInvalido, SemPermissao) as ex:
             envios.falhar(e.banco, e.arm, reg["id"], getattr(ex, "codigo", "sem_permissao"), ex.mensagem, definitiva=True)
-        except NaoEncontrado:
-            envios.falhar(e.banco, e.arm, reg["id"], "nao_encontrado", "O documento que receberia a nova versão não está mais disponível.", definitiva=True)
+        except NaoEncontrado as ex:
+            acesso_revogado = ex.motivo in ("chave_revogada", "conta_inativa")
+            envios.falhar(e.banco, e.arm, reg["id"], "acesso_revogado" if acesso_revogado else "nao_encontrado",
+                          "A conta ou credencial que iniciou o envio não está mais ativa." if acesso_revogado else
+                          "O documento que receberia a nova versão não está mais disponível.", definitiva=True)
         except CotaExcedida:
             envios.falhar(e.banco, e.arm, reg["id"], "cota_excedida", "A organização chegou ao limite de armazenamento. Exclua arquivos ou peça "
                           "mais espaço à administração da instalação.", definitiva=True)

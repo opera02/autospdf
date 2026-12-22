@@ -93,6 +93,17 @@ def _concluir(u, envio: dict, **corpo) -> dict:
     return r.json()
 
 
+def _esperar_montagem(u, envio: dict) -> dict:
+    fim = time.monotonic() + 60
+    while time.monotonic() < fim:
+        r = u.get(f"/api/v1/envios/{envio['id']}")
+        assert r.status_code == 200, r.text
+        if r.json()["estado"] != "montando":
+            return r.json()
+        time.sleep(0.1)
+    pytest.fail("a montagem não terminou")
+
+
 def _objetos(e) -> int:
     return e.banco.um("SELECT count(*) AS n FROM blobs")["n"]
 
@@ -188,6 +199,92 @@ def test_envio_de_outra_pessoa_nao_aparece_nem_aceita_parte(app_partes, chefe, a
 def test_chave_sem_permissao_de_escrita_nao_abre_envio(app_partes, ana):
     _, h = _chave(ana, "arquivos:ler")
     assert TestClient(app_partes).post("/api/v1/envios", headers=h, json={"nome": "a.pdf", "tamanho": 100}).status_code == 403
+
+
+def test_chave_ativa_conclui_envio(app_partes, ana, grande):
+    _, h = _chave(ana, "arquivos:escrever")
+    api = TestClient(app_partes, headers=h)
+    r = _concluir(api, _mandar_tudo(api, grande))
+    assert r["estado"] == "concluido" and r["resultado"]["versao_atual"]["sha256"] == hashlib.sha256(grande).hexdigest()
+
+
+def test_chave_revogada_enquanto_montagem_espera_nao_publica(app_partes, ana, grande, e, monkeypatch):
+    kid, h = _chave(ana, "arquivos:escrever")
+    api = TestClient(app_partes, headers=h)
+    envio = _mandar_tudo(api, grande)
+    entrou, liberar = threading.Event(), threading.Event()
+
+    def ocupar_montador():
+        entrou.set()
+        liberar.wait()
+
+    ocupante = e.montador.submit(ocupar_montador)
+    try:
+        assert entrou.wait(5)
+        monkeypatch.setattr(envios, "ESPERA_S", 0.01)
+        r = api.post(f"/api/v1/envios/{envio['id']}/concluir", json={})
+        assert r.status_code == 202 and r.json()["estado"] == "montando"
+        assert ana.delete(f"/api/v1/chaves-api/{kid}").status_code == 200
+    finally:
+        liberar.set()
+        ocupante.result(timeout=5)
+
+    r = _esperar_montagem(ana, envio)
+    assert r["estado"] == "falhou" and r["erro"]["codigo"] == "acesso_revogado"
+    assert ana.get("/api/v1/arquivos").json()["total"] == 0
+
+
+def test_conta_desativada_enquanto_montagem_espera_nao_publica(app_partes, chefe, grande, e, monkeypatch):
+    u = _conta(app_partes, chefe, "desativada-fila")
+    envio = _mandar_tudo(u, grande)
+    entrou, liberar = threading.Event(), threading.Event()
+
+    def ocupar_montador():
+        entrou.set()
+        liberar.wait()
+
+    ocupante = e.montador.submit(ocupar_montador)
+    try:
+        assert entrou.wait(5)
+        monkeypatch.setattr(envios, "ESPERA_S", 0.01)
+        r = u.post(f"/api/v1/envios/{envio['id']}/concluir", json={})
+        assert r.status_code == 202 and r.json()["estado"] == "montando"
+        assert chefe.patch(f"/api/v1/usuarios/{u.id}", json={"ativo": False}).status_code == 200
+    finally:
+        liberar.set()
+        ocupante.result(timeout=5)
+
+    fim = time.monotonic() + 60
+    while time.monotonic() < fim:
+        reg = e.banco.um("SELECT estado, erro_codigo FROM envios WHERE id::text = %s", (envio["id"],))
+        if reg["estado"] != "montando":
+            break
+        time.sleep(0.1)
+    assert reg == {"estado": "falhou", "erro_codigo": "acesso_revogado"}
+    assert e.banco.um("SELECT count(*) AS n FROM documentos WHERE dono_id = %s", (u.id,))["n"] == 0
+
+
+def test_chave_revogada_durante_montagem_nao_publica(app_partes, ana, grande, e, monkeypatch):
+    kid, h = _chave(ana, "arquivos:escrever")
+    api = TestClient(app_partes, headers=h)
+    envio = _mandar_tudo(api, grande)
+    contar_paginas, revogada = pdf_util.contar_paginas, False
+
+    def contar_e_revogar(arquivo):
+        nonlocal revogada
+        paginas = contar_paginas(arquivo)
+        if not revogada:
+            with e.banco.conexao() as c:
+                c.execute("UPDATE chaves_api SET revogada_em = now() WHERE id::text = %s", (kid,))
+            revogada = True
+        return paginas
+
+    monkeypatch.setattr(pdf_util, "contar_paginas", contar_e_revogar)
+    r = api.post(f"/api/v1/envios/{envio['id']}/concluir", json={})
+    assert r.status_code in (200, 202)
+    r = _esperar_montagem(ana, envio)
+    assert r["estado"] == "falhou" and r["erro"]["codigo"] == "acesso_revogado"
+    assert ana.get("/api/v1/arquivos").json()["total"] == 0
 
 
 # ---------------------------------------------------------------------- limite por pessoa, cota e limpeza
