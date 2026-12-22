@@ -48,7 +48,7 @@ Em `AUTOSPDF_VOLUME_DADOS`, `AUTOSPDF_VOLUME_CHAVES`, `AUTOSPDF_VOLUME_BANCO` e 
 
 ### Instalação sem internet
 
-Para um servidor sem acesso à internet, monte um **pacote** numa máquina com o Docker e as imagens já compiladas e leve-o por mídia ou rede interna. O pacote traz as imagens em `docker save` (cada uma fixada pelo digest), o projeto (compose, `implantacao/`, `.env.example`, scripts de segredos e de verificação, este guia e as licenças), um `manifesto.json` e as somas SHA-256 de todos os arquivos. Não leva segredos, `.env`, chaves nem dados: eles são gerados no servidor.
+Para um servidor sem acesso à internet, monte um **pacote** numa máquina com o Docker e as imagens já compiladas e leve-o por mídia ou rede interna. O pacote traz as imagens em `docker save` (cada uma fixada pelo digest), o projeto (compose, `implantacao/`, `.env.example`, scripts de segredos e de verificação, este guia e as licenças), um `manifesto.json`, as somas SHA-256 e `MANIFESTO.autenticado`. Não leva segredos, `.env`, chaves, dados nem o programa que o instala: eles são gerados ou provisionados separadamente no servidor.
 
 **Na máquina de montagem** (com as imagens compiladas, `docker compose build`):
 
@@ -58,19 +58,22 @@ python3 scripts/pacote_offline.py criar --com-observabilidade    # inclui Promet
 python3 scripts/pacote_offline.py conferir build/pacote-offline  # somas, arquivos a mais ou a menos, segredos, digests
 ```
 
-O script recusa montar o pacote se uma imagem de terceiros não estiver fixada por digest, se a imagem local não tiver o digest esperado ou se a etiqueta local (por exemplo, `caddy:2.10-alpine`) apontar para outro digest; nesse caso, rode `docker pull` com a referência do `.env.example` e `docker tag` para a etiqueta. As imagens são salvas pela etiqueta e sem `--platform`, para que o `docker load` no servidor reproduza o mesmo digest; a conferência confere isso em cada arquivo salvo. Exige o Docker com o armazenamento de imagens do containerd (padrão do Docker Desktop e do Docker Engine 29), porque só nele o identificador da imagem é o digest que o `docker load` reproduz no destino.
+O comando `criar` termina imprimindo `sha256:<digest>` de `MANIFESTO.autenticado`. **Registre esse valor num canal autenticado independente do pacote e da mídia de transporte**, por exemplo o registro da versão no repositório interno acessado por TLS ou um chamado assinado. Não grave a única cópia dentro do pacote. Provisione também `scripts/instalar-offline.sh` a partir da mesma revisão confiável, antes da transferência; o pacote válido deliberadamente não contém esse bootstrap. Assim, quem puder trocar todo o conteúdo da mídia não poderá trocar também o verificador e o valor em que o servidor confia.
 
-**No servidor sem internet** (Docker Engine 29+ com o mesmo armazenamento; `sh`, `sha256sum` e o Docker bastam):
+O manifesto autenticado enumera o caminho normalizado, tipo, modo, tamanho e SHA-256 de cada arquivo e todos os diretórios. Transfira a árvore preservando modos Unix (por exemplo, `rsync -a` para uma pasta de staging vazia); mídia que converta modos precisa ser remontada ou copiada por um formato que os preserve. O script recusa montar o pacote se uma imagem de terceiros não estiver fixada por digest, se a imagem local não tiver o digest esperado ou se a etiqueta local (por exemplo, `caddy:2.10-alpine`) apontar para outro digest; nesse caso, rode `docker pull` com a referência do `.env.example` e `docker tag` para a etiqueta. As imagens são salvas pela etiqueta e sem `--platform`, para que o `docker load` no servidor reproduza o mesmo digest; a conferência confere isso em cada arquivo salvo. Exige o Docker com o armazenamento de imagens do containerd (padrão do Docker Desktop e do Docker Engine 29), porque só nele o identificador da imagem é o digest que o `docker load` reproduz no destino.
+
+**No servidor sem internet** (Docker Engine 29+ com o mesmo armazenamento; `sh`, `sha256sum` ou `shasum`, `stat`, `find`, `awk` e o Docker):
 
 ```sh
-sh /midia/pacote-offline/instalar-offline.sh /midia/pacote-offline /opt/autospdf
+DIGEST_CONFIAVEL='sha256:<copie-do-canal-independente>'
+sh /opt/autospdf-bootstrap/instalar-offline.sh /midia/pacote-offline /opt/autospdf "$DIGEST_CONFIAVEL"
 cd /opt/autospdf
 ./scripts/gerar-segredos.sh
 cp .env.example .env                                             # ajuste domínio, porta, caminhos, limites
 docker compose up -d --no-build --pull never
 ```
 
-O instalador confere as somas de todos os arquivos (e que não sobrou nenhum fora da lista) antes de carregar qualquer imagem, carrega as imagens e confere que cada uma ficou com o digest do manifesto; em qualquer divergência para sem copiar nada. O `--no-build --pull never` garante que o Compose não tente buscar nada na rede.
+Não execute um `instalar-offline.sh` encontrado na mídia ou dentro do pacote. O bootstrap provisionado separadamente autentica primeiro `MANIFESTO.autenticado` com `DIGEST_CONFIAVEL`; depois exige o conjunto exato de entradas, recusa links simbólicos, hard links, dispositivos, sockets, FIFOs, modos especiais e caminhos não normalizados, e confere modo, tamanho e conteúdo. Só então carrega as imagens e copia, arquivo por arquivo, as entradas autenticadas de `projeto/`. Uma substituição autoconsistente do pacote, um `compose.override.yaml` extra e qualquer divergência de tipo param antes de `docker load` e da cópia. O `--no-build --pull never` garante que o Compose não tente buscar nada na rede.
 
 Para conferir a instalação sem instalar Python no servidor, use a própria imagem da plataforma, que já tem o que o `verificar_implantacao.py` precisa:
 
@@ -81,7 +84,7 @@ docker run --rm --network host --user 0:0 -v "$PWD:/opt/autospdf" --entrypoint p
     --admin-email admin@exemplo.local --admin-senha-arquivo /opt/autospdf/segredos/admin_senha.txt
 ```
 
-O ensaio completo (`scripts/ensaio_offline.py`, depois de `pacote_offline.py criar`) faz isso num Docker separado, dentro de uma rede sem saída: prova que não há internet, instala pelo pacote, sobe a pilha e roda a verificação (ADR 64). Com a memória do Docker curta, pare antes a pilha de desenvolvimento (`docker compose stop`).
+O ensaio completo (`scripts/ensaio_offline.py`, depois de `pacote_offline.py criar`) monta o pacote e o bootstrap em caminhos separados dentro de um Docker sem saída, passa o digest calculado na origem, sobe a pilha e roda a verificação (ADR 64). Com a memória do Docker curta, pare antes a pilha de desenvolvimento (`docker compose stop`).
 
 ## 3. Verificação pós-instalação
 

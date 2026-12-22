@@ -1,6 +1,6 @@
-"""Pacote de instalação sem internet (OFF-02, ADR 64): conferência das somas e do manifesto (scripts/pacote_offline.py) e
-instalador em shell (scripts/instalar-offline.sh), com um "docker" de mentira no PATH. O ensaio com Docker de verdade,
-numa rede sem saída, é scripts/ensaio_offline.py."""
+"""Pacote de instalação sem internet (OFF-02, ADR 64): inventário autenticado e bootstrap confiável
+(scripts/instalar-offline.sh), com um "docker" de mentira no PATH. O ensaio com Docker de verdade, numa rede sem saída,
+é scripts/ensaio_offline.py."""
 from __future__ import annotations
 
 import hashlib
@@ -42,7 +42,6 @@ def _pacote(tmp_path: Path) -> Path:
     (p / "projeto" / "scripts").mkdir(parents=True)
     (p / "projeto" / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
     (p / "projeto" / "scripts" / "gerar-segredos.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-    shutil.copy2(RAIZ / "scripts" / "instalar-offline.sh", p / "instalar-offline.sh")
     imagens = [{"referencia": f"caddy:2.10-alpine@{DIGEST_CADDY}", "id": DIGEST_CADDY, "servicos": ["proxy"],
                 "arquivo": "imagens/01-caddy.tar"},
                {"referencia": "autospdf/plataforma:0.1.0", "id": DIGEST_PLATAFORMA, "servicos": ["plataforma", "trabalhador"],
@@ -50,14 +49,22 @@ def _pacote(tmp_path: Path) -> Path:
     (p / "manifesto.json").write_text(json.dumps({"formato": pacote_offline.FORMATO, "imagens": imagens}), encoding="utf-8")
     pacote_offline.escrever_lista_imagens(p, imagens)
     pacote_offline.escrever_somas(p)
+    pacote_offline.escrever_manifesto_autenticado(p)
     return p
+
+
+def _digest_confiavel(pacote: Path) -> str:
+    return "sha256:" + pacote_offline.sha256(pacote / pacote_offline.MANIFESTO_AUTENTICADO)
 
 
 def test_pacote_integro_e_cada_alteracao_e_recusada(tmp_path, capsys):
     p = _pacote(tmp_path)
     assert pacote_offline.conferir(p) == 0
     somas = (p / "SHA256SUMS").read_text(encoding="utf-8")
-    assert "  imagens/01-caddy.tar\n" in somas and "SHA256SUMS" not in somas
+    assert "  imagens/01-caddy.tar\n" in somas and "SHA256SUMS" not in somas and "MANIFESTO.autenticado" not in somas
+    inventario = (p / pacote_offline.MANIFESTO_AUTENTICADO).read_text(encoding="utf-8")
+    assert inventario.startswith(pacote_offline.FORMATO_MANIFESTO_AUTENTICADO + "\n")
+    assert "d\t755\t-\t-\tprojeto\n" in inventario
     for lido_pelo_shell in ("SHA256SUMS", "imagens.txt"):     # gravados como \n também no Windows (achado do ensaio)
         assert b"\r" not in (p / lido_pelo_shell).read_bytes()
 
@@ -145,22 +152,25 @@ esac
 
 
 @pytest.mark.skipif(SH is None, reason="sem sh nesta máquina")
-def test_instalador_em_shell_confere_somas_e_digests(tmp_path):
+def test_bootstrap_confere_inventario_e_digests(tmp_path):
     p = _pacote(tmp_path)
+    digest_confiavel = _digest_confiavel(p)
+    bootstrap = RAIZ / "scripts" / "instalar-offline.sh"
     certos = {f"caddy:2.10-alpine@{DIGEST_CADDY}": DIGEST_CADDY, "autospdf/plataforma:0.1.0": DIGEST_PLATAFORMA}
     destino = tmp_path / "instalado"
     env = _docker_falso(tmp_path, certos)
-    r = subprocess.run([SH, str(p / "instalar-offline.sh"), str(p), str(destino)], capture_output=True, env=env, timeout=120)
+    r = subprocess.run([SH, str(bootstrap), str(p), str(destino), digest_confiavel], capture_output=True, env=env, timeout=120)
     saida = (r.stdout + r.stderr).decode("utf-8", "replace")
     assert r.returncode == 0, saida
     assert saida.count("   ok  ") == 2 and (destino / "compose.yaml").is_file() and (destino / "scripts" / "gerar-segredos.sh").is_file()
+    assert not (p / "instalar-offline.sh").exists()     # o bootstrap não pode vir do mesmo transporte que ele autentica
     assert len((tmp_path / "carregadas.txt").read_text().splitlines()) == 2
 
     # imagem que não ficou com o digest do manifesto: para com erro 3
     errado = tmp_path / "errado"
     errado.mkdir()
     env = _docker_falso(errado, {**certos, "autospdf/plataforma:0.1.0": "sha256:" + "c" * 64})
-    r = subprocess.run([SH, str(p / "instalar-offline.sh"), str(p)], capture_output=True, env=env, timeout=120)
+    r = subprocess.run([SH, str(bootstrap), str(p), "-", digest_confiavel], capture_output=True, env=env, timeout=120)
     assert r.returncode == 3 and "digest esperado" in r.stderr.decode("utf-8", "replace")
 
     # pacote alterado ou com arquivo a mais: para antes de carregar qualquer imagem
@@ -176,6 +186,45 @@ def test_instalador_em_shell_confere_somas_e_digests(tmp_path):
         z = tmp_path / f"z{len(list(tmp_path.iterdir()))}"
         z.mkdir()
         env = _docker_falso(z, certos)
-        r = subprocess.run([SH, str(q / "instalar-offline.sh"), str(q)], capture_output=True, env=env, timeout=120)
+        r = subprocess.run([SH, str(bootstrap), str(q), "-", digest_confiavel], capture_output=True, env=env, timeout=120)
         assert r.returncode == 2, (r.stdout + r.stderr).decode("utf-8", "replace")
         assert not (z / "carregadas.txt").exists()
+
+
+@pytest.mark.skipif(SH is None, reason="sem sh nesta máquina")
+def test_bootstrap_exige_ancora_externa_e_recusa_tipos_ou_pacote_substituido(tmp_path):
+    p = _pacote(tmp_path)
+    digest_confiavel = _digest_confiavel(p)
+    bootstrap = RAIZ / "scripts" / "instalar-offline.sh"
+    certos = {f"caddy:2.10-alpine@{DIGEST_CADDY}": DIGEST_CADDY, "autospdf/plataforma:0.1.0": DIGEST_PLATAFORMA}
+
+    sem_ancora = tmp_path / "sem-ancora"
+    sem_ancora.mkdir()
+    r = subprocess.run([SH, str(bootstrap), str(p), "-"], capture_output=True, env=_docker_falso(sem_ancora, certos), timeout=120)
+    assert r.returncode == 2 and "digest-publicado-por-canal-independente" in r.stderr.decode("utf-8", "replace")
+    assert not (sem_ancora / "carregadas.txt").exists()
+
+    def recusado_antes_do_docker(nome: str, mudar) -> str:
+        q = tmp_path / nome
+        shutil.copytree(p, q)
+        mudar(q)
+        falso = tmp_path / f"docker-{nome}"
+        falso.mkdir()
+        r = subprocess.run([SH, str(bootstrap), str(q), "-", digest_confiavel], capture_output=True,
+                           env=_docker_falso(falso, certos), timeout=120)
+        assert r.returncode == 2 and not (falso / "carregadas.txt").exists()
+        return (r.stdout + r.stderr).decode("utf-8", "replace")
+
+    saida = recusado_antes_do_docker("override-simbolico",
+                                    lambda q: (q / "projeto" / "compose.override.yaml").symlink_to("/etc/passwd"))
+    assert "fora do manifesto autenticado" in saida
+
+    def hard_link(q: Path) -> None:
+        os.link(q / "projeto" / "compose.yaml", q / "projeto" / "compose.copia.yaml")
+    assert "hard links" in recusado_antes_do_docker("hard-link", hard_link)
+
+    def substituicao_autoconsistente(q: Path) -> None:
+        (q / "projeto" / "compose.yaml").write_text("services: {intruso: {privileged: true}}\n", encoding="utf-8")
+        pacote_offline.escrever_somas(q)
+        pacote_offline.escrever_manifesto_autenticado(q)
+    assert "não corresponde ao valor confiável" in recusado_antes_do_docker("substituido", substituicao_autoconsistente)

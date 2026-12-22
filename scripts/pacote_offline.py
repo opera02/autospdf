@@ -5,12 +5,13 @@
   python scripts/pacote_offline.py conferir build/pacote-offline
 
 `criar` salva (docker save) as imagens da pilha, cada uma identificada pelo digest, junto com os arquivos do Compose, a
-configuração da implantação, os scripts de instalação e de conferência, o guia de instalação e as licenças. Escreve o
-manifesto (manifesto.json, e imagens.txt para o instalador em shell) e as somas SHA256SUMS de todos os arquivos.
+configuração da implantação, os scripts de operação e conferência, o guia de instalação e as licenças. Escreve o
+manifesto da pilha, as somas e MANIFESTO.autenticado, cujo digest precisa ser publicado por um canal independente.
 
-Na máquina sem internet: `sh instalar-offline.sh` confere as somas, carrega as imagens e confere o digest de cada uma;
-depois, `docker compose up -d --no-build --pull never` (docs/instalacao.md, seção 2, "Instalação sem internet"). `conferir` repete aqui a
-conferência das somas e do manifesto, sem Docker, e recusa pacote com arquivo a mais, a menos ou alterado.
+Na máquina sem internet, uma cópia confiável de `scripts/instalar-offline.sh`, que não integra o pacote, exige esse digest,
+confere o conjunto exato e os metadados antes de carregar imagens ou copiar o projeto. Depois, use
+`docker compose up -d --no-build --pull never` (docs/instalacao.md, seção 2, "Instalação sem internet"). `conferir` repete
+a conferência estrutural sem Docker e recusa pacote com entrada a mais, a menos, de outro tipo ou alterada.
 
 O pacote não leva segredos, chaveiro, .env, dados nem relatórios: só a lista fixa abaixo. As imagens precisam do
 armazenamento de imagens do containerd (padrão do Docker Engine 29 e do Docker Desktop) para que a referência por digest
@@ -24,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -32,12 +34,15 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 FORMATO = "autospdf-pacote-offline/1"
+FORMATO_MANIFESTO_AUTENTICADO = "autospdf-manifesto-autenticado/1"
+MANIFESTO_AUTENTICADO = "MANIFESTO.autenticado"
 # O que vai para projeto/: só o necessário para instalar, operar e conferir. Nada de segredos/, .env, build/ ou dados.
 PROJETO = ["compose.yaml", "compose.observabilidade.yaml", "compose.s3-externo.yaml", "compose.token.yaml", "compose.pagina-web.yaml",
            "compose.servidores.yaml", "compose.servidor-adicional.yaml", ".env.example", "README.md", "implantacao", "scripts/gerar-segredos.sh",
            "scripts/verificar_implantacao.py", "docs/instalacao.md", "docs/licencas"]
 PROIBIDOS = re.compile(r"(^|/)(segredos|build|dados|relatorios|\.venv|__pycache__)(/|$)|(^|/)\.env$|\.(pem|key|p12|pfx|jks)$|chaves\.json$")
 REF_FIXADA = re.compile(r"^[a-z0-9./_-]+(:[\w.-]+)?@sha256:[0-9a-f]{64}$")
+CAMINHO_MANIFESTO = re.compile(r"^[A-Za-z0-9._@+:-]+(?:/[A-Za-z0-9._@+:-]+)*$")
 
 
 def docker(*args: str, tempo: int = 1800, entrada: bytes | None = None, verificar: bool = True) -> subprocess.CompletedProcess:
@@ -116,22 +121,24 @@ def criar(destino: Path, com_observabilidade: bool) -> int:
             shutil.copytree(orig, alvo, ignore=shutil.ignore_patterns("*.pem", "*.key", "__pycache__"))
         else:
             shutil.copy2(orig, alvo)
-    shutil.copy2(RAIZ / "scripts" / "instalar-offline.sh", destino / "instalar-offline.sh")
     escrever_lista_imagens(destino, imagens)
 
     versao = docker("version", "--format", "{{.Server.Version}}").stdout.decode().strip()
     manifesto = {
         "formato": FORMATO, "criado_em": datetime.now(timezone.utc).isoformat(timespec="seconds"), "docker_origem": versao,
         "imagens": imagens, "com_observabilidade": com_observabilidade,
-        "instalar": ["sh instalar-offline.sh . /opt/autospdf", "cd /opt/autospdf && sh scripts/gerar-segredos.sh",
+        "instalar": ["sh /caminho/confiavel/instalar-offline.sh . /opt/autospdf sha256:<digest-publicado>",
+                     "cd /opt/autospdf && sh scripts/gerar-segredos.sh",
                      "docker compose up -d --no-build --pull never",
                      "conferência: docs/instalacao.md, seção 2, Instalação sem internet (verificar_implantacao.py com a própria imagem da plataforma)"],
     }
     (destino / "manifesto.json").write_text(json.dumps(manifesto, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
     escrever_somas(destino)
+    digest_autenticado = escrever_manifesto_autenticado(destino)
     r = conferir(destino)
     total = sum(f.stat().st_size for f in destino.rglob("*") if f.is_file())
     print(f"pacote pronto em {destino}: {len(imagens)} imagens, {total / 2**20:.0f} MiB; conferência {'ok' if r == 0 else 'FALHOU'}")
+    print(f"digest para publicar por um canal independente: sha256:{digest_autenticado}")
     return r
 
 
@@ -155,9 +162,98 @@ def escrever_lista_imagens(pacote: Path, imagens: list[dict]) -> None:
 
 
 def escrever_somas(pacote: Path) -> None:
-    linhas = [f"{sha256(f)}  {f.relative_to(pacote).as_posix()}\n" for f in sorted(pacote.rglob("*"))
-              if f.is_file() and f.name != "SHA256SUMS"]
+    linhas: list[str] = []
+    for entrada in sorted(pacote.rglob("*")):
+        if entrada.name in {"SHA256SUMS", MANIFESTO_AUTENTICADO}:
+            continue
+        tipo, _modo, _tamanho, digest = _metadados_entrada(entrada)
+        if tipo == "f":
+            linhas.append(f"{digest}  {entrada.relative_to(pacote).as_posix()}\n")
     (pacote / "SHA256SUMS").write_text("".join(linhas), encoding="utf-8", newline="\n")
+
+
+def _caminho_manifesto_seguro(caminho: str) -> bool:
+    return (bool(CAMINHO_MANIFESTO.fullmatch(caminho))
+            and all(p not in {".", ".."} and not p.startswith("-") for p in caminho.split("/")))
+
+
+def _metadados_entrada(caminho: Path) -> tuple[str, str, str, str]:
+    info = caminho.lstat()
+    modo = stat.S_IMODE(info.st_mode)
+    if modo & 0o7000:
+        raise ValueError(f"modo especial não permitido: {caminho}")
+    if stat.S_ISLNK(info.st_mode):
+        raise ValueError(f"link simbólico não permitido: {caminho}")
+    if stat.S_ISREG(info.st_mode):
+        if info.st_nlink != 1:
+            raise ValueError(f"hard link não permitido: {caminho}")
+        return "f", f"{modo:03o}", str(info.st_size), sha256(caminho)
+    if stat.S_ISDIR(info.st_mode):
+        return "d", f"{modo:03o}", "-", "-"
+    raise ValueError(f"tipo de entrada não permitido: {caminho}")
+
+
+def escrever_manifesto_autenticado(pacote: Path) -> str:
+    """Escreve o inventário canônico cujo digest precisa chegar ao servidor por outro canal."""
+    alvo = pacote / MANIFESTO_AUTENTICADO
+    alvo.unlink(missing_ok=True)
+    linhas = [FORMATO_MANIFESTO_AUTENTICADO + "\n"]
+    for entrada in sorted(pacote.rglob("*")):
+        relativo = entrada.relative_to(pacote).as_posix()
+        if not _caminho_manifesto_seguro(relativo):
+            raise ValueError(f"caminho não representável no manifesto autenticado: {relativo!r}")
+        tipo, modo, tamanho, digest = _metadados_entrada(entrada)
+        linhas.append(f"{tipo}\t{modo}\t{tamanho}\t{digest}\t{relativo}\n")
+    alvo.write_text("".join(linhas), encoding="utf-8", newline="\n")
+    return sha256(alvo)
+
+
+def _problemas_manifesto_autenticado(pacote: Path) -> list[str]:
+    problemas: list[str] = []
+    alvo = pacote / MANIFESTO_AUTENTICADO
+    try:
+        info = alvo.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return [f"{MANIFESTO_AUTENTICADO} precisa ser arquivo regular sem hard links"]
+        linhas = alvo.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as e:
+        return [f"{MANIFESTO_AUTENTICADO} ilegível: {e}"]
+    if not linhas or linhas[0] != FORMATO_MANIFESTO_AUTENTICADO:
+        return [f"formato desconhecido em {MANIFESTO_AUTENTICADO}"]
+    esperadas: dict[str, tuple[str, str, str, str]] = {}
+    for numero, linha in enumerate(linhas[1:], 2):
+        campos = linha.split("\t")
+        if len(campos) != 5:
+            problemas.append(f"linha {numero} inválida em {MANIFESTO_AUTENTICADO}")
+            continue
+        tipo, modo, tamanho, digest, relativo = campos
+        if (tipo not in {"f", "d"} or not re.fullmatch(r"[0-7]{3}", modo)
+                or not _caminho_manifesto_seguro(relativo)
+                or (tipo == "f" and (not tamanho.isdecimal() or not re.fullmatch(r"[0-9a-f]{64}", digest)))
+                or (tipo == "d" and (tamanho != "-" or digest != "-"))):
+            problemas.append(f"linha {numero} inválida em {MANIFESTO_AUTENTICADO}")
+            continue
+        if relativo in esperadas:
+            problemas.append(f"entrada repetida em {MANIFESTO_AUTENTICADO}: {relativo}")
+            continue
+        esperadas[relativo] = (tipo, modo, tamanho, digest)
+
+    atuais: dict[str, Path] = {}
+    for entrada in pacote.rglob("*"):
+        relativo = entrada.relative_to(pacote).as_posix()
+        if relativo != MANIFESTO_AUTENTICADO:
+            atuais[relativo] = entrada
+    problemas += [f"entrada fora do manifesto autenticado: {a}" for a in sorted(set(atuais) - set(esperadas))]
+    problemas += [f"entrada ausente do pacote: {a}" for a in sorted(set(esperadas) - set(atuais))]
+    for relativo in sorted(set(atuais) & set(esperadas)):
+        try:
+            obtidos = _metadados_entrada(atuais[relativo])
+        except (OSError, ValueError) as e:
+            problemas.append(str(e))
+            continue
+        if obtidos != esperadas[relativo]:
+            problemas.append(f"metadados não conferem: {relativo}")
+    return problemas
 
 
 def conferir(pacote: Path) -> int:
@@ -174,11 +270,13 @@ def conferir(pacote: Path) -> int:
             problemas.append(f"linha {n} do SHA256SUMS inválida")
             continue
         somas[m.group(2)] = m.group(1)
-    presentes = {f.relative_to(pacote).as_posix() for f in pacote.rglob("*") if f.is_file() and f.name != "SHA256SUMS"}
+    presentes = {f.relative_to(pacote).as_posix() for f in pacote.rglob("*")
+                 if stat.S_ISREG(f.lstat().st_mode) and f.name not in {"SHA256SUMS", MANIFESTO_AUTENTICADO}}
     problemas += [f"arquivo fora da lista de somas: {a}" for a in sorted(presentes - set(somas))]
     problemas += [f"arquivo ausente: {a}" for a in sorted(set(somas) - presentes)]
     problemas += [f"soma não confere: {a}" for a in sorted(presentes & set(somas)) if sha256(pacote / a) != somas[a]]
     problemas += [f"arquivo que não pode ir no pacote: {a}" for a in sorted(presentes) if PROIBIDOS.search(a)]
+    problemas += _problemas_manifesto_autenticado(pacote)
     for lido_pelo_shell in ("SHA256SUMS", "imagens.txt"):
         if (pacote / lido_pelo_shell).is_file() and b"\r" in (pacote / lido_pelo_shell).read_bytes():
             problemas.append(f"{lido_pelo_shell} com fim de linha do Windows (o instalador em shell não o lê)")

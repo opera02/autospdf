@@ -146,6 +146,7 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - input: variáveis, imagens, fontes baixadas
 - invariants:
   - I20 Só o proxy publica porta; núcleo, verificador e assinador ficam em redes internas. Enforced: `compose.yaml` `networks`.
+  - I28 O pacote offline só é carregado depois que um bootstrap provisionado separadamente autentica seu inventário com um digest recebido fora da mídia e recusa entradas não regulares. Enforced: `scripts/instalar-offline.sh`, `scripts/pacote_offline.py` `escrever_manifesto_autenticado`.
 
 ### S11 Coletor de páginas da web (opcional)
 - paths: `plataforma/autospdf/coletor.py`, `plataforma/autospdf/folhas_estilo.py`, `compose.pagina-web.yaml`

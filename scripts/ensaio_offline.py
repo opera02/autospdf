@@ -8,7 +8,8 @@
 
 Uma máquina Docker isolada (docker:dind, fixada por digest) roda numa rede do Docker criada com --internal, sem rota
 para fora. O pacote entra só para leitura; lá dentro seguem-se os passos do guia (docs/instalacao.md, seção 2, "Instalação sem internet"):
-instalar-offline.sh (somas, docker load e digests), gerar-segredos.sh, .env do modelo e
+o bootstrap confiável externo ao pacote autentica MANIFESTO.autenticado, confere tipos, carrega as imagens e copia o
+projeto; depois seguem gerar-segredos.sh, .env do modelo e
 docker compose up --no-build --pull never. Antes, o ensaio prova que não há saída (DNS, HTTPS por IP e docker pull
 falham); no fim, roda verificar_implantacao.py com a imagem da própria plataforma, também dentro da máquina isolada, e
 confere que nenhum contêiner da pilha alcança a internet.
@@ -86,7 +87,10 @@ def _servicos() -> list[dict]:
 
 def ensaiar(pacote: Path, manter: bool) -> int:
     pacote = pacote.resolve()
-    etapa("pacote íntegro na origem (SHA256SUMS e manifesto)", pacote_offline.conferir(pacote) == 0, pacote=str(pacote.name))
+    etapa("pacote íntegro na origem (inventário, tipos, somas e manifesto)", pacote_offline.conferir(pacote) == 0,
+          pacote=str(pacote.name))
+    digest_confiavel = "sha256:" + pacote_offline.sha256(pacote / pacote_offline.MANIFESTO_AUTENTICADO)
+    bootstrap = (RAIZ / "scripts" / "instalar-offline.sh").resolve()
     manifesto = json.loads((pacote / "manifesto.json").read_text(encoding="utf-8"))
     refs = [im["referencia"] for im in manifesto["imagens"]]
     img_plataforma = next(im["referencia"] for im in manifesto["imagens"] if "plataforma" in im["servicos"])
@@ -95,7 +99,8 @@ def ensaiar(pacote: Path, manter: bool) -> int:
         docker("network", "create", "--internal", REDE)
         interna = texto(docker("network", "inspect", REDE, "--format", "{{.Internal}}")) == "true"
         docker("run", "-d", "--privileged", "--name", NOME, "--hostname", "servidor-sem-internet", "--network", REDE,
-               "-v", f"{pacote.as_posix()}:/pacote:ro", IMAGEM_DIND)
+               "-v", f"{pacote.as_posix()}:/pacote:ro", "-v", f"{bootstrap.as_posix()}:/bootstrap/instalar-offline.sh:ro",
+               IMAGEM_DIND)
         pronto = esperar(lambda: docker("exec", NOME, "docker", "info", verificar=False).returncode == 0, 90)
         versao = texto(dentro("docker version --format '{{.Server.Version}}'", verificar=False))
         etapa("máquina isolada no ar, numa rede sem rota para fora", interna and pronto, rede_interna=interna, docker=versao,
@@ -111,9 +116,9 @@ def ensaiar(pacote: Path, manter: bool) -> int:
         etapa("máquina isolada começa sem imagens", antes == "0", imagens=antes)
 
         # passos do guia (docs/instalacao.md, seção 2, "Instalação sem internet")
-        inst = dentro(f"sh /pacote/instalar-offline.sh /pacote {INSTALACAO}", verificar=False, tempo=1800)
+        inst = dentro(f"sh /bootstrap/instalar-offline.sh /pacote {INSTALACAO} {digest_confiavel}", verificar=False, tempo=1800)
         carregadas = [ln.split()[-1] for ln in texto(inst).splitlines() if ln.strip().startswith("ok ")]
-        etapa("instalar-offline.sh: somas conferidas, imagens carregadas com o digest do manifesto",
+        etapa("bootstrap externo: manifesto autenticado, entradas conferidas e imagens com o digest esperado",
               inst.returncode == 0 and sorted(carregadas) == sorted(refs), carregadas=carregadas, saida=texto(inst)[-300:])
         if inst.returncode != 0:
             return relatorio(2)
