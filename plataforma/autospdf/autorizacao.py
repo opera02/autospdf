@@ -186,7 +186,8 @@ def principal_do_usuario(conexao, usuario_id: uuid.UUID, canal: str = "automacao
                          chave_id: uuid.UUID | None = None) -> Principal:
     """Reconstrói o principal de quem pediu um trabalho, para reconferir o acesso na execução. Com `escopos`, vale só o que
     a credencial do pedido podia fazer; com `chave_id`, a chave precisa continuar ativa."""
-    if chave_id is not None and conexao.execute("""SELECT 1 FROM chaves_api WHERE id = %s AND usuario_id = %s AND revogada_em IS NULL""",
+    if chave_id is not None and conexao.execute("""SELECT 1 FROM chaves_api WHERE id = %s AND usuario_id = %s
+                                                    AND revogada_em IS NULL AND (expira_em IS NULL OR expira_em > now())""",
                                                 (chave_id, usuario_id)).fetchone() is None:
         raise NaoEncontrado("trabalho.executar", "chave_api", chave_id, "chave_revogada")
     u = conexao.execute("""SELECT u.id, u.papel, u.ativo, u.nome, u.organizacao_id, o.principal AS org_principal
