@@ -5,6 +5,7 @@ Rode só em instalação nova ou de homologação: os dados de teste ficam regis
 
 Uso no servidor (Python 3.12 com httpx e pypdf num ambiente à parte):
   python3 -m venv .venv-verif && .venv-verif/bin/pip install httpx pypdf
+  mkdir -p build
   docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt ./build/caddy-raiz.crt   # se AUTOSPDF_TLS=internal
   .venv-verif/bin/python scripts/verificar_implantacao.py --url https://localhost:8443 \
       --ca ./build/caddy-raiz.crt --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt

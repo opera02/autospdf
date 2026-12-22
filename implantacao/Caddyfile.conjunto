@@ -6,6 +6,9 @@
 	admin off
 	servers {
 		protocols h1 h2
+		# Outro proxy na frente deste (ADR 76): só dele se aceita o endereço de quem acessa. Vazio = de ninguém.
+		trusted_proxies static {$AUTOSPDF_PROXY_EXTERNO}
+		trusted_proxies_strict
 	}
 }
 
@@ -26,6 +29,8 @@
 	# servidor não pode atender (banco, núcleo, armazenamento ou conferências do conjunto) e ele sai do rodízio.
 	reverse_proxy plataforma:8000 {$AUTOSPDF_PLATAFORMAS_ADICIONAIS} {
 		header_up X-Forwarded-Proto https
+		# Um endereço só, já conferido: a plataforma usa o primeiro da lista, e o navegador pode mandar o que quiser.
+		header_up X-Forwarded-For {client_ip}
 		lb_policy least_conn
 		lb_retries 2
 		health_uri /pronto

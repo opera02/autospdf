@@ -48,6 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--senha-arquivo")
     q = sub.add_parser("redefinir-senha", help="gera uma senha provisória para uma conta (exibida uma vez) e encerra as sessões dela")
     q.add_argument("--email", required=True)
+    vl = sub.add_parser("vincular-login-unico", help="liga uma conta à identidade dela no provedor OIDC antes do primeiro login, quando "
+                        "o provedor não confirma o e-mail (ADR 76)")
+    vl.add_argument("--email", required=True, help="e-mail da conta, já cadastrada em Administração → Usuários")
+    vl.add_argument("--identificador", required=True, help="o 'sub' da pessoa no provedor, exatamente como ele manda")
     ct = sub.add_parser("confirmar-token", help="confirma o titular de um certificado do token A3 quando a tela exige o operador do "
                         "servidor (ADR 74)")
     ct.add_argument("--certificado", required=True, help="SHA-256 do certificado, como aparece em Administração → Token A3")
@@ -212,6 +216,8 @@ def main(argv: list[str] | None = None) -> int:
             if not u["ativo"]:
                 print("atenção: a conta está desativada; reative-a em Administração → Usuários")
             return 0
+        if args.cmd == "vincular-login-unico":
+            return _vincular_login_unico(cfg, banco, args)
         if args.cmd == "confirmar-token":
             return _confirmar_token(banco, args)
         if args.cmd == "rotacionar-chave":
@@ -357,6 +363,26 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         banco.fechar()
     return 1
+
+
+def _vincular_login_unico(cfg, banco, args) -> int:
+    """Quem tem acesso ao servidor confere, no provedor, de quem é o identificador, e assume a ligação."""
+    from . import auditoria, sso
+
+    try:
+        with banco.conexao() as c:
+            u, nova = sso.vincular_pelo_operador(c, cfg, email=args.email, sujeito=args.identificador)
+            if nova:
+                auditoria.registrar(c, acao="usuario.ligar_identidade", resultado="sucesso", canal="cli", ator_tipo="sistema",
+                                    objeto_tipo="usuario", objeto_id=u["id"],
+                                    detalhe={"protocolo": "oidc", "senha_provisoria_descartada": False})
+    except sso.ErroSSO as e:
+        print(f"erro: {e}", file=sys.stderr)
+        return 2 if e.codigo in ("sso_desativado", "identificador_invalido") else 3
+    print(f"{'ligada' if nova else 'já estava ligada'}: a conta {args.email} entra pelo login único com esse identificador")
+    if not u["ativo"]:
+        print("atenção: a conta está desativada; reative-a em Administração → Usuários")
+    return 0
 
 
 def _confirmar_token(banco, args) -> int:

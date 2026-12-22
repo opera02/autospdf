@@ -370,3 +370,70 @@ def test_primeiro_login_unico_encerra_sessao_aberta_com_a_senha_provisoria(app, 
     assert _entrar(nav, oidc, "vera").status_code == 200
     assert nav.get("/api/v1/eu").status_code == 200
     assert quem_viu_a_senha.get("/api/v1/eu").status_code == 401
+
+
+# ------------------------------------------------------------------ ligação feita por quem opera o servidor (ADR 76)
+def _vincular(email: str, identificador: str) -> int:
+    from autospdf import __main__ as cli
+
+    return cli.main(["vincular-login-unico", "--email", email, "--identificador", identificador])
+
+
+@pytest.fixture()
+def operador(estado, monkeypatch):
+    monkeypatch.setattr("autospdf.config.carregar", lambda: estado.config)
+
+
+def _ligacoes(estado, email: str) -> list[tuple]:
+    with estado.banco.conexao() as c:
+        return [(r["protocolo"], r["emissor"], r["sujeito"]) for r in c.execute(
+            """SELECT i.protocolo, i.emissor, i.sujeito FROM identidades_sso i JOIN usuarios u ON u.id = i.usuario_id
+                WHERE u.email = %s""", (email,)).fetchall()]
+
+
+def test_operador_liga_a_conta_quando_o_provedor_nao_confirma_o_email(app, estado, admin, oidc, operador):
+    """O Nextcloud manda email_verified=false para contas criadas pela administração: sem isto, a primeira entrada é recusada."""
+    email = _email("ana")
+    _conta(admin, email)
+    sujeito = f"Ana Souza é {uuid.uuid4().hex[:6]}"   # no Nextcloud o identificador é texto livre
+    oidc.pessoa("ana-nc", email=email, verificado=False, sub=sujeito)
+    assert _motivo(_entrar(TestClient(app), oidc, "ana-nc")) == "email_nao_verificado"
+    assert _vincular(email.upper(), sujeito) == 0
+    assert _ligacoes(estado, email) == [("oidc", oidc.emissor.rstrip("/"), sujeito)]
+    a = _auditoria(estado, "usuario.ligar_identidade")[0]
+    assert (a["canal"], a["ator_tipo"], a["detalhe"]) == ("cli", "sistema", {"protocolo": "oidc", "senha_provisoria_descartada": False})
+    nav = TestClient(app)
+    assert _entrar(nav, oidc, "ana-nc").status_code == 200
+    assert nav.get("/api/v1/eu").json()["email"] == email
+    # repetir não duplica nem grava outra linha na auditoria
+    n = len(_auditoria(estado, "usuario.ligar_identidade"))
+    assert _vincular(email, sujeito) == 0
+    assert len(_ligacoes(estado, email)) == 1 and len(_auditoria(estado, "usuario.ligar_identidade")) == n
+
+
+def test_operador_nao_leva_a_identidade_de_uma_conta_para_outra(estado, admin, oidc, operador, capsys):
+    ana, bruno = _email("ana"), _email("bruno")
+    _conta(admin, ana), _conta(admin, bruno)
+    assert _vincular(ana, "id-da-ana") == 0
+    capsys.readouterr()
+    assert _vincular(bruno, "id-da-ana") == 3                      # a identidade já é de outra conta
+    assert ana not in capsys.readouterr().err                      # sem dizer de quem
+    assert _vincular(ana, "outro-id") == 3                         # a conta já tem outra identidade deste provedor
+    assert _vincular(bruno, "ID-DA-ANA") == 0                      # o identificador é comparado como o provedor manda
+    assert [x[2] for x in _ligacoes(estado, ana)] == ["id-da-ana"] and [x[2] for x in _ligacoes(estado, bruno)] == ["ID-DA-ANA"]
+
+
+@pytest.mark.parametrize("identificador", ["", "   ", "a\nb", "x" * 256])
+def test_operador_precisa_de_um_identificador_valido(admin, oidc, estado, operador, identificador):
+    email = _email("caio")
+    _conta(admin, email)
+    assert _vincular(email, identificador) == 2 and _ligacoes(estado, email) == []
+
+
+def test_vincular_exige_conta_e_provedor_configurado(admin, oidc, estado, operador):
+    assert _vincular(_email("ninguem"), "id-x") == 3
+    email = _email("dora")
+    _conta(admin, email)
+    estado.config.oidc_client_secret = ""
+    assert _vincular(email, "id-x") == 2
+    assert _ligacoes(estado, email) == []

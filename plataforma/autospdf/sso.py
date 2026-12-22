@@ -166,6 +166,30 @@ def _conta_ligada(c, protocolo: str, ident: Identidade) -> dict | None:
     return depois if depois is not None and depois["id"] == antes["id"] else None
 
 
+def vincular_pelo_operador(c, config, *, email: str, sujeito: str) -> tuple[dict, bool]:
+    """Liga uma conta já cadastrada à identidade OIDC antes do primeiro login (ADR 76). Serve ao provedor que não confirma o
+    e-mail: quem opera o servidor confere, fora do sistema, de quem é o identificador. Devolve (conta, se a ligação é nova).
+    O identificador é guardado como veio, porque no login ele é comparado letra por letra com o do provedor."""
+    if not oidc_habilitado(config):
+        raise ErroSSO("sso_desativado", "o login único por OpenID Connect não está configurado neste servidor")
+    if not sujeito.strip() or len(sujeito) > 255 or not sujeito.isprintable():
+        raise ErroSSO("identificador_invalido", "o identificador precisa ter de 1 a 255 caracteres, sem quebras de linha")
+    u = c.execute("SELECT id, ativo FROM usuarios WHERE email = %s FOR NO KEY UPDATE", (email.strip().lower(),)).fetchone()
+    if u is None:
+        raise ErroSSO("conta_inexistente", f"não há conta com o e-mail {email}")
+    emissor = config.oidc_emissor.rstrip("/")
+    atual = c.execute("SELECT sujeito FROM identidades_sso WHERE usuario_id = %s AND protocolo = 'oidc' AND emissor = %s",
+                      (u["id"], emissor)).fetchone()
+    if atual is not None:
+        if atual["sujeito"] == sujeito:
+            return u, False
+        raise ErroSSO("conta_ja_ligada", "a conta já está ligada a outra identidade; use antes Administração → Usuários → Desfazer login único")
+    if c.execute("""INSERT INTO identidades_sso (protocolo, emissor, sujeito, usuario_id) VALUES ('oidc', %s, %s, %s)
+                    ON CONFLICT DO NOTHING RETURNING 1""", (emissor, sujeito, u["id"])).fetchone() is None:
+        raise ErroSSO("identidade_em_uso", "esse identificador já está ligado a outra conta")
+    return u, True
+
+
 def resolver_conta(c, config, *, protocolo: str, ident: Identidade) -> tuple[dict, dict]:
     """Conta da identidade. Devolve (usuário, eventos) ou levanta ErroSSO. Roda dentro da transação do login."""
     lin = _conta_ligada(c, protocolo, ident)

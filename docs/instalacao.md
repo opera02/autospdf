@@ -23,7 +23,7 @@ git clone <seu-repositório-autospdf> autospdf && cd autospdf
 ./scripts/gerar-segredos.sh          # segredos/ (700): senha do banco, senha inicial do admin, token do verificador
 cp .env.example .env                 # ajuste domínio, porta, caminhos, limites
 docker compose up -d --build         # primeira vez: compila o núcleo (Java), o pdfcraft-cli (Rust) e a plataforma
-docker compose ps                    # todos devem ficar "healthy"
+docker compose ps                    # todos "healthy", menos o proxy, que aparece só como "Up"
 ```
 
 Acesse `https://<AUTOSPDF_DOMINIO>:<AUTOSPDF_PORTA_HTTPS>`. Entre com `AUTOSPDF_ADMIN_EMAIL` e a senha guardada em `segredos/admin_senha.txt`. Depois troque a senha em **Conta**.
@@ -38,9 +38,70 @@ O administrador inicial só é criado se o banco estiver vazio. Ele administra c
 | `"/certs/cert.pem /certs/chave.pem"` | Certificado próprio, colocado em `implantacao/certificados/` (montado somente leitura) |
 | `voce@dominio` | ACME/Let's Encrypt. Exige DNS público e porta acessível |
 
+Certificado próprio: a chave precisa ser do `root`. O proxy roda sem o privilégio de ler arquivos de outros usuários e não abre uma chave `600` que pertença à sua conta.
+
+```sh
+sudo install -m 644 -o root -g root cert.pem implantacao/certificados/cert.pem
+sudo install -m 600 -o root -g root chave.pem implantacao/certificados/chave.pem
+```
+
+### Atrás de um proxy que já existe
+
+Se o servidor já tem um nginx (ou outro proxy) atendendo a porta 443, deixe-o repassar para o Caddy do AutosPDF, e não direto para a plataforma: é o Caddy que limita o tamanho do envio e tira dos registros os tokens dos links e as buscas. Decisão em [`arquitetura.md`](arquitetura.md), ADR 76.
+
+No `.env`:
+
+```sh
+AUTOSPDF_DOMINIO=pdf.exemplo.com.br              # o mesmo nome do nginx
+AUTOSPDF_URL_PUBLICA=https://pdf.exemplo.com.br  # sem a porta 8443
+AUTOSPDF_ENDERECO_PUBLICO=127.0.0.1              # só o nginx deste servidor alcança o Caddy
+AUTOSPDF_PROXY_EXTERNO=private_ranges            # aceita do nginx o endereço de quem acessa
+```
+
+`AUTOSPDF_PROXY_EXTERNO` diz de quem o Caddy aceita o `X-Forwarded-For`. Sem ele, todos chegam à plataforma com o endereço do nginx, e cinco senhas erradas de uma pessoa bloqueiam o login por senha de todas. `private_ranges` só é seguro com a porta presa em `127.0.0.1`. Se o outro proxy fica em outra máquina, informe só o endereço dele (por exemplo, `10.0.0.5`) e libere a porta 8443 apenas para ela.
+
+Com `AUTOSPDF_TLS=internal`, copie a raiz do Caddy para o nginx conferir (`docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt .`) e grave-a como `/etc/nginx/autospdf-caddy-raiz.crt`. Exemplo de site:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name pdf.exemplo.com.br;
+    ssl_certificate     /caminho/cert.pem;
+    ssl_certificate_key /caminho/chave.pem;
+
+    # Os endereços trazem tokens de links e buscas. O Caddy já registra os acessos sem eles.
+    access_log off;
+    error_log /var/log/nginx/autospdf-erro.log crit;
+
+    client_max_body_size 120m;                       # o mesmo de AUTOSPDF_PROXY_MAX_CORPO
+
+    location / {
+        proxy_pass https://127.0.0.1:8443;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;                 # precisa ser igual a AUTOSPDF_DOMINIO
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_ssl_server_name on;
+        proxy_ssl_name $host;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 2;
+        proxy_ssl_trusted_certificate /etc/nginx/autospdf-caddy-raiz.crt;
+        proxy_request_buffering off;
+        proxy_read_timeout 600s;
+    }
+}
+```
+
+Para conferir, erre a senha de uma conta de teste cinco vezes num computador: ele fica bloqueado, e outro continua entrando. O caminho Caddy → plataforma é conferido por `python3 scripts/ensaio_proxy_externo.py`, em contêineres descartáveis; o exemplo do nginx ainda não foi testado.
+
 ### Caminhos e volumes
 
 Em `AUTOSPDF_VOLUME_DADOS`, `AUTOSPDF_VOLUME_CHAVES`, `AUTOSPDF_VOLUME_BANCO` e `AUTOSPDF_VOLUME_BACKUPS`, use o nome de um volume Docker (padrão) ou um caminho absoluto no servidor.
+
+Com caminhos do servidor, crie as pastas antes do primeiro `docker compose up`. A plataforma roda como o usuário 10001 e não grava numa pasta do `root`, que é como o Docker a criaria. A do banco não precisa: o PostgreSQL acerta o dono sozinho.
+
+```sh
+sudo install -d -m 700 -o 10001 -g 10001 /srv/autospdf/dados /srv/autospdf/chaves /srv/autospdf/backups
+```
 
 - **Mantenha as chaves em disco ou backup diferente dos dados.** Sem o chaveiro, os documentos cifrados não podem ser lidos.
 - Para trocar a chave mestra: `docker compose exec plataforma autospdf rotacionar-chave`.
@@ -82,6 +143,7 @@ O instalador não roda sem a soma. Ele a confere de novo, recusa ligações simb
 Para conferir a instalação sem instalar Python no servidor, use a própria imagem da plataforma, que já tem o que o `verificar_implantacao.py` precisa:
 
 ```sh
+mkdir -p build
 docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt ./build/caddy-raiz.crt
 docker run --rm --network host --user 0:0 -v "$PWD:/opt/autospdf" --entrypoint python autospdf/plataforma:0.1.0 \
     /opt/autospdf/scripts/verificar_implantacao.py --url https://localhost:8443 --ca /opt/autospdf/build/caddy-raiz.crt \
@@ -95,6 +157,7 @@ O ensaio completo (`scripts/ensaio_offline.py`, depois de `pacote_offline.py cri
 Rode numa instalação nova ou de homologação. O script cria contas e PDFs sintéticos de teste.
 
 ```sh
+mkdir -p build
 docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt ./build/caddy-raiz.crt
 python3 -m venv .venv-verif && .venv-verif/bin/pip install httpx pypdf
 .venv-verif/bin/python scripts/verificar_implantacao.py --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
@@ -123,7 +186,7 @@ Para conferir também as funções das etapas 1 a 3, rode o verificador compleme
     --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt --registros
 ```
 
-O relatório fica em `relatorios/testes/verificacao-funcoes-*.json`.
+São 78 checagens com a página da web desligada (o padrão). Com ela ligada e `--pagina-publica` (seção 4.8.1), são 79. O relatório fica em `relatorios/testes/verificacao-funcoes-*.json`.
 
 Por fim, confira o isolamento entre os contêineres (portas, privilégios, limites, chaveiro só leitura, sem internet, núcleo sem acesso ao banco). Rode na própria máquina do Docker. Com `--recriar`, todos os contêineres são recriados para provar que os dados permanecem, o que deixa o serviço fora do ar por alguns segundos:
 
@@ -439,6 +502,18 @@ Desligados numa instalação nova. O provedor de identidade do escritório (Entr
    - `AUTOSPDF_OIDC_NOME=<texto do botão>`, por exemplo `Microsoft 365 do escritório`.
 3. Grave o segredo do cliente em `segredos/oidc_client_secret.txt`, nunca no `.env`.
 4. Se o provedor usar certificado de uma CA própria da rede, grave essa CA (PEM) em `segredos/sso_ca.pem`. O TLS é sempre conferido.
+
+**Provedor que não confirma o e-mail (Nextcloud, por exemplo)**
+
+O aplicativo `oidc` do Nextcloud manda `email_verified=false` para contas criadas pela administração, e a primeira entrada é recusada com "O provedor não confirmou o seu e-mail". Não desligue `AUTOSPDF_OIDC_EXIGIR_EMAIL_VERIFICADO`: no Nextcloud a pessoa pode trocar o próprio e-mail e, com isso, entrar na conta de outra. Em vez disso, cadastre a conta em Administração → Usuários e ligue-a uma vez pelo servidor:
+
+```sh
+docker compose exec plataforma autospdf vincular-login-unico --email ana@exemplo.com.br --identificador ana
+```
+
+- O identificador é o `sub` do provedor. No Nextcloud, é o nome de usuário interno da pessoa, com as mesmas maiúsculas, espaços e acentos.
+- O comando pode ser repetido e recusa um identificador que já seja de outra conta. A ligação entra na auditoria.
+- Quando alguém sair, desative a conta também no AutosPDF. Se o Nextcloud apagar a conta e criar outra com o mesmo nome de usuário, o identificador será igual.
 
 **SAML 2.0**
 

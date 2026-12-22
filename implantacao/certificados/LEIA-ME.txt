@@ -1,2 +1,5 @@
 Coloque aqui cert.pem e chave.pem se usar certificado próprio (AUTOSPDF_TLS="/certs/cert.pem /certs/chave.pem").
+A chave precisa ser do root (o proxy não lê uma chave 600 de outro usuário). Na pasta do projeto:
+  sudo install -m 644 -o root -g root cert.pem implantacao/certificados/cert.pem
+  sudo install -m 600 -o root -g root chave.pem implantacao/certificados/chave.pem
 Este diretório é montado somente leitura no proxy. Não versione chaves privadas.

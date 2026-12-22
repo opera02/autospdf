@@ -93,6 +93,7 @@ services:
       AUTOSPDF_DOMINIO: ${AUTOSPDF_DOMINIO:-localhost}
       AUTOSPDF_TLS: ${AUTOSPDF_TLS:-internal}
       AUTOSPDF_PROXY_MAX_CORPO: ${AUTOSPDF_PROXY_MAX_CORPO:-120MB}
+      AUTOSPDF_PROXY_EXTERNO: ${AUTOSPDF_PROXY_EXTERNO:-}   # outro proxy na frente deste (ADR 76); vazio = nenhum
     volumes:
       - ./implantacao/Caddyfile:/etc/caddy/Caddyfile:ro
       - ${AUTOSPDF_DIR_CERTIFICADOS:-./implantacao/certificados}:/certs:ro

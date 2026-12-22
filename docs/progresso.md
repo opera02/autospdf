@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-22 (revisão da interface, seção 3.19).
+Última atualização: 2026-12-22 (primeira instalação num servidor Linux, seção 3.20).
 
 ## 1. Revisões fixadas
 
@@ -25,9 +25,11 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 | 4 | "Verificar tarjas" (PdfCraft) na mesma tela, em 4 cenários | **validado** | `test_05a…test_05f`, `test_verificador_http.py`, `test_interpretacao_pdfcraft.py`; no Docker pelo serviço `verificador` isolado |
 | 5 | Bruno (outra equipe) sem acesso por URL direta, API, MCP ou miniatura; compartilhar, ler, revogar e repetir | **validado** | `test_06…`, `test_seguranca.py::test_mesmas_permissoes_web_api_mcp`; no Docker (2 rodadas) |
 | 6 | Arquivo inválido gera erro legível e remove temporários | **validado** | `test_07…`; no Docker (`formato_invalido`) |
-| — | Portabilidade em servidor Linux nativo (sem Docker Desktop) | **pendente** | Ver seção 4, item 1 |
+| — | Portabilidade em servidor Linux nativo (sem Docker Desktop) | **parcial** | Provas completas em `6acc85a` (seção 3.20); falta repetir com as correções (seção 4, item 1) |
 
 ## 3. Última verificação
+
+- **Primeira instalação num servidor Linux** (seção 3.20), em 2026-12-22: no servidor, em `6acc85a`, **20/20**, **78/78** e **13/13**; aqui, com as correções, suíte completa **1.523 passed, 0 failed, 16 skipped, 1 xfailed**.
 
 - **Revisão da interface** (seção 3.19), em 2026-12-22 11:22–11:34 UTC: suíte completa **1.506 passed, 0 failed, 16 skipped, 1 xfailed** e medição das telas sem problemas. A imagem do Docker ainda não foi recompilada com ela.
 
@@ -162,6 +164,26 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado no Docker:** no SVG, o núcleo desenha as letras como traços. O texto aparece, mas a busca e a tarja por termo não o encontram até passar pelo OCR. Agora a tela avisa, e o verificador confere pelo OCR ([`verificacao-funcoes-20261220T184328Z.json`](../relatorios/testes/verificacao-funcoes-20261220T184328Z.json), antes do ajuste).
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
+
+### 3.20 Primeira instalação num servidor Linux (2026-12-22)
+
+Pedido: provar que tudo funciona num servidor Linux e corrigir o que aparecesse. A instalação foi feita por outra sessão, no próprio servidor, seguindo o guia; daqui não houve acesso a ele. ADR 76.
+
+| Encontrado | Correção |
+|---|---|
+| Atrás de outro proxy, todos chegavam com o endereço dele, e cinco senhas erradas de uma pessoa bloqueariam o login por senha de todas | `AUTOSPDF_PROXY_EXTERNO` e a seção "Atrás de um proxy que já existe" do guia |
+| O Nextcloud manda `email_verified=false` para contas criadas pela administração, e a primeira entrada pelo login único seria recusada | Comando `autospdf vincular-login-unico`, com registro na auditoria |
+| `docker compose cp … ./build/` falha sem a pasta `build` | `mkdir -p build` no guia |
+| Pasta do servidor criada pelo Docker pertence ao `root`, e a plataforma (usuário 10001) não grava nela | O guia cria as pastas com o dono certo |
+| O proxy não lê uma chave de certificado `600` que não seja do `root` | O guia grava a chave como `root` |
+| O guia prometia todos os serviços "healthy", mas o proxy não tem essa checagem | Texto corrigido |
+
+- **Provas no servidor**, no commit público `6acc85a` (antes destas correções), Ubuntu 24.04 sem Docker Desktop, numa pilha separada e com volumes vazios: `verificar_implantacao.py` **20/20**, `verificar_funcoes.py --registros` **78/78** (página da web desligada) e `verificar_isolamento.py --recriar` **13/13**; backup e cadeia de auditoria íntegros, nenhum reinício e nenhum erro nos registros. Os números são os informados pela sessão do servidor; os relatórios ficaram lá.
+- **Proxy na frente:** [`ensaio_proxy_externo.py`](../scripts/ensaio_proxy_externo.py), em contêineres descartáveis com o `Caddyfile` real: 3 de 5 casos antes da correção, **5 de 5** depois.
+- **Testes novos:** [`test_guia_instalacao.py`](../plataforma/testes/test_guia_instalacao.py), [`test_proxy_externo.py`](../plataforma/testes/test_proxy_externo.py) e 7 casos do comando em [`test_y_sso_oidc.py`](../plataforma/testes/test_y_sso_oidc.py).
+- **Suíte completa**: em 2026-12-22 12:46–12:59 UTC, no Windows 11 com Python 3.12.10, núcleo Stirling 3.6.2 em `127.0.0.1:8180` e `pdfcraft-cli 0.23.1`: **1.523 passed, 0 failed, 16 skipped, 1 xfailed**, em 2 partes paralelas mais o fluxo principal sozinho (`pytest-20261222T124634Z-*` em [`relatorios/testes/`](../relatorios/testes/)). Pulados por estarem fora do ar: 5 do Keycloak, 5 do MinIO, 3 do token de teste e 1 do Nextcloud; mais 2 de ligação simbólica. O total esperado do verificador, no guia, e um aviso do pypdf em `verificar_funcoes.py` foram ajustados com a suíte em andamento; os testes do guia e de procedência foram repetidos no fim (27 passed).
+- **Limite conhecido:** o núcleo pede o qpdf 12 e a imagem traz o 11.9 do Debian; só afeta o plano B da compressão ([`lacunas.md`](lacunas.md)).
+- **Falta:** repetir as provas com esta versão, testar o exemplo de nginx do guia, conferir o bloqueio a partir de dois computadores e entrar com o Nextcloud real. A imagem com estas mudanças ainda não foi compilada nesta máquina.
 
 ### 3.19 Revisão da interface (2026-12-22)
 
@@ -449,10 +471,11 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 
 ## 4. Pendências, em ordem (o primeiro teste pendente é o 1)
 
-1. **Servidor Linux nativo:** repetir em host Linux limpo o bloco abaixo (já validado no Docker Desktop):
+1. **Servidor Linux nativo:** passou em `6acc85a` (seção 3.20). Falta repetir o bloco abaixo com as correções daquela seção, testar o exemplo de nginx e entrar com o Nextcloud real:
    ```sh
    ./scripts/obter-upstream.sh && ./scripts/gerar-segredos.sh && cp .env.example .env
    docker compose up -d --build && docker compose ps
+   mkdir -p build
    docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt ./build/caddy-raiz.crt
    python3 -m venv .venv-verif && .venv-verif/bin/pip install httpx pypdf
    .venv-verif/bin/python scripts/verificar_implantacao.py --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
@@ -500,5 +523,5 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
   Para o login único na tela: `./.venv/Scripts/python scripts/keycloak_teste.py subir` e `dev_local.py --keycloak-teste` (com `--sso-exclusivo`, a senha fica só para a administração); `keycloak_teste.py descer` ao terminar. Com o Keycloak no ar, `test_z_keycloak_real.py` roda na suíte.
   Para o token A3 de teste: `./.venv/Scripts/python scripts/token_teste.py subir` (exige a imagem da plataforma compilada) e `dev_local.py --token-teste`; `token_teste.py descer` ao terminar. Com ele no ar, `test_z_token_softhsm.py` roda na suíte.
   Para o teste com Nextcloud real: `./.venv/Scripts/python scripts/nextcloud_teste.py subir` antes da suíte e `... descer` depois (sem a instância, o teste é pulado).
-  Em seguida: a pendência 2 (certificado digital na tela, feita por uma pessoa, com `scripts/gerar_certificado_teste.py`). A 19 exige o servidor Linux de homologação com o token. A 1 exige um host Linux limpo, a 3 os aplicativos OAuth do escritório, a 4 um modelo de IA real e a 6 uma autoridade de tempo escolhida pela administração.
+  Em seguida: a pendência 2 (certificado digital na tela, feita por uma pessoa, com `scripts/gerar_certificado_teste.py`). A 19 exige o servidor Linux de homologação com o token. A 1 continua no servidor Linux, a 3 os aplicativos OAuth do escritório, a 4 um modelo de IA real e a 6 uma autoridade de tempo escolhida pela administração.
 - **Docker nesta máquina:** `sh scripts/gerar-segredos.sh` (cria os arquivos vazios dos conectores e da chave de IA, mantendo os demais), `docker compose up -d --build` (com a página da web ligada: `docker compose -f compose.yaml -f compose.pagina-web.yaml up -d --build`) e, com os parâmetros da pendência 1 (e `--ca build/caddy-raiz.crt`), `scripts/verificar_implantacao.py`, `scripts/verificar_funcoes.py --registros`, `scripts/verificar_isolamento.py --recriar` e `scripts/verificar_limites.py` (este sem parâmetros).

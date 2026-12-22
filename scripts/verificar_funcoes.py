@@ -264,8 +264,8 @@ def _saidas(s: Sessao, t: dict) -> list[tuple[str, list[str]]]:
 
 def verificar_divisao(s: Sessao, marca: str) -> None:
     w = PdfWriter(clone_from=io.BytesIO(sinteticos.montar_pdf([P().texto(72, 700, f"Folha {i}", 22) for i in range(1, 6)], "Autos")))
-    w.add_outline_item(f"Petição {marca}", page_number=1)
-    w.add_outline_item("Contestação", page_number=3)
+    w.add_outline_item(title=f"Petição {marca}", page_number=1)
+    w.add_outline_item(title="Contestação", page_number=3)
     b = io.BytesIO()
     w.write(b)
     vid = s.enviar(f"Autos {marca}.pdf", b.getvalue())["versao_atual"]["id"]
