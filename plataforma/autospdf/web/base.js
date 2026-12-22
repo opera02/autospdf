@@ -343,7 +343,7 @@ export async function executarOperacao(opId, parametros, entradas, { aoMudar, si
 }
 
 export async function acompanharTrabalho(id, { aoMudar, sinal } = {}) {
-  for (let i = 0; i < 1200; i++) {
+  for (let i = 0; i < 9000; i++) {   // cerca de 6 horas: o OCR de um processo de mil páginas leva quase uma
     const t = await api("GET", "/api/v1/trabalhos/" + id);
     if (aoMudar) aoMudar(t);
     if (["concluido", "falhou", "cancelado"].includes(t.estado)) return t;

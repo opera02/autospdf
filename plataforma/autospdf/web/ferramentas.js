@@ -951,10 +951,13 @@ function pintarExecucao() {
   if (execucao.fase === "lote_fim") { alvo.append(resultadoLote(op, execucao.lote, execucao.nomes)); return; }
   if (ocupado) {
     const t = execucao.trabalho;
-    const texto = execucao.fase === "enviando" ? "Enviando pedido…" : SITUACAO[execucao.fase] + "…";
+    const partes = t && t.progresso;   // trabalho longo feito em partes (OCR de arquivo grande): {feitas, total} em páginas
+    const texto = execucao.fase === "enviando" ? "Enviando pedido…"
+      : partes ? `${SITUACAO[execucao.fase]}: ${partes.feitas} de ${plural(partes.total, "página pronta", "páginas prontas")}` : SITUACAO[execucao.fase] + "…";
     alvo.append(el("div", { class: "progresso" },
       el("div", { class: "progresso-linha" }, el("span", { class: "girando", "aria-hidden": "true" }), el("span", { texto })),
-      el("div", { class: "barra-progresso indeterminada", role: "progressbar", "aria-label": texto }, el("span")),
+      partes ? barraDeterminada("Progresso do trabalho", partes.feitas, partes.total, texto)
+        : el("div", { class: "barra-progresso indeterminada", role: "progressbar", "aria-label": texto }, el("span")),
       t ? botao("Cancelar trabalho", { icone: "fechar", classe: "fantasma pequeno", onclick: async () => {
         try { await api("POST", `/api/v1/trabalhos/${t.id}/cancelar`); execucao.sinal.parar = true; execucao.fase = "cancelado"; desenharExecucao(); app.atualizarSelecaoFerramenta(); }
         catch (e) { avisar(e.message, "erro"); }
@@ -981,16 +984,19 @@ async function cancelarLote(ex) {
 }
 
 /** Barra de progresso determinada do lote (exportada para a ferramenta Automatizar). */
+function barraDeterminada(rotulo, feitas, total, texto) {
+  const barra = el("div", { class: "barra-progresso", role: "progressbar", "aria-label": rotulo, "aria-valuemin": "0",
+    "aria-valuemax": String(total), "aria-valuenow": String(feitas), "aria-valuetext": texto }, el("span", { class: "barra-progresso-valor" }));
+  barra.firstChild.style.width = (total ? Math.round((feitas * 100) / total) : 0) + "%";
+  return barra;
+}
+
 function progressoLote(lote, { aoCancelar } = {}) {
   const r = resumoLote(lote || {});
-  const pct = r.total ? Math.round((r.terminados * 100) / r.total) : 0;
   const texto = `Lote: ${r.terminados} de ${r.total} ${r.total === 1 ? "terminado" : "terminados"}` + (r.falhas ? ` · ${plural(r.falhas, "falha", "falhas")}` : "");
-  const barra = el("div", { class: "barra-progresso", role: "progressbar", "aria-label": "Progresso do lote", "aria-valuemin": "0",
-    "aria-valuemax": String(r.total || 0), "aria-valuenow": String(r.terminados), "aria-valuetext": texto }, el("span", { class: "barra-progresso-valor" }));
-  barra.firstChild.style.width = pct + "%";
   return el("div", { class: "progresso" },
     el("div", { class: "progresso-linha" }, el("span", { class: "girando", "aria-hidden": "true" }), el("span", { texto })),
-    barra,
+    barraDeterminada("Progresso do lote", r.terminados, r.total || 0, texto),
     aoCancelar ? botao("Cancelar pendentes", { icone: "fechar", classe: "fantasma pequeno", onclick: aoCancelar }) : null);
 }
 app.progressoLote = progressoLote;

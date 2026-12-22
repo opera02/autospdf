@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from . import observabilidade, pedidos_assinatura, token_a3
-from . import acessibilidade, anexos, anotacoes, auditoria, automacoes, cabecalhos, carimbo, catalogo, certificados, comentarios, desenhos, divisao, execucao_js, exportacao, ferramentas_pdf, formularios, imagem_cor, imagens, inspecao, layout, oculto, paragrafos, pdf_util, revisao_ocr, riscos, servicos
+from . import acessibilidade, anexos, anotacoes, auditoria, automacoes, cabecalhos, carimbo, catalogo, certificados, comentarios, desenhos, divisao, execucao_js, exportacao, ferramentas_pdf, formularios, imagem_cor, imagens, inspecao, layout, ocr_blocos, oculto, paragrafos, pdf_util, revisao_ocr, riscos, servicos
 from .adaptadores.pdfcraft import FalhaExecucao, PdfCraft, ResultadoAuditoria
 from .adaptadores.stirling import ErroNucleo, Stirling
 from .armazenamento import Armazenamento, CotaExcedida, DestinoIndisponivel
@@ -56,6 +56,10 @@ class AssinaturaRequerConfirmacao(ErroTrabalho):
 
 
 PAUSA_OCUPADO_S = 15   # antes de tentar de novo no verificador, que atende um pedido por vez
+
+
+class TrabalhoEncerrado(Exception):
+    """O trabalho foi cancelado ou passou para outro executor enquanto rodava: não há mais para quem terminar."""
 
 
 def prazo_total(op: catalogo.Operacao | None) -> float:
@@ -113,6 +117,7 @@ def publico(t: dict) -> dict:
     return {
         "id": str(t["id"]), "operacao": t["operacao"], "estado": t["estado"], "parametros": params,
         "entradas": [str(e) for e in t["entradas"]], "canal": t["canal"], "tentativas": t["tentativas"],
+        "progresso": t.get("progresso") if t["estado"] == "executando" else None,
         "resultado": {k: v for k, v in (t["resultado"] or {}).items() if not k.startswith("_")} if t["resultado"] else None, "erro": ({"codigo": t["erro_codigo"], "mensagem": t["erro_mensagem"]} if t["erro_codigo"] else None),
         "criado_em": t["criado_em"].isoformat(), "concluido_em": t["concluido_em"].isoformat() if t["concluido_em"] else None,
         "lote_id": str(t["lote_id"]) if t.get("lote_id") else None,
@@ -176,7 +181,7 @@ class Executor:
                               (SELECT max(r.iniciado_em) FROM trabalhos r WHERE r.solicitante_id = p.solicitante_id) AS ultimo
                          FROM prontos p)
                    UPDATE trabalhos SET estado = 'executando', tentativas = tentativas + 1, executor = %s,
-                          lease_ate = now() + make_interval(secs => %s), iniciado_em = coalesce(iniciado_em, now())
+                          lease_ate = now() + make_interval(secs => %s), iniciado_em = coalesce(iniciado_em, now()), progresso = NULL
                     WHERE id = (SELECT t.id FROM trabalhos t JOIN vez v ON v.solicitante_id = t.solicitante_id
                                  WHERE ((t.estado = 'pendente' AND (t.esperar_ate IS NULL OR t.esperar_ate < now()))
                                         OR (t.estado = 'executando' AND t.lease_ate < now()))
@@ -187,13 +192,12 @@ class Executor:
             ).fetchone()
 
     def _renovar(self, t: dict, parar: threading.Event) -> None:
-        """Batimento: renova a posse do trabalho enquanto ele roda, até o prazo total. Passado o prazo, o trabalho falha aqui
-        mesmo, o que a execução ainda produzir é descartado (`_travar`) e quem dirige o processo é avisado, porque uma linha
-        de execução presa não pode ser interrompida de fora."""
+        """Batimento: renova a posse do trabalho enquanto ele roda, até o prazo total, que recomeça a cada
+        avanço (`_avancar`). Passado o prazo, o trabalho falha aqui mesmo, o que a execução ainda produzir é descartado
+        (`_travar`) e quem dirige o processo é avisado, porque uma linha de execução presa não pode ser interrompida de fora."""
         tid = t["id"]
-        fim = time.monotonic() + prazo_total(catalogo.OPERACOES.get(t["operacao"]))
-        while not parar.wait(max(0.05, min(max(5, self.config.lease_s // 3), fim - time.monotonic()))):
-            estourou = time.monotonic() >= fim
+        while not parar.wait(max(0.05, min(max(5, self.config.lease_s // 3), self._fim - time.monotonic()))):
+            estourou = time.monotonic() >= self._fim
             try:
                 if estourou:
                     self._falhar(t, "tempo_excedido", "A operação passou do tempo máximo e foi interrompida. Tente com um arquivo "
@@ -215,6 +219,15 @@ class Executor:
         if self.ao_estourar is not None:
             self.ao_estourar(t)
 
+    def _avancar(self, feitas: int | None, total: int) -> None:
+        """Entre as partes de um trabalho longo: mostra o andamento, recomeça o prazo e para se o trabalho foi cancelado."""
+        t = self._trabalho
+        self._fim = time.monotonic() + prazo_total(catalogo.OPERACOES.get(t["operacao"]))
+        with self.banco.conexao() as c:
+            if c.execute("UPDATE trabalhos SET progresso = %s WHERE id = %s AND executor = %s AND estado = 'executando' RETURNING id",
+                         (None if feitas is None else json.dumps({"feitas": feitas, "total": total}), t["id"], self.nome)).fetchone() is None:
+                raise TrabalhoEncerrado()
+
     def executar_pendentes(self, limite: int = 100) -> int:
         n = 0
         while n < limite and self.executar_um():
@@ -235,6 +248,7 @@ class Executor:
         if t is None:
             return False
         parar = threading.Event()
+        self._trabalho, self._fim = t, time.monotonic() + prazo_total(catalogo.OPERACOES.get(t["operacao"]))
         batimento = threading.Thread(target=self._renovar, args=(t, parar), daemon=True)
         batimento.start()
         self._resultado = "concluido"
@@ -256,6 +270,9 @@ class Executor:
         self._erro_codigo = None
         try:
             self._executar(t)
+        except TrabalhoEncerrado:
+            self._resultado = "cancelado"
+            log.info("trabalho %s encerrado no meio: cancelado ou em outro executor", t["id"])
         except SemPermissao as e:
             self._falhar(t, "sem_permissao", e.mensagem, False)
         except NaoEncontrado:
@@ -264,7 +281,7 @@ class Executor:
             self._falhar(t, e.codigo, e.mensagem, e.retentavel)
         except ErroNucleo as e:
             log.warning("núcleo falhou no trabalho %s: %s (%s)", t["id"], e.codigo, e.status)
-            self._falhar(t, e.codigo, e.mensagem, e.codigo in ("nucleo_indisponivel", "tempo_excedido"))
+            self._falhar(t, e.codigo, e.mensagem, e.codigo in ("nucleo_indisponivel", "nucleo_interrompido", "tempo_excedido"))
         except pdf_util.ArquivoInvalido as e:
             self._falhar(t, e.codigo, "O resultado produzido não é um PDF válido: " + e.mensagem, False)
         except ferramentas_pdf.ErroPdf as e:
@@ -386,6 +403,8 @@ class Executor:
                 raise ErroTrabalho("conferencia_divergente", "A conferência independente encontrou páginas fora do plano. O resultado foi descartado.")
             base = servicos.nome_seguro(versao["documento_nome"])[:-4]
             return [Saida(novo, f"{base}{op.sufixo}.pdf")], conferencia
+        if op.id == "ocr":
+            return self._ocr(op, versao, dados, params)
         if op.id == "tarjar_regioes":
             return self._transformar(op, versao, dados, params, ferramentas_pdf.campos_tarja(dados, params["regioes"]))
         if op.id in ("preencher_formulario", "criar_campos", "editar_campos"):
@@ -641,7 +660,7 @@ class Executor:
         try:
             r = self.stirling.chamar(op.endpoint, [("entrada.pdf", dados)], [("tsaUrl", self.config.tsa_url)], timeout_s=op.timeout_s)
         except ErroNucleo as e:
-            if e.codigo in ("tempo_excedido", "nucleo_indisponivel"):
+            if e.codigo in ("tempo_excedido", "nucleo_indisponivel", "nucleo_interrompido"):
                 raise
             raise ErroTrabalho("carimbo_falhou", "A autoridade de tempo não respondeu ou recusou o pedido. Nada foi alterado; "
                                                  "tente de novo mais tarde ou fale com a administração.") from e
@@ -1006,6 +1025,26 @@ class Executor:
                                "A conferência independente encontrou páginas fora da ordem pedida. O resultado foi descartado.")
         nome = params.get("nome_saida") or f"União de {len(entradas)} arquivos.pdf"
         return [Saida(r.conteudo, servicos.nome_seguro(nome))], conferencia
+
+    def _ocr(self, op: catalogo.Operacao, versao: dict, dados: bytes, params: dict) -> tuple[list[Saida], dict]:
+        """Arquivo grande vai em blocos (ADR 77): numa chamada só, o núcleo guarda os arquivos de trabalho de todas as páginas."""
+        if (pdf_util.contar_paginas(dados) or 0) <= ocr_blocos.PAGINAS_POR_BLOCO:
+            return self._transformar(op, versao, dados, params)
+        campos = catalogo.campos_nucleo(op, params)
+        try:
+            blocos = ocr_blocos.Blocos(dados)
+            for inicio in range(0, blocos.total, ocr_blocos.PAGINAS_POR_BLOCO):
+                self._avancar(inicio, blocos.total)
+                r = self.stirling.chamar(op.endpoint, [("entrada.pdf", blocos.bloco(inicio))], campos, timeout_s=op.timeout_s)
+                blocos.receber(inicio, r.conteudo)
+            self._avancar(blocos.total, blocos.total)
+            novo = blocos.terminar()
+        except ocr_blocos.NaoSepara as e:   # o leitor do núcleo conserta mais do que o pypdf: vai inteiro, como antes
+            log.warning("OCR do trabalho %s sem blocos: o PDF não pôde ser separado (%s)", self._trabalho["id"], type(e.__cause__).__name__)
+            self._avancar(None, 0)
+            return self._transformar(op, versao, dados, params)
+        pdf_util.validar_pdf(novo, self.config.max_upload_bytes * 4)
+        return [Saida(novo, f"{servicos.nome_seguro(versao['documento_nome'])[:-4]}{op.sufixo}.pdf")], {"estado": "nao_aplicavel"}
 
     def _transformar(self, op: catalogo.Operacao, versao: dict, dados: bytes, params: dict,
                      extras: list[tuple[str, str]] | None = None) -> tuple[list[Saida], dict]:

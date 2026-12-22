@@ -108,7 +108,7 @@ ENV STIRLING_TEMPFILES_DIRECTORY=/tmp/stirling-pdf TMPDIR=/tmp/stirling-pdf \
     SYSTEM_ENABLEANALYTICS=false SYSTEM_ENABLEPOSTHOG=false SYSTEM_ENABLESCARF=false \
     SYSTEM_SHOWUPDATE=false SYSTEM_SHOWUPDATEONLYADMIN=true \
     UI_APPNAME="AutosPDF" \
-    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true -Dspring.threads.virtual.enabled=true"
+    JAVA_TOOL_OPTIONS="-XX:+UseG1GC -XX:MaxRAMPercentage=50 -XX:G1PeriodicGCInterval=15000 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true -Dspring.threads.virtual.enabled=true"
 USER 1000:1000
 EXPOSE 8080
 HEALTHCHECK --interval=20s --timeout=10s --start-period=180s --retries=10 \

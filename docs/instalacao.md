@@ -58,7 +58,7 @@ AUTOSPDF_ENDERECO_PUBLICO=127.0.0.1              # só o nginx deste servidor al
 AUTOSPDF_PROXY_EXTERNO=private_ranges            # aceita do nginx o endereço de quem acessa
 ```
 
-`AUTOSPDF_PROXY_EXTERNO` diz de quem o Caddy aceita o `X-Forwarded-For`. Sem ele, todos chegam à plataforma com o endereço do nginx, e cinco senhas erradas de uma pessoa bloqueiam o login por senha de todas. `private_ranges` só é seguro com a porta presa em `127.0.0.1`. Se o outro proxy fica em outra máquina, informe só o endereço dele (por exemplo, `10.0.0.5`) e libere a porta 8443 apenas para ela.
+`AUTOSPDF_PROXY_EXTERNO` diz de quem o Caddy aceita o `X-Forwarded-For`. Sem ele, todos chegam à plataforma com o endereço do nginx, e cinco senhas erradas de uma pessoa bloqueiam o login por senha de todas. `private_ranges` só é seguro com a porta presa em `127.0.0.1`. Mais restrito ainda é informar só o endereço por onde o nginx chega ao Caddy, o gateway da rede `borda` (`docker network inspect autospdf_borda`, campo `Gateway`), se você fixar a sub-rede. Se o outro proxy fica em outra máquina, informe só o endereço dele (por exemplo, `10.0.0.5`) e libere a porta 8443 apenas para ela.
 
 Com `AUTOSPDF_TLS=internal`, copie a raiz do Caddy para o nginx conferir (`docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt .`) e grave-a como `/etc/nginx/autospdf-caddy-raiz.crt`. Exemplo de site:
 
@@ -86,12 +86,19 @@ server {
         proxy_ssl_verify_depth 2;
         proxy_ssl_trusted_certificate /etc/nginx/autospdf-caddy-raiz.crt;
         proxy_request_buffering off;
+        proxy_buffering off;                         # os documentos não passam pelo disco do nginx
         proxy_read_timeout 600s;
     }
 }
 ```
 
-Para conferir, erre a senha de uma conta de teste cinco vezes num computador: ele fica bloqueado, e outro continua entrando. O caminho Caddy → plataforma é conferido por `python3 scripts/ensaio_proxy_externo.py`, em contêineres descartáveis; o exemplo do nginx ainda não foi testado.
+Para conferir, erre a senha de uma conta de teste cinco vezes num computador: ele fica bloqueado, e outro continua entrando. O caminho Caddy → plataforma é conferido por `python3 scripts/ensaio_proxy_externo.py`, em contêineres descartáveis. O exemplo do nginx já foi usado numa instalação real, com envio de 92 MB e o bloqueio por endereço; a conferência do certificado (`proxy_ssl_verify`) ainda não foi testada.
+
+**Com um túnel da Cloudflare na frente do nginx**
+
+- O nginx vê todo mundo como `127.0.0.1`. Troque a linha do endereço por `proxy_set_header X-Forwarded-For $http_cf_connecting_ip;`. Só faça isso se o site for acessível apenas pelo túnel: fora dele, qualquer um pode mandar esse cabeçalho com o endereço que quiser.
+- Nos planos Free e Pro, a Cloudflare recusa envios acima de 100 MB antes de chegarem aqui. Use `AUTOSPDF_MAX_UPLOAD_MB=95` para a pessoa ver a mensagem do AutosPDF.
+- O túnel abre o TLS na Cloudflare: os documentos passam por ela. Decida isso antes, com quem responde pelo sigilo.
 
 ### Caminhos e volumes
 
@@ -186,7 +193,7 @@ Para conferir também as funções das etapas 1 a 3, rode o verificador compleme
     --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt --registros
 ```
 
-São 78 checagens com a página da web desligada (o padrão). Com ela ligada e `--pagina-publica` (seção 4.8.1), são 79. O relatório fica em `relatorios/testes/verificacao-funcoes-*.json`.
+São 79 checagens com a página da web desligada (o padrão). Com ela ligada e `--pagina-publica` (seção 4.8.1), são 80. O relatório fica em `relatorios/testes/verificacao-funcoes-*.json`.
 
 Por fim, confira o isolamento entre os contêineres (portas, privilégios, limites, chaveiro só leitura, sem internet, núcleo sem acesso ao banco). Rode na própria máquina do Docker. Com `--recriar`, todos os contêineres são recriados para provar que os dados permanecem, o que deixa o serviço fora do ar por alguns segundos:
 
@@ -206,6 +213,9 @@ Para ver como a máquina se comporta com muitos arquivos de 90 MB e logins ao me
 | Atualizar | Ajuste `upstream.lock` (depois de testar), `./scripts/obter-upstream.sh`, `docker compose up -d --build` |
 | Mais capacidade | Aumente `AUTOSPDF_TRABALHADORES` ou rode `docker compose up -d --scale trabalhador=2` |
 | Limites de uso | `AUTOSPDF_MAX_TRABALHOS_ABERTOS` (trabalhos por pessoa, 300) e `AUTOSPDF_MAX_ENTRADAS_MB` (soma dos arquivos de um trabalho, 300). Ao aumentar o segundo, aumente também `AUTOSPDF_MEMORIA_TRABALHADOR`. `AUTOSPDF_MEMORIA_DOCUMENTOS_MB` (400) é quanto de documento a plataforma mantém na memória ao mesmo tempo: ao aumentar esse valor ou `AUTOSPDF_MAX_UPLOAD_MB`, aumente também `AUTOSPDF_MEMORIA_PLATAFORMA`. `AUTOSPDF_DISCO_TEMPORARIO_MB` (4096) limita os envios em andamento e as cópias temporárias, que ficam cifrados no volume `dados`. Sem lugar, o pedido espera alguns segundos e depois responde "O servidor está ocupado com outros arquivos". Os demais estão em [`arquitetura.md`](arquitetura.md), seção 5 |
+| Memória do núcleo | O `/tmp` do núcleo é memória e conta em `AUTOSPDF_MEMORIA_NUCLEO` (3g). Deixe `AUTOSPDF_TMP_NUCLEO` pelo menos 1,5 GB abaixo dele. **Instalação feita até 2026-12-22:** o `.env` traz `AUTOSPDF_TMP_NUCLEO=4g`; troque por `1536m`. O OCR de arquivos grandes vai em blocos de 20 páginas e não cresce com o arquivo (ADR 77) |
+| Comandos agendados (cron) | Entre na pasta do projeto antes: `cd /srv/autospdf && docker compose …`. Os caminhos de `COMPOSE_FILE` no `.env` são relativos à pasta de onde o comando roda, e só `--project-directory` não basta |
+| "Pool overlaps" ao subir | A sub-rede que você fixou já é usada por outra rede do Docker, que por padrão ocupa de 172.17 a 172.31. Escolha uma faixa fora dela |
 | Backup | `docker compose exec plataforma autospdf backup --destino /backups/copia-AAAAMMDD` (ver seção 4.1) |
 | Restaurar | `docker compose exec plataforma autospdf restaurar --origem /backups/copia-AAAAMMDD` numa instalação vazia (seção 4.1) |
 | Exportar auditoria | `GET /api/v1/auditoria/exportar?formato=jsonl` ou `csv` (administrador), com `hash` e `hash_anterior` para conferência externa. Para conferir os hashes, use `jsonl`: no `csv`, textos que uma planilha leria como fórmula começam com um apóstrofo |
@@ -348,7 +358,7 @@ docker compose exec plataforma autospdf confirmar-token --certificado <impressã
 - **Token retirado:** o serviço percebe, avisa "Token ausente" e reabre sozinho quando o token volta. Depois de reiniciar o servidor, a primeira abertura pode demorar mais de um minuto em alguns tokens.
 - **PIN recusado:** o serviço tenta **uma vez só** e não repete, nem depois de reiniciado, até o arquivo do PIN mudar. Corrija o arquivo e recrie o serviço (`docker compose ... up -d --force-recreate assinador`).
 - **Contador do PIN baixo** (alguém errou o PIN, aqui ou em outro computador): o serviço não tenta. Confira o PIN e, em Administração → Token A3, libere uma única tentativa. Na última tentativa ele nunca tenta: use o programa do fabricante.
-- **Um programa por vez:** não deixe outro serviço usando o mesmo token no servidor ao mesmo tempo.
+- **Um programa por vez:** não deixe outro serviço usando o mesmo token no servidor ao mesmo tempo. Se outro serviço já depende dele, escolha qual dos dois fica com o token; o AutosPDF não o divide.
 - **Dois tokens ligados:** informe a série do que vale em `AUTOSPDF_TOKEN_SERIE`.
 - **Vários servidores (seção 4.11):** ainda não funciona junto. A fila é comum, e o servidor sem o token recusaria a assinatura que pegasse. Use o token numa instalação de um servidor só.
 
@@ -505,13 +515,14 @@ Desligados numa instalação nova. O provedor de identidade do escritório (Entr
 
 **Provedor que não confirma o e-mail (Nextcloud, por exemplo)**
 
-O aplicativo `oidc` do Nextcloud manda `email_verified=false` para contas criadas pela administração, e a primeira entrada é recusada com "O provedor não confirmou o seu e-mail". Não desligue `AUTOSPDF_OIDC_EXIGIR_EMAIL_VERIFICADO`: no Nextcloud a pessoa pode trocar o próprio e-mail e, com isso, entrar na conta de outra. Em vez disso, cadastre a conta em Administração → Usuários e ligue-a uma vez pelo servidor:
+O aplicativo `oidc` do Nextcloud manda `email_verified=false` para contas criadas pela administração, e a primeira entrada é recusada com "O provedor não confirmou o seu e-mail, ou você ainda não tem conta aqui". Não desligue `AUTOSPDF_OIDC_EXIGIR_EMAIL_VERIFICADO`: no Nextcloud a pessoa pode trocar o próprio e-mail e, com isso, entrar na conta de outra. Em vez disso, cadastre a conta em Administração → Usuários e ligue-a uma vez pelo servidor:
 
 ```sh
 docker compose exec plataforma autospdf vincular-login-unico --email ana@exemplo.com.br --identificador ana
 ```
 
 - O identificador é o `sub` do provedor. No Nextcloud, é o nome de usuário interno da pessoa, com as mesmas maiúsculas, espaços e acentos.
+- No primeiro acesso, o Nextcloud mostra uma tela dele pedindo para permitir o AutosPDF. É esperado, e ele volta a perguntar depois de um tempo.
 - O comando pode ser repetido e recusa um identificador que já seja de outra conta. A ligação entra na auditoria.
 - Quando alguém sair, desative a conta também no AutosPDF. Se o Nextcloud apagar a conta e criar outra com o mesmo nome de usuário, o identificador será igual.
 
@@ -697,7 +708,7 @@ O AutosPDF publica as métricas de todos os servidores do conjunto em `/api/v1/m
   - Arquivos tratados como dados não confiáveis: o formato real é validado e há limites de tamanho, tempo, memória e expansão de ZIP.
   - Temporários removidos inclusive após falha.
   - Conversores sem privilégios: `cap_drop: ALL`, `read_only`, `no-new-privileges`, `tmpfs`.
-  - Limites de memória (sem swap), CPU e processos em cada contêiner, conferidos por `python scripts/verificar_limites.py` na máquina do Docker. O `/tmp` de cada serviço é memória e conta no limite do contêiner: encher o `/tmp` derruba só aquele contêiner. Ao mudar `AUTOSPDF_TMP_*`, mantenha-o compatível com `AUTOSPDF_MEMORIA_*`.
+  - Limites de memória (sem swap), CPU e processos em cada contêiner, conferidos por `python scripts/verificar_limites.py` na máquina do Docker. O `/tmp` de cada serviço é memória e conta no limite do contêiner: encher o `/tmp` pode derrubar aquele contêiner. Ao mudar `AUTOSPDF_TMP_*`, mantenha-o compatível com `AUTOSPDF_MEMORIA_*`.
   - Núcleo e verificador sem rede externa nem volumes de usuários.
   - Office com macro e JavaScript do PDF recusados; liberados um a um, por quem usa, com aceite de riscos auditado (seção 4.3.7).
   - Leitores de PDF, imagens e outros formatos com teto de passos, de saída e de tempo. Ao bater no teto, a operação recusa o arquivo ou avisa que a conferência ficou incompleta.

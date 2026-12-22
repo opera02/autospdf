@@ -25,10 +25,11 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 | 4 | "Verificar tarjas" (PdfCraft) na mesma tela, em 4 cenários | **validado** | `test_05a…test_05f`, `test_verificador_http.py`, `test_interpretacao_pdfcraft.py`; no Docker pelo serviço `verificador` isolado |
 | 5 | Bruno (outra equipe) sem acesso por URL direta, API, MCP ou miniatura; compartilhar, ler, revogar e repetir | **validado** | `test_06…`, `test_seguranca.py::test_mesmas_permissoes_web_api_mcp`; no Docker (2 rodadas) |
 | 6 | Arquivo inválido gera erro legível e remove temporários | **validado** | `test_07…`; no Docker (`formato_invalido`) |
-| — | Portabilidade em servidor Linux nativo (sem Docker Desktop) | **parcial** | Provas completas em `6acc85a` (seção 3.20); falta repetir com as correções (seção 4, item 1) |
+| — | Portabilidade em servidor Linux nativo (sem Docker Desktop) | **validado** | Provas completas em `6acc85a` e em `e2e97af`, atrás de um nginx (seção 3.20), informadas pela sessão do servidor; o OCR de 400 páginas é conferido à parte (seção 3.21) |
 
 ## 3. Última verificação
 
+- **OCR de arquivos grandes em blocos** (seção 3.21), em 2026-12-22: suíte completa **1.545 passed, 0 failed, 16 skipped, 1 xfailed** e OCR de verdade em contêiner limitado a 1,3 GB, onde 130 páginas derrubavam o núcleo e agora terminam.
 - **Primeira instalação num servidor Linux** (seção 3.20), em 2026-12-22: no servidor, em `6acc85a`, **20/20**, **78/78** e **13/13**; aqui, com as correções, suíte completa **1.523 passed, 0 failed, 16 skipped, 1 xfailed**.
 
 - **Revisão da interface** (seção 3.19), em 2026-12-22 11:22–11:34 UTC: suíte completa **1.506 passed, 0 failed, 16 skipped, 1 xfailed** e medição das telas sem problemas. A imagem do Docker ainda não foi recompilada com ela.
@@ -165,6 +166,20 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
 
+### 3.21 OCR de arquivos grandes (2026-12-22)
+
+Achado no uso real do servidor: um PDF digitalizado de 400 páginas derrubou o núcleo por volta da 220ª, e a tela dizia só "indisponível, tente novamente". ADR 77.
+
+- **Causa:** o OCRmyPDF guarda os arquivos de trabalho de todas as páginas até o fim, no `/tmp` do núcleo, que é memória e conta no limite do contêiner. Nos padrões, cabiam 4 GB de `/tmp` num contêiner de 3 GB.
+- **Reproduzido aqui** com o núcleo limitado a 1,3 GB: 130 páginas derrubavam o contêiner em 64 s.
+- **Correção:** acima de 20 páginas, a plataforma manda o OCR em blocos e põe cada página de volta no documento original ([`ocr_blocos.py`](../plataforma/autospdf/ocr_blocos.py)). No mesmo limite, as 130 páginas terminam, com 95 MB de pico no `/tmp`. O `/tmp` do núcleo passou para 1,5 GB.
+- **Segunda causa, achada ao medir:** o Java do núcleo usava até 70% do contêiner e não devolvia. Com os 3 GB do padrão, depois de um efeito de digitalização pesado ele ficava com 2,3 GB, e 20 páginas de OCR bastavam para o sistema matar o núcleo (saída 137). Com teto de 50% e coleta a cada 15 s, volta de 1,8 GB para 650 MB; comprimir 75 MB, unir 150 MB e converter 45 páginas em imagens ao mesmo tempo terminam com 2,7 GB de pico.
+- **Comparado com o OCRmyPDF no documento inteiro**, no contêiner real: forçar OCR, endireitar, corrigir orientação e só texto, com página girada, recorte, carimbo e link. As imagens das páginas saíram iguais, e os links no mesmo lugar. Única diferença: campo de formulário sem aparência própria continua campo.
+- **Também mudou:** o prazo conta do último bloco pronto (antes, 900 s para o arquivo todo, perto de 330 páginas); cancelar para no bloco seguinte; a tela mostra quantas páginas estão prontas; a queda do núcleo no meio tem mensagem própria; a mensagem do login único serve também para quem ainda não tem conta.
+- **Testes:** [`test_z_ocr_blocos.py`](../plataforma/testes/test_z_ocr_blocos.py) (22) e uma checagem nova em `verificar_funcoes.py`, com 23 páginas. O total passa a 79, ou 80 com a página da web.
+- **Suíte completa:** em 2026-12-22 14:05–14:17 UTC, no Windows 11 com Python 3.12.10 e o núcleo em `127.0.0.1:8180`: **1.545 passed, 0 failed, 16 skipped, 1 xfailed**, em 2 partes paralelas mais o fluxo principal sozinho (`pytest-20261222T140551Z-*` em [`relatorios/testes/`](../relatorios/testes/)). Os pulados são os mesmos da seção 3.20.
+- **Falta:** repetir as 400 páginas no servidor.
+
 ### 3.20 Primeira instalação num servidor Linux (2026-12-22)
 
 Pedido: provar que tudo funciona num servidor Linux e corrigir o que aparecesse. A instalação foi feita por outra sessão, no próprio servidor, seguindo o guia; daqui não houve acesso a ele. ADR 76.
@@ -183,7 +198,9 @@ Pedido: provar que tudo funciona num servidor Linux e corrigir o que aparecesse.
 - **Testes novos:** [`test_guia_instalacao.py`](../plataforma/testes/test_guia_instalacao.py), [`test_proxy_externo.py`](../plataforma/testes/test_proxy_externo.py) e 7 casos do comando em [`test_y_sso_oidc.py`](../plataforma/testes/test_y_sso_oidc.py).
 - **Suíte completa**: em 2026-12-22 12:46–12:59 UTC, no Windows 11 com Python 3.12.10, núcleo Stirling 3.6.2 em `127.0.0.1:8180` e `pdfcraft-cli 0.23.1`: **1.523 passed, 0 failed, 16 skipped, 1 xfailed**, em 2 partes paralelas mais o fluxo principal sozinho (`pytest-20261222T124634Z-*` em [`relatorios/testes/`](../relatorios/testes/)). Pulados por estarem fora do ar: 5 do Keycloak, 5 do MinIO, 3 do token de teste e 1 do Nextcloud; mais 2 de ligação simbólica. O total esperado do verificador, no guia, e um aviso do pypdf em `verificar_funcoes.py` foram ajustados com a suíte em andamento; os testes do guia e de procedência foram repetidos no fim (27 passed).
 - **Limite conhecido:** o núcleo pede o qpdf 12 e a imagem traz o 11.9 do Debian; só afeta o plano B da compressão ([`lacunas.md`](lacunas.md)).
-- **Falta:** repetir as provas com esta versão, testar o exemplo de nginx do guia, conferir o bloqueio a partir de dois computadores e entrar com o Nextcloud real. A imagem com estas mudanças ainda não foi compilada nesta máquina.
+- **Provas no servidor com estas correções**, no commit público `e2e97af`, com um nginx na frente (números informados pela sessão do servidor): **20/20**, **78/78** e **13/13**, nenhum erro nos registros e auditoria íntegra; backup restaurado numa pilha vazia; envio de 92 MB em 5,6 s; bloqueio de senha por endereço, com endereços simulados por cabeçalho; login pelo Nextcloud real com `vincular-login-unico`, e recusa de quem não foi ligado.
+- **Falta:** conferir o certificado no exemplo de nginx (`proxy_ssl_verify`), um envio perto de 120 MB e o bloqueio a partir de dois computadores de verdade.
+
 
 ### 3.19 Revisão da interface (2026-12-22)
 
@@ -471,7 +488,7 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 
 ## 4. Pendências, em ordem (o primeiro teste pendente é o 1)
 
-1. **Servidor Linux nativo:** passou em `6acc85a` (seção 3.20). Falta repetir o bloco abaixo com as correções daquela seção, testar o exemplo de nginx e entrar com o Nextcloud real:
+1. **Servidor Linux nativo:** passou em `6acc85a` e em `e2e97af` (seção 3.20). Falta repetir o bloco abaixo com o OCR em blocos (79 checagens) e ler um PDF digitalizado de 400 páginas (seção 3.21):
    ```sh
    ./scripts/obter-upstream.sh && ./scripts/gerar-segredos.sh && cp .env.example .env
    docker compose up -d --build && docker compose ps

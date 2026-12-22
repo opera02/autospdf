@@ -10,7 +10,7 @@ export const MOTIVOS_SSO = {
   falha: "O provedor de login não respondeu como esperado. Tente de novo em instantes.",
   conta_inexistente: "Não há conta no AutosPDF para o seu e-mail. Peça acesso à administração.",
   conta_inativa: "Sua conta no AutosPDF está desativada. Fale com a administração.",
-  email_nao_verificado: "O provedor não confirmou o seu e-mail. Fale com a administração.",
+  email_nao_verificado: "O provedor não confirmou o seu e-mail, ou você ainda não tem conta aqui. Peça o acesso à administração.",
   sem_email: "O provedor não informou o seu e-mail. Fale com a administração.",
   sem_identificador: "O provedor não informou o seu identificador. Fale com a administração.",
   dominio_nao_aceito: "O domínio do seu e-mail não é aceito nesta instalação.",

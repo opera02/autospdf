@@ -485,6 +485,30 @@ def verificar_ocr(s: Sessao, marca: str) -> None:
     etapa("revisão do OCR aplicada: correção pesquisável e palavra removida, conferidas sem mudar a imagem", bool(numero and ficticio)
           and "1234567-89.2026.8.26.0100" in texto and "fict" not in texto and c.get("estado") == "conferida"
           and (c.get("corrigidas"), c.get("removidas")) == (1, 1), achadas=[numero, ficticio], **_falha(t))
+    verificar_ocr_em_blocos(s, marca)
+
+
+def verificar_ocr_em_blocos(s: Sessao, marca: str) -> None:
+    """ADR 77: acima de 20 páginas o OCR vai em blocos, e cada página lida volta para o lugar dela no documento original."""
+    n = 23
+    autos = sinteticos.montar_pdf([P().texto(72, 700, f"Folha {i} dos autos", 24).texto(72, 650, "Pedido de juntada.", 18) for i in range(1, n + 1)], "Autos")
+    t = s.operar("efeito_digitalizacao", [s.enviar(f"autos-{marca}.pdf", autos)["versao_atual"]["id"]], qualidade="media", rotacao="nenhuma", destino="novo_documento")
+    if t["estado"] != "concluido":
+        etapa("PDF digitalizado para o OCR em blocos", False, **_falha(t))
+        return
+    w, b = PdfWriter(clone_from=_ler(s, t)), io.BytesIO()
+    sem_texto = not any(_textos(_ler(s, t)))
+    w.add_outline_item(title="Sentença", page_number=n - 1)
+    w.add_attachment("prova.txt", b"anexo")
+    w.write(b)
+    t = s.operar("ocr", [s.enviar(f"autos digitalizados-{marca}.pdf", b.getvalue())["versao_atual"]["id"]])
+    lidas, fim, anexos = 0, None, []
+    if t["estado"] == "concluido":
+        pdf = _ler(s, t)
+        lidas = sum(f"Folha {i} dos" in x for i, x in enumerate(_textos(pdf), 1))
+        fim, anexos = [(m.title, pdf.get_destination_page_number(m)) for m in pdf.outline], list(pdf.attachments)
+    etapa(f"OCR de {n} páginas em blocos: cada página no seu lugar, com marcadores e anexos", sem_texto and lidas == n and fim == [("Sentença", n - 1)]
+          and anexos == ["prova.txt"], lidas=lidas, **_falha(t))
 
 
 def verificar_listagem(s: Sessao, marca: str) -> None:

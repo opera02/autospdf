@@ -89,6 +89,10 @@ class Stirling:
             except httpx.TimeoutException as e:
                 raise ErroNucleo("tempo_excedido", "O processamento excedeu o tempo limite.", tecnico=type(e).__name__) from e
             except httpx.TransportError as e:
+                if not isinstance(e, httpx.ConnectError):   # atendeu e caiu no meio: repetir o mesmo arquivo costuma dar no mesmo
+                    raise ErroNucleo("nucleo_interrompido", "O núcleo de processamento parou no meio desta operação. Se o arquivo for grande ou "
+                                     "tiver muitas páginas, tente com uma parte dele. Se acontecer de novo, avise a administração: a memória "
+                                     "do núcleo pode ser pouca para ele.", tecnico=type(e).__name__) from e
                 raise ErroNucleo("nucleo_indisponivel", "O núcleo de processamento está indisponível. Tente novamente em instantes.",
                                  tecnico=type(e).__name__) from e
         duracao = int((time.monotonic() - inicio) * 1000)

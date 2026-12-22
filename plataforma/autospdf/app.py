@@ -961,7 +961,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         "falha": (502, "O provedor de login não respondeu como esperado. Tente de novo em instantes."),
         "conta_inexistente": (403, "Não há conta no AutosPDF para o seu e-mail. Peça acesso à administração."),
         "conta_inativa": (403, "Sua conta no AutosPDF está desativada. Fale com a administração."),
-        "email_nao_verificado": (403, "O provedor não confirmou o seu e-mail. Fale com a administração."),
+        "email_nao_verificado": (403, "O provedor não confirmou o seu e-mail, ou você ainda não tem conta aqui. Peça o acesso à administração."),
         "sem_identificador": (403, "O provedor não informou o seu identificador. Fale com a administração."),
         "sem_email": (403, "O provedor não informou o seu e-mail. Fale com a administração."),
         "dominio_nao_aceito": (403, "O domínio do seu e-mail não é aceito nesta instalação."),

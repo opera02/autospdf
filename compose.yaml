@@ -265,14 +265,14 @@ services:
     image: ${AUTOSPDF_IMAGEM_NUCLEO:-autospdf/nucleo-stirling:3.6.2-504c5dc}
     read_only: true
     environment:
-      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true -Dspring.threads.virtual.enabled=true"
+      JAVA_TOOL_OPTIONS: "-XX:+UseG1GC -XX:MaxRAMPercentage=50 -XX:G1PeriodicGCInterval=15000 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true -Dspring.threads.virtual.enabled=true"
       # Sem isto o núcleo escreve no log os nomes dos anexos, dos documentos do portfólio e dos campos de formulário.
       # E sem vinculação à nuvem do fornecedor: o AutosPDF não usa conta, licença nem créditos da Stirling (USO-01).
       SPRING_APPLICATION_JSON: '{"logging":{"level":{"stirling.software.SPDF.service.AttachmentService":"ERROR","stirling.software.SPDF.service.PortfolioService":"ERROR","stirling.software.common.util.FormUtils":"ERROR"}},"stirling":{"billing":{"account-link":{"enabled":false}}},"security":{"timestamp":{"customTsaUrls":["${AUTOSPDF_TSA_URL:-}"]}}}'
       # O JPDFium extrai e mapeia a libpdfium.so; o /tmp é noexec, então só este tmpfs privado (0700) permite exec.
       XDG_CACHE_HOME: /nativo
     tmpfs:
-      - /tmp:size=${AUTOSPDF_TMP_NUCLEO:-4g},mode=1777
+      - /tmp:size=${AUTOSPDF_TMP_NUCLEO:-1536m},mode=1777
       - /nativo:uid=1000,gid=1000,mode=0700,exec,size=256m
       - /configs:uid=1000,gid=1000
       - /logs:uid=1000,gid=1000
