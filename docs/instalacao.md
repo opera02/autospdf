@@ -127,7 +127,7 @@ Com o resto nos padrões, os limites somam cerca de 15,5 GB. São tetos: a memó
 
 O que passa do limite é recusado antes de começar, e a mensagem diz o tamanho aceito. Com menos memória, a plataforma calcula sozinha um limite menor para cada operação; não é preciso ajustar nada além das variáveis acima. Dois trabalhos grandes que juntos não cabem na memória rodam um depois do outro.
 
-O consumo foi medido com PDFs digitalizados sintéticos de 150 e 300 MB, um trabalho por vez e em sequência, com os contêineres no limite que a conta dá para 300 MB. Para 600 MB, os valores são projeção. Numa instalação de teste, confira com um arquivo do tamanho do seu maior processo antes de liberar o uso. O ambiente Python e o certificado são os da verificação (seção 3):
+O consumo foi medido com PDFs digitalizados sintéticos de 150 e 300 MB, com os contêineres no limite que a conta dá para 300 MB, e de 600 MB num servidor com os valores acima: nenhum contêiner reiniciou, e o maior pico foi de 2,9 GB no núcleo e 2,8 GB no trabalhador. Numa instalação de teste, confira com um arquivo do tamanho do seu maior processo antes de liberar o uso. O ambiente Python e o certificado são os da verificação (seção 3):
 
 ```sh
 .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --url https://localhost:8443 --ca ./build/caddy-raiz.crt \

@@ -170,6 +170,29 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
 
+### 3.24 PDF de 600 MB num servidor e páginas de PDF longo (2026-12-22)
+
+- **Ensaio num servidor Linux** com a memória recomendada em [`instalacao.md`](instalacao.md), pela versão `fb75acd` pública: `verificar_arquivo_grande.py` passou em **16 de 16** etapas com 150, 300 e 600 MB, sem reinício nem morte por falta de memória.
+
+  | Operação | 150 MB | 300 MB | 600 MB |
+  |---|---|---|---|
+  | Montar o arquivo enviado | 3,5 s | 9,5 s | 19 s |
+  | Dividir em 3 | 20 s | 38 s | 74 s |
+  | Dividir por tamanho | 18 s | 54 s | 168 s |
+  | Reordenar | 2 s | 3 s | 7 s |
+  | Remover páginas | 4 s | 7 s | 13 s |
+  | Girar | 4 s | 6 s | 12 s |
+  | Comprimir | 10 s | 15 s | 30 s |
+  | Verificar tarjas | 2 s | 3 s | 5 s |
+  | Validar assinaturas | 2 s | 4 s | 5 s |
+  | OCR (56, 112 e 225 páginas) | 29 s | 55 s | 118 s |
+
+  Pico até o fim dos 600 MB: núcleo 2.900 MB (limite 6 GB), trabalhador 2.790 MB (4 GB), verificador 296 MB, plataforma 248 MB.
+- **Autos longos** (575 MB, 3.000 páginas de 200 KB): dividir em 3, 39 s; por tamanho, 53 s; girar, 14 s; comprimir, 271 s. O OCR das 3.000 páginas ainda não tinha terminado.
+- **Defeito achado nesse arquivo e corrigido** (ADR 82): a lista de páginas levava 10,5 s e cada página, cerca de 10 s. Medido nesta máquina com 3.000 páginas e 206 MB, oito páginas do meio saem em 0,03 s. Seis testes em [`test_z_paginas_de_pdf_longo.py`](../plataforma/testes/test_z_paginas_de_pdf_longo.py), todos vistos falhar antes.
+- **Suíte completa**, 21:19–21:31 UTC, com o núcleo local: **1.642 passed, 0 failed, 17 skipped, 1 xfailed** (`pytest-20261222T211934Z-*`).
+- **Falta:** repetir no servidor a medição das páginas com o arquivo de 3.000 páginas e o resultado do OCR dele. A imagem do Docker não foi recompilada aqui.
+
 ### 3.23 Página mantida ao recarregar, instruções da API e PRs 11 a 13 (2026-12-22)
 
 - **F5 mantém a página:** a tela voltava ao início porque a posição só existia na memória. Agora voltam a seção, a página do menu, a pasta, a seleção, a ferramenta e o PDF aberto, com página e zoom. Fica no `sessionStorage`, só daquela aba e daquela conta, e some ao sair. Nomes são sigilosos: vão só identificadores, e da pasta um resumo de 32 bits. O texto da busca e o que foi preenchido numa ferramenta não voltam. Conferido no computador e em 375 px.
@@ -586,7 +609,7 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 
 18. **Concluída em 2026-12-21: assinar com o token físico** (só o titular, no terminal dele). Para repetir: `.venv/Scripts/python scripts/testar_token_real.py`. Pede o PIN sem mostrá-lo, tenta uma vez e assina um PDF sintético; recusa se o contador do PIN estiver baixo. É uma assinatura de verdade com o certificado do token. O relatório, sem dados pessoais, fica em `build/token-real/`.
 19. **Token A3 num servidor Linux** (com ela, SIG-06 passa a validado): numa instância de homologação, seguir [`instalacao.md`](instalacao.md), seção 4.3.6, até o `--diagnostico` sem falhas; assinar um PDF sintético por uma conta autorizada; tirar e recolocar o token; reiniciar o servidor.
-20. **PDFs de até 600 MB num servidor com a memória recomendada** (com ela, DOC-10 passa a validado): numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e cerca de 10 GB livres no volume `dados`:
+20. **PDFs de até 600 MB num servidor com a memória recomendada**: o ensaio passou (seção 3.24). Falta medir de novo as páginas de um PDF de 3.000 páginas com a correção da ADR 82; com isso, DOC-10 passa a validado. Para repetir, numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e cerca de 10 GB livres no volume `dados`:
     ```sh
     .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
         --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt

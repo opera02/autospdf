@@ -48,6 +48,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 log = logging.getLogger("autospdf.armazenamento")
 _SOBRA_CIFRA = 12 + 16   # nonce + etiqueta do GCM
 _BLOCO = 256 * 1024      # quanto do conteúdo passa pela memória de cada vez (ADR 73)
+_TRECHO = 64 * 1024      # quanto o acesso direto decifra e confere de cada vez; divide _BLOCO (ADR 82)
 MAX_LEITURA_INTEIRA = 64 * 1024 * 1024   # o acesso direto não devolve mais que isto de uma vez (ADR 79)
 _MAIOR_OBJETO = 5 * 1024 ** 3             # o maior que o S3 aceita num pedido
 _S3_NA_MEMORIA = 32 * 1024 * 1024        # objeto cifrado maior que isto espera em disco o envio ao S3
@@ -431,7 +432,7 @@ class Conteudo:
     def __init__(self, arquivo, dek: bytes, aad: bytes, tamanho: int, sha256: str, reserva=None) -> None:
         self._arquivo, self._dek, self._aad, self._reserva = arquivo, dek, aad, reserva
         self.tamanho, self.sha256 = tamanho, sha256
-        self._resumos: list[bytes] | None = None   # SHA-256 de cada bloco, para o acesso direto
+        self._resumos: bytes | None = None   # SHA-256 de cada trecho, um atrás do outro, para o acesso direto
 
     def blocos(self):
         f, falta, resumo = self._arquivo, self.tamanho, hashlib.sha256()
@@ -474,9 +475,9 @@ class Conteudo:
     def arquivo(self) -> "LeituraConteudo":
         return LeituraConteudo(self)
 
-    def resumos(self) -> list[bytes]:
+    def resumos(self) -> bytes:
         if self._resumos is None:   # `blocos` só termina se o conteúdo inteiro confere
-            self._resumos = [hashlib.sha256(b).digest() for b in self.blocos()]
+            self._resumos = b"".join(hashlib.sha256(b[i:i + _TRECHO]).digest() for b in self.blocos() for i in range(0, len(b), _TRECHO))
         return self._resumos
 
     def direto(self) -> io.BufferedReader:
@@ -484,17 +485,17 @@ class Conteudo:
         self.resumos()
         return io.BufferedReader(LeituraDireta(self), 64 * 1024)
 
-    def _bloco(self, i: int) -> bytes:
-        """O bloco `i` decifrado sozinho: o GCM cifra em modo contador, e o conteúdo começa no contador 2. A etiqueta vale para
-        o arquivo todo, então cada bloco é comparado com o resumo tirado quando o arquivo inteiro foi conferido."""
-        f, inicio = self._arquivo, i * _BLOCO
+    def _trecho(self, i: int) -> bytes:
+        """O trecho `i` decifrado sozinho: o GCM cifra em modo contador, e o conteúdo começa no contador 2. A etiqueta vale para
+        o arquivo todo, então cada trecho é comparado com o resumo tirado quando o arquivo inteiro foi conferido."""
+        f, inicio = self._arquivo, i * _TRECHO
         f.seek(0)
         nonce = f.read(12)
         f.seek(12 + inicio)
-        cifrado = f.read(min(_BLOCO, self.tamanho - inicio))
+        cifrado = f.read(min(_TRECHO, self.tamanho - inicio))
         decifra = Cipher(algorithms.AES(self._dek), modes.CTR(nonce + (2 + inicio // 16).to_bytes(4, "big"))).decryptor()
         claro = decifra.update(cifrado)
-        if not hmac.compare_digest(hashlib.sha256(claro).digest(), self._resumos[i]):
+        if not hmac.compare_digest(hashlib.sha256(claro).digest(), self._resumos[32 * i:32 * i + 32]):
             raise ErroIntegridade("conteúdo cifrado não confere")
         return claro
 
@@ -554,9 +555,9 @@ class LeituraConteudo(io.RawIOBase):
 
 
 class LeituraDireta(io.RawIOBase):
-    """Leitura em qualquer posição. Guarda os últimos blocos, porque um leitor de PDF volta muito aos mesmos lugares."""
+    """Leitura em qualquer posição. Guarda os últimos trechos, porque um leitor de PDF volta muito aos mesmos lugares."""
 
-    _GUARDA = 8
+    _GUARDA = 32
 
     def __init__(self, conteudo: Conteudo) -> None:
         self._conteudo, self._pos = conteudo, 0
@@ -582,16 +583,16 @@ class LeituraDireta(io.RawIOBase):
         falta = self._conteudo.tamanho - self._pos
         if falta <= 0:
             return 0
-        i, inicio = divmod(self._pos, _BLOCO)
-        bloco = self._guardados.get(i)
-        if bloco is None:
-            bloco = self._guardados[i] = self._conteudo._bloco(i)
+        i, inicio = divmod(self._pos, _TRECHO)
+        trecho = self._guardados.get(i)
+        if trecho is None:
+            trecho = self._guardados[i] = self._conteudo._trecho(i)
             if len(self._guardados) > self._GUARDA:
                 self._guardados.popitem(last=False)
         else:
             self._guardados.move_to_end(i)
-        n = min(len(destino), len(bloco) - inicio)
-        destino[:n] = bloco[inicio:inicio + n]
+        n = min(len(destino), len(trecho) - inicio)
+        destino[:n] = trecho[inicio:inicio + n]
         self._pos += n
         return n
 
@@ -610,7 +611,7 @@ class Armazenamento:
         self.chaveiro = chaveiro
         self.destinos = {**(destinos or {}), PADRAO: self.destino}
         self._chaves_org: dict[tuple[str, uuid.UUID], bytes] = {}
-        self._resumos: OrderedDict[uuid.UUID, list[bytes]] = OrderedDict()   # dos últimos arquivos lidos por acesso direto
+        self._resumos: OrderedDict[uuid.UUID, bytes] = OrderedDict()   # dos últimos arquivos lidos por acesso direto
 
     @classmethod
     def da_config(cls, cfg, chaveiro: Chaveiro) -> "Armazenamento":
@@ -709,13 +710,13 @@ class Armazenamento:
     @contextmanager
     def direto(self, reg: dict, *, dono=None):
         """O conteúdo como arquivo de acesso direto. A primeira abertura confere o arquivo inteiro; as seguintes comparam só os
-        blocos lidos com o que foi conferido, para virar a página de um PDF de 600 MB não custar 600 MB de leitura."""
+        trechos lidos com o que foi conferido, para virar a página de um PDF de 600 MB não custar 600 MB de leitura."""
         with self._abrir(reg, dono, None) as conteudo:
             oid = uuid.UUID(str(reg["id"]))
             conteudo._resumos = self._resumos.get(oid)
             f = conteudo.direto()
             self._resumos[oid] = conteudo._resumos
-            while len(self._resumos) > 64:   # 77 KB por arquivo de 600 MB
+            while len(self._resumos) > 64:   # 300 KB por arquivo de 600 MB
                 self._resumos.popitem(last=False)
             yield f
 

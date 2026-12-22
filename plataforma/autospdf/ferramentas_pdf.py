@@ -17,12 +17,13 @@ from typing import Any
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.errors import LimitReachedError
-from pypdf.generic import ArrayObject, FloatObject, NullObject, NumberObject, StreamObject
+from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, IndirectObject, NameObject, NullObject, NumberObject, StreamObject
 
 from . import pdf_util
 
 MAX_MARCADORES = 2000
 MAX_PALAVRAS_PAGINA = 20_000
+_HERDADOS = ("/Resources", "/MediaBox", "/CropBox", "/Rotate")   # o que uma página recebe dos nós acima dela
 MAX_PAGINAS_COMPARACAO = 2000
 # Custo da comparação em pares de trechos iguais examinados (perto de 0,2 µs cada). Uma página comum de 600 palavras gasta 40 mil.
 MAX_CUSTO_PAREAMENTO = 20_000_000
@@ -111,19 +112,64 @@ def _exigir_medidas_claras(pagina, numero: int) -> None:
 
 
 # ---------------------------------------------------------------------------- leitura
-def info_paginas(dados: bytes) -> dict:
-    """Número de páginas e tamanho exibido (largura, altura em pontos, já considerando a rotação)."""
-    leitor = _leitor(dados)
-    tamanhos = []
-    try:
+def info_paginas(dados) -> dict:
+    """Número de páginas e tamanho exibido (largura, altura em pontos, já considerando a rotação). `onde`: o objeto de cada página,
+    para abrir uma delas sem percorrer as outras (`pagina_em`); None se este PDF não permite."""
+    def ler(leitor: PdfReader) -> dict:
+        tamanhos, onde = [], []
         for p in leitor.pages:
+            onde.append(_onde(leitor, p))   # antes de `_caixa`: o pypdf escreve na página a caixa que ela não tem
             _, _, w, h = _caixa(p)
             if _rotacao(p) in (90, 270):
                 w, h = h, w
             tamanhos.append([round(w, 2), round(h, 2)])
+        return {"paginas": len(tamanhos), "tamanhos": tamanhos, "onde": None if None in onde else onde}
+
+    try:
+        leitor = abrir_sem_conferir(dados)
+        if not leitor.is_encrypted:
+            return ler(leitor)
+    except Exception:   # defeito que só a leitura tolerante contorna
+        pass
+    leitor = _leitor(dados)
+    try:
+        return ler(leitor)
     except Exception:
         raise ErroPdf("pdf_ilegivel", "Não foi possível ler as páginas do PDF.") from None
-    return {"paginas": len(tamanhos), "tamanhos": tamanhos}
+
+
+def abrir_sem_conferir(dados) -> PdfReader:
+    """O pypdf tolerante confere, ao abrir, o cabeçalho de todos os objetos: num arquivo grande isso é ler o arquivo quase todo
+    (ADR 82). No modo estrito ele não faz isso, mas recusa qualquer defeito no índice. Quem chama trata o erro com a leitura
+    tolerante. Depois de aberto, o conteúdo é lido com a tolerância de sempre."""
+    leitor = PdfReader(pdf_util.como_arquivo(dados), strict=True)
+    leitor.strict = False
+    return leitor
+
+
+def _onde(leitor: PdfReader, pagina) -> list[int] | None:
+    """[número, geração] do objeto da página. Só vale se subir pelo /Parent dá o mesmo que ela herda na árvore."""
+    ref = pagina.indirect_reference
+    if ref is None:
+        return None
+    sozinha = pagina_em(leitor, [ref.idnum, ref.generation])
+    igual = all((k in pagina) == (k in sozinha) and (k not in pagina or pagina.raw_get(k) == sozinha.raw_get(k)) for k in _HERDADOS)
+    return [ref.idnum, ref.generation] if igual else None
+
+
+def pagina_em(leitor: PdfReader, onde: list[int]) -> DictionaryObject:
+    """A página que está nesse objeto, com o que ela herda, sem percorrer as outras."""
+    pagina = DictionaryObject()
+    no = IndirectObject(onde[0], onde[1], leitor).get_object()
+    pagina.update(no)
+    for _ in range(100):
+        no = no["/Parent"] if "/Parent" in no else None
+        if not isinstance(no, DictionaryObject):
+            break
+        for k in _HERDADOS:
+            if k in no and k not in pagina:
+                pagina[NameObject(k)] = no[k]
+    return pagina
 
 
 def _texto(valor: Any, limite: int = 500) -> str | None:

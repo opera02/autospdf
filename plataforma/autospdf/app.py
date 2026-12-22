@@ -1875,9 +1875,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         enquanto trabalha, e cai para todos se receber muitos grandes juntos: também aqui há um limite, com espera. De um arquivo
         maior que um pedido, só vão as páginas (ADR 79)."""
         if reg["tamanho"] > config.max_upload_bytes:
+            chave = f"paginas:{reg['sha256']}"
+            info = E().cache_info.obter(chave) or _informacao(p, chave, reg, ferramentas_pdf.info_paginas, direto=True)
             try:
                 with E().arm.direto(reg, dono=p.usuario_id) as arquivo:
-                    recorte = ocr_blocos.recortar_paginas(arquivo, inicio, fim)
+                    recorte = ocr_blocos.recortar_paginas(arquivo, inicio, fim, info["onde"])
             except ErroIntegridade:
                 raise
             except Exception:   # o pypdf lança de tudo num PDF estranho
@@ -1949,7 +1951,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     def paginas_versao(versao_id: str, p: Principal = Depends(principal)):
         e = E()
         v, info = _info_versao(e, p, versao_id, "paginas")
-        return {"versao_id": str(v["id"]), **info}
+        return {"versao_id": str(v["id"]), "paginas": info["paginas"], "tamanhos": info["tamanhos"]}
 
     @app.get("/api/v1/versoes/{versao_id}/metadados")
     def metadados_versao(versao_id: str, p: Principal = Depends(principal)):

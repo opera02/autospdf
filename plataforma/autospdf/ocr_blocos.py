@@ -157,9 +157,20 @@ class Blocos:
             pagina[NameObject("/Annots")] = restantes
 
 
-def recortar_paginas(pdf, inicio: int, fim: int) -> bytes:
+def recortar_paginas(pdf, inicio: int, fim: int, onde: list[list[int]] | None = None) -> bytes:
     """Um PDF só com as páginas de `inicio` a `fim`, para desenhar: mandar um arquivo de centenas de MB ao núcleo a cada tela
-    não é viável (ADR 79). `pdf`: bytes ou arquivo de acesso direto, de que só se lê o que estas páginas usam."""
+    não é viável (ADR 79). `pdf`: bytes ou arquivo de acesso direto. Com `onde` (ferramentas_pdf.info_paginas), só se lê o que
+    estas páginas usam; sem ele, a busca de uma página passa por todas as outras."""
+    if onde is not None:
+        try:
+            leitor = ferramentas_pdf.abrir_sem_conferir(pdf)
+            if not leitor.is_encrypted:
+                w = _caderno(leitor)
+                for n in range(inicio - 1, fim):
+                    _folha(w, ferramentas_pdf.pagina_em(leitor, onde[n]))
+                return _gravar(w)
+        except Exception:   # defeito que só a leitura tolerante contorna
+            pass
     leitor = PdfReader(pdf_util.como_arquivo(pdf), strict=False)
     if leitor.is_encrypted:
         raise ValueError("PDF protegido")
