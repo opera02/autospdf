@@ -15,6 +15,7 @@ from pypdf import PdfReader
 
 from autospdf import office, ole2, riscos, sinteticos
 
+RAIZ = Path(__file__).resolve().parents[2]
 DADOS = Path(__file__).parent / "dados"
 XLS = (DADOS / "planilha-antiga.xls").read_bytes()
 PPT = (DADOS / "apresentacao-antiga.ppt").read_bytes()
@@ -160,6 +161,7 @@ COM_MACRO = [
     ("a.xlsx", sinteticos.acrescentar_zip(sinteticos.xlsx([["a"]]), {"xl/macrosheets/sheet1.xml": b"<x/>"})),
     ("a.odt", sinteticos.acrescentar_zip(sinteticos.odt("a"), {"Basic/Standard/Modulo.xml": b"<x/>"})),
     ("a.odt", sinteticos.acrescentar_zip(sinteticos.odt("a"), {"Scripts/python/x.py": b"x"})),
+    ("a.odt", sinteticos.acrescentar_zip(sinteticos.odt("a"), {"B%61sic/Standard/Modulo.xml": b"<x/>"})),    # o mesmo nome, com outra grafia
     ("a.doc", sinteticos.doc_antigo("a", pastas=("Macros",))),
     ("a.xls", sinteticos.ole2({"Workbook": _biff(_planilha(0))}, ("_VBA_PROJECT_CUR",))),
     ("a.xls", sinteticos.ole2({"Workbook": _biff(_planilha(1))})),            # macro do Excel 4.0, sem projeto VBA
@@ -194,6 +196,7 @@ def test_macro_e_recusada_por_padrao_e_a_resposta_traz_a_declaracao(contas, esta
     ("Cálculo.xlsm", sinteticos.xlsm([["Custas iniciais", 150]]), "Custas iniciais"),
     ("Sustentação.pptm", sinteticos.pptm("Tese da defesa"), "Tese da defesa"),
     ("Contrato.doc", sinteticos.doc_antigo("Cláusula primeira", pastas=("Macros",)), "Cláusula primeira"),
+    ("Parecer.odt", sinteticos.acrescentar_zip(sinteticos.odt("Conclusão do parecer"), {"Basic/Standard/Modulo.xml": b"<x/>"}), "Conclusão do parecer"),
 ], ids=lambda v: v if isinstance(v, str) and "." in v else "")
 def test_com_aceite_a_macro_nao_roda_e_o_conteudo_vira_pdf(contas, estado, nome, dados, esperado):
     ana = contas["ana"]
@@ -205,6 +208,15 @@ def test_com_aceite_a_macro_nao_roda_e_o_conteudo_vira_pdf(contas, estado, nome,
         a = c.execute("SELECT ator_id, detalhe FROM auditoria WHERE acao = 'risco.aceitar' AND objeto_id = %s", (r.json()["id"],)).fetchone()
     assert str(a["ator_id"]) == ana.id and a["detalhe"]["aceite"] == ACEITE and len(a["detalhe"]["origem_sha256"]) == 64
     assert nome.split(".")[0] not in str(a["detalhe"])
+
+
+def test_a_imagem_do_nucleo_nao_tem_programa_que_execute_macro():
+    """OpenDocument e os formatos antigos chegam ao núcleo com a macro dentro. O que impede a execução é o núcleo converter com
+    uma biblioteca que só lê o arquivo: se uma versão nova trouxer o LibreOffice, a macro precisa sair do arquivo antes (ADR 67)."""
+    linhas = (RAIZ / "nucleo/Dockerfile").read_text(encoding="utf-8").splitlines()
+    instrucoes = "\n".join(x for x in linhas if not x.lstrip().startswith("#")).lower()
+    assert "apt-get install" in instrucoes
+    assert not [x for x in ("libreoffice", "soffice", "unoconv", "unoserver", "openoffice") if x in instrucoes]
 
 
 def test_o_projeto_vba_nao_vai_ao_conversor(contas, estado, monkeypatch):

@@ -358,7 +358,7 @@ docker compose exec plataforma autospdf confirmar-token --certificado <impressã
 - **Token retirado:** o serviço percebe, avisa "Token ausente" e reabre sozinho quando o token volta. Depois de reiniciar o servidor, a primeira abertura pode demorar mais de um minuto em alguns tokens.
 - **PIN recusado:** o serviço tenta **uma vez só** e não repete, nem depois de reiniciado, até o arquivo do PIN mudar. Corrija o arquivo e recrie o serviço (`docker compose ... up -d --force-recreate assinador`).
 - **Contador do PIN baixo** (alguém errou o PIN, aqui ou em outro computador): o serviço não tenta. Confira o PIN e, em Administração → Token A3, libere uma única tentativa. Na última tentativa ele nunca tenta: use o programa do fabricante.
-- **Um programa por vez:** não deixe outro serviço usando o mesmo token no servidor ao mesmo tempo. Se outro serviço já depende dele, escolha qual dos dois fica com o token; o AutosPDF não o divide.
+- **Um programa por vez:** não deixe outro serviço usando o mesmo token no servidor ao mesmo tempo. Se outro serviço já depende dele, há dois caminhos: escolher qual dos dois fica com o token ou, se esse serviço oferecer um módulo PKCS#11 que encaminhe os pedidos a ele, usar esse módulo no lugar da biblioteca do fabricante (`AUTOSPDF_TOKEN_BIBLIOTECA_NOME`). O segundo caminho já abriu um token físico e leu os certificados numa instalação em Linux; a assinatura por ele ainda não foi testada.
 - **Dois tokens ligados:** informe a série do que vale em `AUTOSPDF_TOKEN_SERIE`.
 - **Vários servidores (seção 4.11):** ainda não funciona junto. A fila é comum, e o servidor sem o token recusaria a assinatura que pegasse. Use o token numa instalação de um servidor só.
 

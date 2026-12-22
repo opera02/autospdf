@@ -110,7 +110,7 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - invariants:
   - I11 O formato é conferido pelo conteúdo, e a expansão tem limite. Enforced: `plataforma/autospdf/entradas.py` `preparar`, `plataforma/autospdf/pdf_util.py` `validar_pdf`.
   - I12 HTML, e-mail, SVG e EPUB são convertidos sem script e sem buscar nada fora do arquivo. Enforced: `plataforma/autospdf/entradas.py`.
-  - I23 Arquivo com macro só entra com o aceite da própria pessoa, numa sessão web, e a macro nunca é executada. A macro é reconhecida pelo tipo declarado no pacote, não só pelo nome da parte. Enforced: `plataforma/autospdf/riscos.py` `exigir`, `plataforma/autospdf/office.py`.
+  - I23 Arquivo com macro só entra com o aceite da própria pessoa, numa sessão web, e a macro nunca é executada. A macro é reconhecida pelo tipo declarado no pacote, não só pelo nome da parte. Em OpenDocument e nos formatos de 97-2003 ela chega ao núcleo dentro do arquivo; a execução é impedida pela falta de um motor de macro na imagem, conferida em `test_i_office_antigo.py`. Enforced: `plataforma/autospdf/riscos.py` `exigir`, `plataforma/autospdf/office.py`.
 
 ### S6 Fila, núcleo e verificador
 - paths: `plataforma/autospdf/trabalhos.py`, `plataforma/autospdf/execucao_js.py`, `plataforma/autospdf/verificador.py`, `plataforma/autospdf/adaptadores/stirling.py`, `plataforma/autospdf/adaptadores/pdfcraft.py`

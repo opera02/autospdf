@@ -29,6 +29,7 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 
 ## 3. Última verificação
 
+- **Macro de OpenDocument com o nome disfarçado** (PR 10, seção 3.20), em 2026-12-22 14:20–14:31 UTC: suíte completa **1.548 passed, 0 failed, 16 skipped, 1 xfailed** (`pytest-20261222T142021Z-*`). Depois dela mudou só uma frase do guia sobre o token A3, e os testes do guia, de procedência e do Office antigo foram repetidos (82 passed).
 - **OCR de arquivos grandes em blocos** (seção 3.21), em 2026-12-22: suíte completa **1.545 passed, 0 failed, 16 skipped, 1 xfailed** e OCR de verdade em contêiner limitado a 1,3 GB, onde 130 páginas derrubavam o núcleo e agora terminam.
 - **Primeira instalação num servidor Linux** (seção 3.20), em 2026-12-22: no servidor, em `6acc85a`, **20/20**, **78/78** e **13/13**; aqui, com as correções, suíte completa **1.523 passed, 0 failed, 16 skipped, 1 xfailed**.
 
@@ -197,6 +198,10 @@ Pedido: provar que tudo funciona num servidor Linux e corrigir o que aparecesse.
 - **Proxy na frente:** [`ensaio_proxy_externo.py`](../scripts/ensaio_proxy_externo.py), em contêineres descartáveis com o `Caddyfile` real: 3 de 5 casos antes da correção, **5 de 5** depois.
 - **Testes novos:** [`test_guia_instalacao.py`](../plataforma/testes/test_guia_instalacao.py), [`test_proxy_externo.py`](../plataforma/testes/test_proxy_externo.py) e 7 casos do comando em [`test_y_sso_oidc.py`](../plataforma/testes/test_y_sso_oidc.py).
 - **Suíte completa**: em 2026-12-22 12:46–12:59 UTC, no Windows 11 com Python 3.12.10, núcleo Stirling 3.6.2 em `127.0.0.1:8180` e `pdfcraft-cli 0.23.1`: **1.523 passed, 0 failed, 16 skipped, 1 xfailed**, em 2 partes paralelas mais o fluxo principal sozinho (`pytest-20261222T124634Z-*` em [`relatorios/testes/`](../relatorios/testes/)). Pulados por estarem fora do ar: 5 do Keycloak, 5 do MinIO, 3 do token de teste e 1 do Nextcloud; mais 2 de ligação simbólica. O total esperado do verificador, no guia, e um aviso do pypdf em `verificar_funcoes.py` foram ajustados com a suíte em andamento; os testes do guia e de procedência foram repetidos no fim (27 passed).
+- **Revisão automática externa, PR 10** (não incorporado como veio): dizia que a macro de OpenDocument e dos formatos antigos chegava intacta ao LibreOffice e propunha recusar esses arquivos mesmo com o aceite. Conferido:
+  - *não procede:* a imagem do núcleo não tem LibreOffice nem motor de macro, e as bibliotecas de conversão não abrem outros programas. A opção com aceite de riscos, pedida pelo usuário, continua;
+  - *procede:* um ODT com a pasta `Basic` escrita como `B%61sic` era convertido sem pedir o aceite. Corrigido em [`office.py`](../plataforma/autospdf/office.py), com teste que falhava antes;
+  - *procede:* um comentário do código e a ADR 67 descreviam errado o que chega ao núcleo. Corrigidos, e um teste acusa se a imagem passar a ter um programa que execute macro.
 - **Limite conhecido:** o núcleo pede o qpdf 12 e a imagem traz o 11.9 do Debian; só afeta o plano B da compressão ([`lacunas.md`](lacunas.md)).
 - **Provas no servidor com estas correções**, no commit público `e2e97af`, com um nginx na frente (números informados pela sessão do servidor): **20/20**, **78/78** e **13/13**, nenhum erro nos registros e auditoria íntegra; backup restaurado numa pilha vazia; envio de 92 MB em 5,6 s; bloqueio de senha por endereço, com endereços simulados por cabeçalho; login pelo Nextcloud real com `vincular-login-unico`, e recusa de quem não foi ligado.
 - **Falta:** conferir o certificado no exemplo de nginx (`proxy_ssl_verify`), um envio perto de 120 MB e o bloqueio a partir de dois computadores de verdade.

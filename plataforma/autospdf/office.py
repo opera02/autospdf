@@ -5,7 +5,8 @@ contados aqui, antes do núcleo: o tamanho declarado no ZIP é dado do remetente
 externas do pacote antes de converter. Os formatos binários de 97-2003 têm o contêiner e a senha conferidos aqui.
 
 `Documento.macro` diz se o arquivo traz macro: quem chama só converte com o aceite de riscos (riscos.py, ADR 67). Nada aqui
-nem no núcleo executa macro, e o projeto VBA sai do pacote antes de o núcleo recebê-lo.
+nem no núcleo executa macro: o conversor só lê o arquivo. Nos pacotes Office Open XML, o projeto VBA também sai antes de o
+núcleo receber o arquivo; OpenDocument e os formatos de 97-2003 vão com a macro dentro.
 """
 from __future__ import annotations
 
@@ -126,7 +127,7 @@ def _pacote(ext: str, dados: bytes, max_expandido: int) -> Documento:
     formato, tipo_macro = _COM_MACRO.get(ext, (ext, ""))
     with abrir_pacote(ext, dados, max_expandido) as z:
         nomes = set(z.namelist())
-        macro = bool(tipo_macro) or any(_PARTE_MACRO.search(n) for n in nomes)
+        macro = bool(tipo_macro) or any(_PARTE_MACRO.search(_igual(n)) for n in nomes)
         _conferir_tipo(formato, z, nomes, f"{_MACRO}{tipo_macro}+xml" if tipo_macro else "")
         if formato in _OOXML:
             indices = [n for n in z.namelist() if n == _TIPOS or n.lower().endswith(".rels")]
