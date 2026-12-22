@@ -432,26 +432,27 @@ export const vazio = (texto, ic = "info") => el("div", { class: "vazio" }, icone
 // O servidor responde as miniaturas com "no-store"; guardamos o blob na memória da página para não
 // pedir de novo a cada redesenho, e limitamos as requisições simultâneas para não sobrecarregar o núcleo.
 const cacheImagens = new Map(); // caminho -> Promise<string objectURL>
-const fila = [];
+const fila = []; // { caminho, querem: Set<img>, ou null se não foi a rolagem que pediu, iniciar, desistir }
+const DESISTIU = new Error("a imagem saiu da tela");
 let emCurso = 0;
 const MAX_SIMULTANEAS = 4;
 
 function proximaDaFila() {
   while (emCurso < MAX_SIMULTANEAS && fila.length) {
-    const tarefa = fila.shift();
     emCurso++;
-    tarefa().finally(() => { emCurso--; proximaDaFila(); });
+    fila.shift().iniciar().finally(() => { emCurso--; proximaDaFila(); });
   }
 }
 
-export function urlImagem(caminho) {
+export function urlImagem(caminho, img = null) {
   if (cacheImagens.has(caminho)) {
-    const p = cacheImagens.get(caminho);
+    const p = cacheImagens.get(caminho), espera = fila.find((t) => t.caminho === caminho);
+    if (espera && espera.querem) { if (img) espera.querem.add(img); else espera.querem = null; }
     cacheImagens.delete(caminho); cacheImagens.set(caminho, p); // LRU simples
     return p;
   }
   const p = new Promise((resolver, rejeitar) => {
-    fila.push(async () => {
+    fila.push({ caminho, querem: img && new Set([img]), desistir: () => rejeitar(DESISTIU), iniciar: async () => {
       try {
         let r = await fetch(caminho, { credentials: "same-origin" });
         // servidor ocupado com arquivos grandes: tenta de novo algumas vezes antes de mostrar "Imagem indisponível"
@@ -462,7 +463,7 @@ export function urlImagem(caminho) {
         if (!r.ok) { const e = new Error("miniatura indisponível"); e.status = r.status; throw e; }
         resolver(URL.createObjectURL(await r.blob()));
       } catch (e) { cacheImagens.delete(caminho); rejeitar(e); }
-    });
+    } });
     proximaDaFila();
   });
   cacheImagens.set(caminho, p);
@@ -474,23 +475,40 @@ export function urlImagem(caminho) {
   return p;
 }
 
+// Quem rola um PDF longo passa por centenas de páginas: a que saiu da tela sem ter começado sai também da fila, senão a página em
+// que a pessoa parou espera por todas as do caminho.
+const naTela = new WeakSet(), pedidas = new WeakSet();
 const observador = "IntersectionObserver" in window ? new IntersectionObserver((itens) => {
   for (const it of itens) {
-    if (!it.isIntersecting) continue;
-    observador.unobserve(it.target);
-    carregarImagem(it.target);
+    if (it.isIntersecting) { naTela.add(it.target); carregarImagem(it.target); }
+    else { naTela.delete(it.target); tirarDaFila(it.target); }
   }
 }, { rootMargin: "300px 0px" }) : null;
 
+function tirarDaFila(img) {
+  const i = fila.findIndex((t) => t.caminho === img.dataset.caminho);
+  if (i < 0 || !fila[i].querem) return;
+  fila[i].querem.delete(img);
+  if (fila[i].querem.size) return;
+  cacheImagens.delete(fila[i].caminho);
+  fila.splice(i, 1)[0].desistir();
+}
+
 function carregarImagem(img) {
   const caminho = img.dataset.caminho;
-  if (!caminho) return;
-  urlImagem(caminho).then((u) => {
+  if (!caminho || pedidas.has(img)) return;
+  pedidas.add(img);
+  urlImagem(caminho, observador && img).then((u) => {
+    if (observador) observador.unobserve(img);
     if (img.dataset.caminho !== caminho) return;
     img.addEventListener("load", () => { img.classList.add("carregada"); img.dispatchEvent(new Event("carregou")); }, { once: true });
     img.addEventListener("error", () => { img.classList.add("falhou"); img.dispatchEvent(new Event("falhou")); }, { once: true });
     img.src = u;
-  }, () => { img.classList.add("falhou"); img.dispatchEvent(new Event("falhou")); });
+  }, (e) => {
+    if (e === DESISTIU) { pedidas.delete(img); if (naTela.has(img)) carregarImagem(img); return; }
+    if (observador) observador.unobserve(img);
+    img.classList.add("falhou"); img.dispatchEvent(new Event("falhou"));
+  });
 }
 
 /** <img> carregada só quando aparece na tela. */

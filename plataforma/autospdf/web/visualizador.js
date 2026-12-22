@@ -255,9 +255,11 @@ function paginaAtual() {
   return atual;
 }
 
-function rolarPara(n, behavior = "smooth") {
+/** Perto, a rolagem mostra o caminho; longe, passar por centenas de páginas só atrasaria a que foi pedida. */
+function rolarPara(n, behavior) {
   if (!vis) return;
   n = Math.max(1, Math.min(vis.info.paginas, n || 1));
+  behavior ||= Math.abs(n - paginaAtual()) > 3 ? "instant" : "smooth";
   const c = vis.caixas.get(n);
   if (c) c.parentElement.scrollIntoView({ block: "start", behavior });
 }

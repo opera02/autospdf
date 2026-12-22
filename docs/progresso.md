@@ -191,7 +191,9 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Autos longos** (575 MB, 3.000 páginas de 200 KB): dividir em 3, 39 s; por tamanho, 53 s; girar, 14 s; comprimir, 271 s. O OCR das 3.000 páginas ainda não tinha terminado.
 - **Defeito achado nesse arquivo e corrigido** (ADR 82): a lista de páginas levava 10,5 s e cada página, cerca de 10 s. Medido nesta máquina com 3.000 páginas e 206 MB, oito páginas do meio saem em 0,03 s. Seis testes em [`test_z_paginas_de_pdf_longo.py`](../plataforma/testes/test_z_paginas_de_pdf_longo.py), todos vistos falhar antes.
 - **Suíte completa**, 21:19–21:31 UTC, com o núcleo local: **1.642 passed, 0 failed, 17 skipped, 1 xfailed** (`pytest-20261222T211934Z-*`).
-- **Falta:** repetir no servidor a medição das páginas com o arquivo de 3.000 páginas e o resultado do OCR dele. A imagem do Docker não foi recompilada aqui.
+- **Medido de novo no servidor**, na versão `8e8c3c9` pública, com o arquivo de 575 MB e 3.000 páginas: lista de páginas em 1,8 s na primeira abertura e 0,04 s depois; a primeira página de cada trecho em cerca de 3 s e as vizinhas em 0,02 s (antes, 10 s cada uma). OCR das 3.000 páginas em 2.793 s, com 3.000 de 3.000 certas e na ordem. Pico em todo o ensaio: núcleo 2.999 MB, trabalhador 2.747 MB, verificador 1.229 MB, plataforma 468 MB, sem reinício. `verificar_arquivo_grande.py` repetiu 16 de 16 com 150, 300 e 600 MB.
+- **Outro defeito achado nesse ensaio e corrigido:** num PDF de 800 páginas, "Ir para a página 799" levava 45 s. A rolagem suave passava pelas outras 798, cada uma entrava na fila de imagens, e nenhuma saía. Agora um salto de mais de três páginas é direto, e a imagem que saiu da tela sem ter começado sai da fila (também ao arrastar a barra de rolagem). Dois testes em [`test_z_fila_de_imagens.py`](../plataforma/testes/test_z_fila_de_imagens.py), vistos falhar antes. Rodaram também os testes de tela (101 passed, 20 skipped); a suíte completa, não.
+- **Falta:** medir esse salto no servidor. A imagem do Docker não foi recompilada aqui.
 
 ### 3.23 Página mantida ao recarregar, instruções da API e PRs 11 a 13 (2026-12-22)
 
@@ -609,7 +611,7 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 
 18. **Concluída em 2026-12-21: assinar com o token físico** (só o titular, no terminal dele). Para repetir: `.venv/Scripts/python scripts/testar_token_real.py`. Pede o PIN sem mostrá-lo, tenta uma vez e assina um PDF sintético; recusa se o contador do PIN estiver baixo. É uma assinatura de verdade com o certificado do token. O relatório, sem dados pessoais, fica em `build/token-real/`.
 19. **Token A3 num servidor Linux** (com ela, SIG-06 passa a validado): numa instância de homologação, seguir [`instalacao.md`](instalacao.md), seção 4.3.6, até o `--diagnostico` sem falhas; assinar um PDF sintético por uma conta autorizada; tirar e recolocar o token; reiniciar o servidor.
-20. **PDFs de até 600 MB num servidor com a memória recomendada**: o ensaio passou (seção 3.24). Falta medir de novo as páginas de um PDF de 3.000 páginas com a correção da ADR 82; com isso, DOC-10 passa a validado. Para repetir, numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e cerca de 10 GB livres no volume `dados`:
+20. **PDFs de até 600 MB num servidor com a memória recomendada**: o ensaio passou, com as páginas e o OCR de um PDF de 3.000 páginas (seção 3.24). Falta medir ali o salto para uma página distante; com isso, DOC-10 passa a validado. Para repetir, numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e cerca de 10 GB livres no volume `dados`:
     ```sh
     .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
         --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt
