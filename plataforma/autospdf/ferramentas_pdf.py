@@ -237,14 +237,6 @@ def _bytes_de_conteudo(pagina, teto: int) -> int:
     return total
 
 
-def _usa_formulario(pagina) -> bool:
-    try:
-        xobjetos = pagina["/Resources"].get_object()["/XObject"].get_object()
-        return any(x.get_object().get("/Subtype") == "/Form" for x in xobjetos.values())
-    except (KeyError, AttributeError, TypeError):
-        return False
-
-
 def texto_por_pagina(dados: bytes, *, max_paginas: int | None = None, max_caracteres: int | None = None, max_conteudo_pagina: int | None = None,
                      max_conteudo: int | None = None, prazo_s: float | None = None) -> list[str]:
     """Texto de cada página. Passar de um limite é erro (`texto_extenso`), nunca texto pela metade; sem indicação, valem os
@@ -273,8 +265,8 @@ def texto_por_pagina(dados: bytes, *, max_paginas: int | None = None, max_caract
             conteudo += tamanho
             if tamanho > max_conteudo_pagina or conteudo > max_conteudo:
                 raise extenso("o conteúdo das páginas é grande demais")
-            # Formulários podem se chamar em cadeia: nessas páginas o prazo é conferido a cada comando.
-            texto = (p.extract_text(visitor_operand_before=conferir_prazo) if _usa_formulario(p) else p.extract_text()) or ""
+            # O callback também cobre páginas comuns com muitos comandos; o processo isolado do OCR impõe o prazo por fora.
+            texto = p.extract_text(visitor_operand_before=conferir_prazo) or ""
         except ErroPdf:
             raise
         except Exception:

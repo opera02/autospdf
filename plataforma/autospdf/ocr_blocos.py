@@ -12,14 +12,18 @@ from __future__ import annotations
 
 import functools
 import io
+import json
+from pathlib import Path
+import subprocess
+import sys
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NullObject, NumberObject, PdfObject
 
-from . import ferramentas_pdf
-
 PAGINAS_POR_BLOCO = 20
 PRAZO_SEM_TEXTO_S = 20   # por bloco; medido: menos de 1 s em 20 páginas cheias
+MEMORIA_SEM_TEXTO_MB = 256
+FOLGA_ENCERRAR_S = 2
 
 _MARCA = "/AutosPDFPagina"   # some quando o OCRmyPDF troca a página inteira
 _SONDA = "/AutosPDFSonda"    # link invisível: a posição em que ele volta diz como a página foi girada
@@ -45,12 +49,27 @@ def _so_nao_separa(f):
 
 
 def paginas_sem_texto(pdf: bytes) -> list[int] | None:
-    """As páginas em que não há nenhum texto depois do OCR: em branco, ou que o OCR não conseguiu ler. None: não deu para saber."""
+    """Páginas sem texto depois do OCR. A leitura é só um aviso e roda isolada porque o PDF não é confiável."""
+    raiz = str(Path(__file__).resolve().parent.parent)
+    comando = ("import sys; sys.path.insert(0, sys.argv[1]); "
+               "from autospdf.ocr_varredura import main; main()")
+    kwargs: dict = {}
+    if sys.platform == "linux":
+        kwargs["start_new_session"] = True
+    elif sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        textos = ferramentas_pdf.texto_por_pagina(pdf, prazo_s=PRAZO_SEM_TEXTO_S)
-    except Exception:   # é só um aviso: o resultado do OCR vale sem ele
+        r = subprocess.run(
+            [sys.executable, "-I", "-c", comando, raiz, str(PRAZO_SEM_TEXTO_S), str(MEMORIA_SEM_TEXTO_MB)], input=pdf,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=PRAZO_SEM_TEXTO_S + FOLGA_ENCERRAR_S, **kwargs,
+        )
+        paginas = json.loads(r.stdout) if r.returncode == 0 else None
+        if not isinstance(paginas, list) or any(type(n) is not int or n < 1 for n in paginas):
+            return None
+        return paginas
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError):
+        # É só um aviso: prazo, memória esgotada ou PDF ilegível não invalidam o resultado do OCR.
         return None
-    return [n for n, texto in enumerate(textos, 1) if not texto.strip()]
 
 
 class Blocos:

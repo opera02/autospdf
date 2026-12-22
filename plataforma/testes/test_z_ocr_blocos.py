@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import io
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import httpx
@@ -307,6 +309,37 @@ def test_procurar_paginas_sem_texto_nao_prende_a_fila(monkeypatch):
     monkeypatch.setattr(ocr_blocos, "PRAZO_SEM_TEXTO_S", 1)
     antes = time.monotonic()
     assert ocr_blocos.paginas_sem_texto(b.getvalue()) is None and time.monotonic() - antes < 10
+
+
+def test_procurar_paginas_sem_texto_roda_com_limites_fora_do_worker(monkeypatch):
+    chamada = {}
+    monkeypatch.setattr(ocr_blocos.sys, "platform", "linux")
+
+    def executar(args, **kwargs):
+        chamada.update(args=args, **kwargs)
+        return subprocess.CompletedProcess(args, 0, stdout=b"[2]")
+
+    monkeypatch.setattr(ocr_blocos.subprocess, "run", executar)
+    assert ocr_blocos.paginas_sem_texto(b"%PDF-resultado") == [2]
+    assert chamada["args"][:3] == [sys.executable, "-I", "-c"]
+    assert "autospdf.ocr_varredura" in chamada["args"][3]
+    assert chamada["args"][-2:] == [str(ocr_blocos.PRAZO_SEM_TEXTO_S), str(ocr_blocos.MEMORIA_SEM_TEXTO_MB)]
+    assert chamada["input"] == b"%PDF-resultado" and chamada["start_new_session"] is True
+    assert chamada["timeout"] == ocr_blocos.PRAZO_SEM_TEXTO_S + ocr_blocos.FOLGA_ENCERRAR_S
+    assert chamada["stdout"] is subprocess.PIPE and chamada["stderr"] is subprocess.DEVNULL
+
+
+def test_procurar_paginas_sem_texto_ignora_filho_que_excede_o_prazo(monkeypatch):
+    def demora(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+
+    monkeypatch.setattr(ocr_blocos.subprocess, "run", demora)
+    assert ocr_blocos.paginas_sem_texto(b"%PDF-hostil") is None
+
+
+def test_procurar_paginas_sem_texto_ignora_filho_sem_memoria(monkeypatch):
+    monkeypatch.setattr(ocr_blocos.subprocess, "run", lambda args, **kwargs: subprocess.CompletedProcess(args, -9, stdout=b""))
+    assert ocr_blocos.paginas_sem_texto(b"%PDF-comprimido") is None
 
 
 def test_cancelar_para_o_ocr_no_bloco_seguinte(app, admin, estado, fila_limpa):

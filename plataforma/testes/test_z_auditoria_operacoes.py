@@ -80,7 +80,8 @@ def test_texto_por_pagina_tem_teto_e_nao_corta_calado(monkeypatch, limite, valor
     assert e.value.codigo == "texto_extenso"
 
 
-@pytest.mark.parametrize("pdf", [lambda: _pdf_texto(400, OLA * 300), lambda: _pdf_texto(1, OLA * 20, formularios=4)], ids=["paginas", "formularios"])
+@pytest.mark.parametrize("pdf", [lambda: _pdf_texto(400, OLA * 300), lambda: _pdf_texto(1, OLA * 100_000),
+                                 lambda: _pdf_texto(1, OLA * 20, formularios=4)], ids=["paginas", "comandos", "formularios"])
 def test_texto_por_pagina_para_no_prazo(monkeypatch, pdf):
     dados = pdf()
     monkeypatch.setattr(ferramentas_pdf, "PRAZO_TEXTO_S", 0.3, raising=False)
