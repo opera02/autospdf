@@ -62,10 +62,11 @@ def chaves_ativas(c, usuario_id: uuid.UUID) -> int:
                          AND (expira_em IS NULL OR expira_em > now())""", (usuario_id,)).fetchone()["n"]
 
 
-def encerrar_acessos(c, usuario_id: uuid.UUID) -> None:
-    """Conta desativada ou com outra identidade: nada do que estava aberto continua valendo."""
+def encerrar_acessos(c, usuario_id: uuid.UUID) -> int:
+    """Conta desativada ou com outra identidade: encerra tudo e devolve quantos tokens SCIM foram revogados."""
     encerrar_sessoes(c, usuario_id)
     revogar_chaves(c, usuario_id)
+    return revogar_tokens_scim(c, usuario_id)
 
 
 def revogar_tokens_scim(c, usuario_id: uuid.UUID) -> int:

@@ -3089,7 +3089,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     @app.delete("/api/v1/usuarios/{usuario_id}/login-unico")
     def desligar_login_unico(usuario_id: str, p: Principal = Depends(admin_na_interface)):
         """Desfaz a ligação com o provedor (pessoa errada ligada, troca de provedor). O próximo login liga de novo pelo e-mail.
-        Encerra as sessões e revoga as chaves de API da conta: a pessoa errada pode ter aberto as duas."""
+        Encerra as sessões e revoga as chaves de API e os tokens SCIM da conta: a pessoa errada pode ter aberto todos eles."""
         with E().banco.conexao() as c:
             u = _conta_da_organizacao(c, p, usuario_id, "usuario.desligar_identidade")
             n = c.execute("DELETE FROM identidades_sso WHERE usuario_id = %s", (u["id"],)).rowcount
@@ -3122,6 +3122,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     def alterar_usuario(usuario_id: str, dados: AlteraUsuario, p: Principal = Depends(admin_na_interface)):
         with E().banco.conexao() as c:
             u = _conta_da_organizacao(c, p, usuario_id, "usuario.alterar")
+            tokens = 0
             if u["id"] == p.usuario_id and (dados.ativo is False or dados.papel == "usuario"):
                 raise ErroApi(409, "auto_rebaixamento", "Você não pode desativar nem rebaixar a própria conta.")
             if dados.nome is not None:
@@ -3135,8 +3136,9 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                                     scim_excluido_em = CASE WHEN %s THEN NULL ELSE scim_excluido_em END WHERE id = %s""",
                           (dados.ativo, dados.ativo, dados.ativo, u["id"]))
                 if not dados.ativo:
-                    contas.encerrar_acessos(c, u["id"])
-            tokens = contas.revogar_tokens_scim(c, u["id"]) if dados.ativo is False or dados.papel == "usuario" else 0
+                    tokens += contas.encerrar_acessos(c, u["id"])
+            if dados.papel == "usuario" and dados.ativo is not False:
+                tokens += contas.revogar_tokens_scim(c, u["id"])
             _audit(c, p, "usuario.alterar", "usuario", u["id"],
                    detalhe={k: v for k, v in dados.model_dump().items() if v is not None and k != "nome"} | ({"tokens_scim_revogados": tokens} if tokens else {}))
         return {"ok": True, "tokens_scim_revogados": tokens}

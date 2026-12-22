@@ -119,3 +119,19 @@ def test_token_scim_termina_com_a_administracao_de_quem_o_criou(app, admin, esta
     assert scim.get("/Users").status_code == 200   # o token de quem continua na administração segue valendo
     reg = estado.banco.um("SELECT detalhe FROM auditoria WHERE acao = 'usuario.alterar' ORDER BY id DESC LIMIT 1")
     assert reg["detalhe"]["tokens_scim_revogados"] == 1
+
+
+def test_token_scim_termina_quando_a_identidade_sso_e_desligada(app, admin, estado, scim):  # noqa: F811
+    chefe = _conta(app, admin, "chefia-sso", papel="admin")
+    with estado.banco.conexao() as c:
+        c.execute("""INSERT INTO identidades_sso (usuario_id, protocolo, emissor, sujeito)
+                     VALUES (%s, 'oidc', 'https://provedor.teste', %s)""", (chefe.id, "sub-" + str(chefe.id)))
+    r = chefe.post("/api/v1/scim/tokens", json={"descricao": "Provedor da identidade comprometida"})
+    assert r.status_code == 201, r.text
+    comprometido = ClienteSCIM(app, r.json()["token"])
+    assert comprometido.get("/Users").status_code == 200 and scim.get("/Users").status_code == 200
+
+    r = admin.delete(f"/api/v1/usuarios/{chefe.id}/login-unico")
+    assert r.status_code == 200 and r.json() == {"removidas": 1}, r.text
+    assert comprometido.get("/Users").status_code == 401
+    assert scim.get("/Users").status_code == 200   # o token criado por outra conta continua valendo
