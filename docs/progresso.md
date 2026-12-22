@@ -25,11 +25,11 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 | 4 | "Verificar tarjas" (PdfCraft) na mesma tela, em 4 cenários | **validado** | `test_05a…test_05f`, `test_verificador_http.py`, `test_interpretacao_pdfcraft.py`; no Docker pelo serviço `verificador` isolado |
 | 5 | Bruno (outra equipe) sem acesso por URL direta, API, MCP ou miniatura; compartilhar, ler, revogar e repetir | **validado** | `test_06…`, `test_seguranca.py::test_mesmas_permissoes_web_api_mcp`; no Docker (2 rodadas) |
 | 6 | Arquivo inválido gera erro legível e remove temporários | **validado** | `test_07…`; no Docker (`formato_invalido`) |
-| — | Portabilidade em servidor Linux nativo (sem Docker Desktop) | **validado** | Provas completas em `6acc85a` e em `e2e97af`, atrás de um nginx (seção 3.20), informadas pela sessão do servidor; o OCR de 400 páginas passou em `7ddfa24` (seção 3.21) |
+| — | Portabilidade em servidor Linux nativo (sem Docker Desktop) | **validado** | Provas completas em `6acc85a`, `e2e97af` (seção 3.20) e `4649b5a`, esta com o OCR de 400 páginas (seção 3.21), atrás de um nginx, informadas pela sessão do servidor |
 
 ## 3. Última verificação
 
-- **OCR de páginas com borda escura e aviso das páginas sem texto** (seção 3.21), em 2026-12-22 15:42–16:00 UTC: suíte completa **1.556 passed, 0 failed, 16 skipped** (`pytest-20261222T154238Z-*`), contando 3 testes repetidos depois de acertar a configuração do contêiner de teste, e OCR de verdade nas imagens novas do núcleo e da plataforma.
+- **OCR de páginas com borda escura e aviso das páginas sem texto** (seção 3.21), em 2026-12-22: no servidor, em `4649b5a`, **20/20**, **79/79**, **13/13** e 400 páginas em 380 s; aqui, 15:42–16:00 UTC, suíte completa **1.556 passed, 0 failed, 16 skipped** (`pytest-20261222T154238Z-*`), contando 3 testes repetidos depois de acertar a configuração do contêiner de teste, e OCR de verdade nas imagens novas do núcleo e da plataforma.
 - **Macro de OpenDocument com o nome disfarçado** (PR 10, seção 3.20), em 2026-12-22 14:20–14:31 UTC: suíte completa **1.548 passed, 0 failed, 16 skipped, 1 xfailed** (`pytest-20261222T142021Z-*`). Depois dela mudou só uma frase do guia sobre o token A3, e os testes do guia, de procedência e do Office antigo foram repetidos (82 passed).
 - **OCR de arquivos grandes em blocos** (seção 3.21), em 2026-12-22: suíte completa **1.545 passed, 0 failed, 16 skipped, 1 xfailed** e OCR de verdade em contêiner limitado a 1,3 GB, onde 130 páginas derrubavam o núcleo e agora terminam.
 - **Primeira instalação num servidor Linux** (seção 3.20), em 2026-12-22: no servidor, em `6acc85a`, **20/20**, **78/78** e **13/13**; aqui, com as correções, suíte completa **1.523 passed, 0 failed, 16 skipped, 1 xfailed**.
@@ -192,7 +192,8 @@ Achado no uso real do servidor: um PDF digitalizado de 400 páginas derrubou o n
 - **No arquivo do servidor** (informado pela sessão dele): sem a opção, 20 de 23 páginas certas; com ela, 23 de 23.
 - **O aviso não prende a fila:** a leitura que procura as páginas sem texto usa os limites e o prazo que já valiam nas outras. Um PDF montado de propósito, de poucos KB, a prendia por mais de um minuto.
 - **Suíte completa:** em 2026-12-22 15:42–15:53 UTC, no Windows 11 com Python 3.12.10 e o núcleo em contêiner (a imagem nova, com OCR de verdade): 1.553 passaram, 3 falharam e 16 foram pulados, em 2 partes paralelas mais o fluxo principal sozinho (`pytest-20261222T154238Z-*`). As 3 falhas eram do contêiner de teste, que subiu sem a `SPRING_APPLICATION_JSON` do `compose.yaml` (vinculação de conta desligada e autoridade de tempo liberada). Com a configuração certa, passaram: a da licença na imagem nova e no núcleo local, as duas do carimbo de tempo no núcleo local (`pytest-20261222T154238Z-repetidos`). Total: **1.556 passed, 0 failed, 16 skipped**. O teste de OCR que ficava em `xfail` sem o Tesseract agora roda.
-- **Falta:** repetir no servidor, com as duas imagens recompiladas, os três verificadores, a checagem de 23 páginas algumas vezes e as 400 páginas.
+- **No servidor**, em `4649b5a`, com o núcleo em 3 GB (números informados pela sessão do servidor): implantação **20/20**, funções **79/79**, isolamento **13/13**; a checagem de 23 páginas passou nas 5 rodadas; as 400 páginas terminaram em 380 s, todas com texto e no lugar certo, sem reinício. O aviso apontou a folha em branco certa num PDF de 5 páginas e num de 46. A instalação definitiva foi atualizada depois, com a autorização do usuário.
+- **Pico de memória de 2,09 GB no servidor** (na rodada anterior, 829 MB): não vem da correção. Aqui, em núcleos recém-criados e com o mesmo arquivo, três blocos de OCR chegaram a 678 MB com o método antigo e a 704 MB com o Sauvola. Quem sobe é o "Efeito de digitalização", que a checagem de 23 páginas usa para fabricar o arquivo dela: sozinho, 1,9 GB.
 
 ### 3.20 Primeira instalação num servidor Linux (2026-12-22)
 
@@ -504,9 +505,9 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 | [`lacunas.md`](lacunas.md) | O que o Stirling e o PdfCraft têm e falta aqui, com o motivo |
 | [`instalacao.md`](instalacao.md), [`../README.md`](../README.md) | Backup/restauração, token A3 no servidor (4.3.6), Nextcloud (com a instância de teste), Google Drive e Microsoft, assistente de IA, certificados, pedidos de assinatura, carimbo de tempo, papéis, envio pelo celular, políticas obrigatórias, limites, retenção, primeiro acesso, S3, vários servidores, observabilidade (4.12), organizações e residência dos dados (4.13) e instalação sem internet (seção 2) documentados |
 
-## 4. Pendências, em ordem (o primeiro teste pendente é o 1)
+## 4. Pendências, em ordem (o primeiro teste pendente é o 2)
 
-1. **Servidor Linux nativo:** passou em `6acc85a` e em `e2e97af` (seção 3.20). Em `7ddfa24`, as 400 páginas digitalizadas passaram, e as funções ficaram em 78 de 79. Falta repetir o bloco abaixo com a correção da ADR 78 (seção 3.21), recompilando as duas imagens:
+1. ~~Servidor Linux nativo~~: passou em `6acc85a` e em `e2e97af` (seção 3.20). Em `4649b5a`, passou em tudo: 20/20, 79/79, 13/13 e o OCR de 400 páginas (seção 3.21). A cada atualização, repita:
    ```sh
    ./scripts/obter-upstream.sh && ./scripts/gerar-segredos.sh && cp .env.example .env
    docker compose up -d --build && docker compose ps
