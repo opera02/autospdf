@@ -190,6 +190,83 @@ def test_chave_sem_permissao_de_escrita_nao_abre_envio(app_partes, ana):
     assert TestClient(app_partes).post("/api/v1/envios", headers=h, json={"nome": "a.pdf", "tamanho": 100}).status_code == 403
 
 
+# ---------------------------------------------------------------------- acesso encerrado antes de o arquivo entrar (ADR 81)
+def _no_meio(monkeypatch, e, momento: str, acao) -> None:
+    """Roda `acao` uma vez: com a montagem ainda na fila, ou com o arquivo já montado e ainda não gravado como documento."""
+    feito = []
+
+    def uma_vez():
+        if not feito:
+            feito.append(1)
+            acao()
+
+    if momento == "na fila":
+        submit = e.montador.submit
+        monkeypatch.setattr(e.montador, "submit", lambda *a: (uma_vez(), submit(*a))[1])
+    else:
+        contar = pdf_util.contar_paginas
+        monkeypatch.setattr(pdf_util, "contar_paginas", lambda dados: (uma_vez(), contar(dados))[1])
+
+
+def _fim_do_envio(e, envio: dict) -> dict:
+    fim = time.monotonic() + 60
+    while time.monotonic() < fim:
+        reg = e.banco.um("SELECT estado, erro_codigo FROM envios WHERE id::text = %s", (envio["id"],))
+        if reg["estado"] != "montando":
+            return reg
+        time.sleep(0.1)
+    pytest.fail("a montagem não terminou")
+
+
+@pytest.mark.parametrize("momento", ["na fila", "montado"])
+@pytest.mark.parametrize("encerrar", ["chave revogada", "chave vencida", "conta desativada"])
+def test_acesso_encerrado_durante_a_montagem_nao_grava_o_arquivo(app_partes, chefe, ana, grande, e, monkeypatch, encerrar, momento):
+    kid, h = _chave(ana, "arquivos:escrever")
+    api = TestClient(app_partes, headers=h)
+    antes = _objetos(e)
+    envio = _mandar_tudo(api, grande)
+
+    def acao():
+        if encerrar == "chave vencida":
+            e.banco.executar("UPDATE chaves_api SET expira_em = now() - interval '1 second' WHERE id::text = %s", (kid,))
+            return
+        r = ana.delete(f"/api/v1/chaves-api/{kid}") if encerrar == "chave revogada" else chefe.patch(f"/api/v1/usuarios/{ana.id}", json={"ativo": False})
+        assert r.status_code == 200, r.text
+
+    _no_meio(monkeypatch, e, momento, acao)
+    api.post(f"/api/v1/envios/{envio['id']}/concluir", json={})
+    assert _fim_do_envio(e, envio) == {"estado": "falhou", "erro_codigo": "acesso_revogado"}
+    assert e.banco.um("SELECT count(*) AS n FROM documentos WHERE dono_id::text = %s", (ana.id,))["n"] == 0
+    assert _objetos(e) == antes   # nem o arquivo montado nem as partes ficam
+
+
+def test_quem_deixou_de_ser_editor_durante_a_montagem_nao_grava_versao(app_partes, chefe, ana, grande, e, monkeypatch):
+    bia = _conta(app_partes, chefe, "bia")
+    doc = bia.enviar("Peça.pdf", sinteticos.peticao()).json()
+    r = bia.post(f"/api/v1/arquivos/{doc['id']}/compartilhamentos", json={"tipo": "usuario", "alvo_id": ana.id, "papel": "editor", "confirmar_sem_verificacao": True})
+    assert r.status_code == 201, r.text
+    envio = _mandar_tudo(ana, grande, documento_id=doc["id"])
+    _no_meio(monkeypatch, e, "montado", lambda: bia.delete(f"/api/v1/compartilhamentos/{r.json()['id']}").raise_for_status())
+    ana.post(f"/api/v1/envios/{envio['id']}/concluir", json={})
+    assert _fim_do_envio(e, envio) == {"estado": "falhou", "erro_codigo": "nao_encontrado"}
+    assert len(bia.get(f"/api/v1/arquivos/{doc['id']}").json()["versoes"]) == 1
+
+
+def test_sair_da_conta_nao_interrompe_o_envio(ana, grande, e, monkeypatch):
+    envio = _mandar_tudo(ana, grande)
+    _no_meio(monkeypatch, e, "na fila", lambda: ana.delete("/api/v1/sessao").raise_for_status())
+    ana.post(f"/api/v1/envios/{envio['id']}/concluir", json={})
+    assert _fim_do_envio(e, envio)["estado"] == "concluido"   # como na fila de operações: sair não cancela o que foi pedido
+
+
+def test_envio_por_chave_fica_na_auditoria_com_a_chave(app_partes, ana, grande, e):
+    kid, h = _chave(ana, "arquivos:escrever")
+    api = TestClient(app_partes, headers=h)
+    doc = _concluir(api, _mandar_tudo(api, grande))["resultado"]
+    reg = e.banco.um("SELECT canal, ator_tipo, detalhe FROM auditoria WHERE acao = 'documento.enviar' AND objeto_id = %s", (doc["id"],))
+    assert (reg["canal"], reg["ator_tipo"], reg["detalhe"]["chave"]) == ("api", "chave_api", kid)
+
+
 # ---------------------------------------------------------------------- limite por pessoa, cota e limpeza
 def test_limite_de_envios_abertos_por_pessoa(ana, grande, e):
     abertos = [_abrir(ana, grande) for _ in range(envios.MAX_ABERTOS)]

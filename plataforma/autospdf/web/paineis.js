@@ -3,12 +3,16 @@
 
 import { api, app, avisar, baixarComo, baixarResultado, botao, resultadoDisponivel, confirmarExplicito, copiar, el, esqueleto, abrirMenu, estado, nomeOperacao, plural, quando, resumoLote, resumoTrabalho as resumoResultado, ROTULO_VERIF, SITUACAO, tamanho, vazio } from "./base.js";
 import { icone } from "./icones.js";
+import { instrucoesApi } from "./ajuda_api.js";
 
 const subpagina = { atividade: "trabalhos", conta: "perfil", admin: "usuarios" };
+/** A página aberta em cada seção; com `novas`, abre as que estavam abertas antes de recarregar. */
+app.subpaginas = (novas) => Object.assign(subpagina, novas);
 let temporizador = null;
 
 function navegacao(painel, titulo, itens, secao, aoEscolher, rodape) {
   painel.replaceChildren();
+  if (!itens.some(([id]) => id === subpagina[secao])) subpagina[secao] = itens[0][0]; // esta conta não tem, ou não tem mais, essa página
   const nav = el("nav", { class: "lista-nav", "aria-label": titulo });
   for (const [id, rotulo, ic] of itens) {
     const ativo = subpagina[secao] === id;
@@ -527,8 +531,8 @@ async function paginaChaves(barra, conteudo) {
       listar();
     } catch (e) { erro.textContent = e.message; }
   });
-  pagina(conteudo, cartao("Nova chave", el("p", { class: "ajuda", texto: "Chaves permitem que outros sistemas usem a API e o MCP em seu nome, com as permissões escolhidas. A chave só é exibida uma vez." }), form, criada),
-    cartao("Suas chaves", lista));
+  pagina(conteudo, cartao("Nova chave", el("p", { class: "ajuda", texto: "Chaves permitem que outros sistemas usem a API e o MCP em seu nome, com as permissões escolhidas. A chave só é exibida uma vez. As instruções estão em “Como usar”, no fim da página." }), form, criada),
+    cartao("Suas chaves", lista), instrucoesApi({ cartao, tabela }));
   listar();
 }
 
@@ -565,7 +569,6 @@ app.secaoAdmin = (painel, barra, conteudo) => {
     ["acesso", "Login único e SCIM", "chave"], ["uso", "Uso", "grafico"], ["organizacoes", "Organizações", "painel"], ["politicas", "Políticas", "escudo"],
     ["auditoria", "Auditoria", "escudo-check"], ["servidores", "Servidores", "servidor"], ["token", "Token A3", "certificado"], ["configuracoes", "Configurações", "engrenagem"]]
     .filter(([id]) => instalacao || !SO_INSTALACAO.has(id));
-  if (!itens.some(([id]) => id === subpagina.admin)) subpagina.admin = "usuarios";
   navegacao(painel, instalacao ? "Administração" : `Administração: ${estado.eu.organizacao.nome}`, itens, "admin", redesenhar);
   ({ usuarios: paginaUsuarios, equipes: paginaEquipes, acesso: paginaAcesso, uso: paginaUso, organizacoes: paginaOrganizacoes, politicas: paginaPoliticas,
     auditoria: paginaAuditoria, servidores: paginaServidores, token: paginaToken, configuracoes: paginaConfiguracoes })[subpagina.admin](barra, conteudo);

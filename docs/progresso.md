@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-22 (PDFs de centenas de MB, seção 3.22).
+Última atualização: 2026-12-22 (página mantida ao recarregar, instruções da API e PRs 11 a 13, seção 3.23).
 
 ## 1. Revisões fixadas
 
@@ -29,6 +29,7 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 
 ## 3. Última verificação
 
+- **Página mantida ao recarregar, instruções da API e PRs 11 a 13** (seção 3.23), em 2026-12-22 20:43–20:56 UTC: suíte completa **1.636 passed, 0 failed, 17 skipped, 1 xfailed** (`pytest-20261222T204317Z-*`).
 - **PDFs de centenas de MB** (seção 3.22), em 2026-12-22: `verificar_arquivo_grande.py` **ok** com 302 MB, com os contêineres no limite calculado, e com 600 MB só no envio, nas páginas e no download; suíte completa **1.609 passed, 1 failed, 16 skipped, 1 xfailed**, e o que falhou passou contra a imagem do núcleo (`pytest-20261222T193339Z-*`).
 - **OCR de páginas com borda escura e aviso das páginas sem texto** (seção 3.21), em 2026-12-22: no servidor, em `4649b5a`, **20/20**, **79/79**, **13/13** e 400 páginas em 380 s; aqui, 15:42–16:00 UTC, suíte completa **1.556 passed, 0 failed, 16 skipped** (`pytest-20261222T154238Z-*`), contando 3 testes repetidos depois de acertar a configuração do contêiner de teste, e OCR de verdade nas imagens novas do núcleo e da plataforma.
 - **Macro de OpenDocument com o nome disfarçado** (PR 10, seção 3.20), em 2026-12-22 14:20–14:31 UTC: suíte completa **1.548 passed, 0 failed, 16 skipped, 1 xfailed** (`pytest-20261222T142021Z-*`). Depois dela mudou só uma frase do guia sobre o token A3, e os testes do guia, de procedência e do Office antigo foram repetidos (82 passed).
@@ -168,6 +169,16 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado no Docker:** no SVG, o núcleo desenha as letras como traços. O texto aparece, mas a busca e a tarja por termo não o encontram até passar pelo OCR. Agora a tela avisa, e o verificador confere pelo OCR ([`verificacao-funcoes-20261220T184328Z.json`](../relatorios/testes/verificacao-funcoes-20261220T184328Z.json), antes do ajuste).
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
+
+### 3.23 Página mantida ao recarregar, instruções da API e PRs 11 a 13 (2026-12-22)
+
+- **F5 mantém a página:** a tela voltava ao início porque a posição só existia na memória. Agora voltam a seção, a página do menu, a pasta, a seleção, a ferramenta e o PDF aberto, com página e zoom. Fica no `sessionStorage`, só daquela aba e daquela conta, e some ao sair. Nomes são sigilosos: vão só identificadores, e da pasta um resumo de 32 bits. O texto da busca e o que foi preenchido numa ferramenta não voltam. Conferido no computador e em 375 px.
+- **“Como usar” em Conta → Chaves de API** ([`ajuda_api.js`](../plataforma/autospdf/web/ajuda_api.js)): do primeiro pedido ao resultado com curl, o mesmo em Python, a configuração do MCP e o que fazer em cada erro, com o endereço da própria instalação. Os exemplos foram executados com curl e Python contra a plataforma com OCR de verdade, e [`test_ajuda_api.py`](../plataforma/testes/test_ajuda_api.py) executa todos como estão escritos.
+- **PRs 11 e 12** (ADR 80): os dois problemas existiam, e as correções são próprias. As propostas interromperiam um OCR legítimo a partir de 650 a 2.300 páginas, conforme a máquina, e protegeriam da falta de memória só o OCR.
+- **PR 13** (ADR 81): um envio grande ainda na fila de montagem gravava o arquivo mesmo depois de a chave ou a conta ser encerrada. Reproduzido em seis casos, corrigido com a regra que a fila de operações já usava.
+- **ICP-Brasil:** estudo em [`viabilidade-icp-brasil.md`](viabilidade-icp-brasil.md). Nada implementado.
+- **Suíte completa**, 20:43–20:56 UTC, com o núcleo local: **1.636 passed, 0 failed, 17 skipped, 1 xfailed** (`pytest-20261222T204317Z-*`). Os pulados dependem de serviços de teste desligados (Nextcloud, Keycloak, MinIO, token) ou da imagem do núcleo.
+- **Falta:** a imagem do Docker não foi recompilada com estas mudanças.
 
 ### 3.22 PDFs de centenas de MB (2026-12-22)
 

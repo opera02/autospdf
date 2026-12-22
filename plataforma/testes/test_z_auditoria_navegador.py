@@ -1,9 +1,11 @@
-"""Auditoria do front-end: sessão expirada não deixa o conteúdo de uma conta para a próxima na mesma aba.
+"""Auditoria do front-end: sessão expirada não deixa o conteúdo de uma conta para a próxima na mesma aba, e o F5 mantém a
+pessoa onde estava sem gravar nomes no navegador.
 
 Executa app.js e base.js de verdade no Node, com um DOM mínimo simulado; os demais módulos viram cascas vazias."""
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -12,7 +14,7 @@ import pytest
 
 WEB = Path(__file__).resolve().parents[1] / "autospdf" / "web"
 
-ROTEIRO = r"""
+PREPARO = r"""
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 
@@ -44,7 +46,10 @@ function elemento() {
 }
 const $ = (s) => { if (!elementos.has(s)) elementos.set(s, elemento()); return elementos.get(s); };
 let recargas = 0;
-globalThis.window = {};
+const naJanela = {};
+globalThis.window = { addEventListener(tipo, f) { naJanela[tipo] = f; } };
+const guardado = new Map(JSON.parse(process.argv[2] || "[]"));
+globalThis.sessionStorage = { getItem: (k) => guardado.get(k) ?? null, setItem: (k, v) => guardado.set(k, v), removeItem: (k) => guardado.delete(k) };
 globalThis.document = { documentElement: elemento(), body: elemento(), cookie: "", querySelector: $,
   querySelectorAll: (s) => (s === "dialog[open]" ? dialogos : []), createElement: elemento, addEventListener() {}, removeEventListener() {} };
 globalThis.location = { reload: () => { recargas++; } };
@@ -56,16 +61,26 @@ let conta = { id: "ana", nome: "Ana", papel: "membro" };
 let expirada = false;
 globalThis.fetch = async (caminho, opcoes) => {
   if (caminho === "/api/v1/sessao") expirada = false;
-  const corpo = caminho === "/api/v1/eu" ? { ...conta } : caminho === "/api/v1/operacoes" ? { operacoes: [] } : {};
+  const corpo = caminho === "/api/v1/eu" ? { ...conta } : caminho === "/api/v1/operacoes" ? { operacoes: [] }
+    : caminho === "/api/v1/arquivos/resumo" ? { meus: 3, compartilhados: 1, pastas: [{ pasta: "/Outra" }, { pasta: "/Cliente Sigiloso" }],
+      donos: [{ id: "bia", nome: "Bia Sigilosa" }] } : {};
   return expirada ? { ok: false, status: 401, json: async () => ({ erro: { mensagem: "Sessão expirada." } }) }
     : { ok: true, status: 200, json: async () => corpo };
 };
 
-const { app, api } = await import(new URL("base.js", web));
-let cargas = 0;
-Object.assign(app, { detectarIA: async () => {}, carregarArquivos: async () => { cargas++; }, painelFerramentas() {},
-  painelBiblioteca() {}, desenharBarra() {}, desenharVista() {}, vistaExterna: () => false });
+const { app, api, estado } = await import(new URL("base.js", web));
+let cargas = 0, naCarga = null, subpaginas = { conta: "perfil" }, leitura = null;
+const desenhadas = [];
+Object.assign(app, { detectarIA: async () => {}, painelFerramentas() { desenhadas.push("ferramentas"); }, painelBiblioteca() { desenhadas.push("biblioteca"); },
+  secaoConta() { desenhadas.push("conta:" + subpaginas.conta); }, secaoAdmin() { desenhadas.push("admin"); },
+  carregarArquivos: async () => { cargas++; naCarga = { escopo: estado.escopo, pasta: estado.pasta, dono: estado.dono, selecao: estado.selecao.map((s) => s.documento_id), ativo: estado.ativo }; },
+  subpaginas: (novas) => { if (novas) subpaginas = novas; return subpaginas; }, leitura: (nova) => { if (nova) leitura = nova; return leitura; },
+  listarPastas: () => estado.resumo.pastas.map((x) => x.pasta), desenharBarra() {}, desenharVista() {}, vistaExterna: () => false });
 const esperar = () => new Promise((r) => setTimeout(r, 20));
+const guardada = () => guardado.get("autospdf.posicao");
+"""
+
+ROTEIRO = PREPARO + r"""
 await import(new URL("app.js", web));
 await esperar();
 assert.equal($("#app").hidden, false, "a primeira conta entra direto");
@@ -97,14 +112,80 @@ await entrar();
 assert.equal(recargas, 1, "outra conta na mesma aba precisa recarregar a página");
 assert.equal($("#app").hidden, true, "o estado da conta anterior não pode ser mostrado");
 assert.equal(cargas, antes);
+naJanela.pagehide();
+assert.equal(guardada(), undefined, "a posição de Ana não pode ser gravada como se fosse de Bia");
+process.exit(0);
+"""
+
+# Primeira carga: a pessoa anda pela tela e aperta F5. O que foi gravado sai na última linha e entra na segunda carga.
+ANTES_DO_F5 = PREPARO + r"""
+await import(new URL("app.js", web));
+await esperar();
+app.ir("arquivos");
+Object.assign(estado, { pasta: "/Cliente Sigiloso", vista: "visualizador", ativo: "doc-2", filtroNome: "peticao sigilosa",
+  selecao: [{ documento_id: "doc-1", nome: "contrato-sigiloso.pdf" }, { documento_id: "doc-2", nome: "b.pdf" }] });
+subpaginas = { conta: "chaves" }; leitura = { pagina: 7, zoom: 1.5 };
+$("#app").dataset.area = "bancada";
+naJanela.pagehide();
+assert.ok(guardada(), "nada foi gravado antes de recarregar");
+assert.doesNotMatch(guardada(), /sigilos/i, "nome de arquivo, pasta ou busca gravado no navegador");
+console.log(JSON.stringify([...guardado]));
+process.exit(0);
+"""
+
+DEPOIS_DO_F5 = PREPARO + r"""
+await import(new URL("app.js", web));
+await esperar();
+assert.deepEqual(naCarga, { escopo: "meus", pasta: "/Cliente Sigiloso", dono: null, selecao: ["doc-1", "doc-2"], ativo: "doc-2" });
+assert.equal(estado.secao, "arquivos");
+assert.equal(estado.vista, "visualizador");
+assert.deepEqual(leitura, { pagina: 7, zoom: 1.5 });
+assert.equal(subpaginas.conta, "chaves");
+assert.equal($("#app").dataset.area, "bancada");
+assert.equal(desenhadas.at(-1), "biblioteca");
+await app.sair();
+assert.equal(recargas, 1);
+naJanela.pagehide();
+assert.equal(guardada(), undefined, "quem sai não deixa a posição para trás");
+process.exit(0);
+"""
+
+NAO_RESTAURA = PREPARO + r"""
+await import(new URL("app.js", web));
+await esperar();
+assert.equal(estado.secao, "ferramentas");
+assert.deepEqual(naCarga, { escopo: "todos", pasta: null, dono: null, selecao: [], ativo: null });
+assert.equal(desenhadas.at(-1), "ferramentas");
 process.exit(0);
 """
 
 
-def test_sessao_expirada_nao_passa_estado_para_outra_conta():
+def _node(roteiro: str, guardado: str = "[]") -> str:
     node = shutil.which("node")
     if not node:
         pytest.skip("Node não encontrado")
-    r = subprocess.run([node, "--input-type=module", "-e", ROTEIRO, WEB.as_uri() + "/"],
+    r = subprocess.run([node, "--input-type=module", "-e", roteiro, WEB.as_uri() + "/", guardado],
                        capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def test_sessao_expirada_nao_passa_estado_para_outra_conta():
+    _node(ROTEIRO)
+
+
+def test_f5_mantem_a_pagina_sem_gravar_nomes():
+    _node(DEPOIS_DO_F5, _node(ANTES_DO_F5))
+
+
+@pytest.mark.parametrize("posicao", [
+    {"conta": "bia", "secao": "arquivos", "selecao": ["doc-1"], "ativo": "doc-1"},      # a conta anterior nesta aba
+    {"conta": "ana", "secao": "admin"},                                                  # deixou de ser administradora
+    {"conta": "ana", "secao": "que-nao-existe", "selecao": "x"},                         # gravada por outra versão
+])
+def test_f5_nao_restaura_o_que_nao_vale_mais(posicao):
+    _node(NAO_RESTAURA, json.dumps([["autospdf.posicao", json.dumps(posicao)]]))
+
+
+def test_posicao_ilegivel_nao_impede_a_entrada():
+    _node(NAO_RESTAURA, json.dumps([["autospdf.posicao", "{quebrado"]]))

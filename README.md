@@ -81,7 +81,7 @@ não abra uma issue pública.
 
 ## O que o projeto não promete
 
-- **Validade jurídica.** A plataforma assina e confere a integridade, mas não garante validade jurídica nem a confiança na cadeia ICP-Brasil.
+- **Validade jurídica.** A plataforma assina e confere a integridade, mas não garante validade jurídica nem a confiança na cadeia ICP-Brasil ([estudo de viabilidade](docs/viabilidade-icp-brasil.md)).
 - **Conformidade com a LGPD.** Ela depende de como o escritório usa e administra o sistema.
 - **Tarja infalível.** A verificação reduz o risco, mas não substitui a conferência humana.
 - **Paridade total com os planos pagos do Stirling-PDF.** De 105 itens acompanhados, 94 estão validados por teste, 10 parciais e 1 fora do

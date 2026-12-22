@@ -769,6 +769,17 @@ div.area-campo { pointer-events: none; }
 .segredo code { display: block; padding: 0.375rem 0.5rem; border-radius: var(--radius-sm); background: var(--c-surface-raised); font-size: var(--font-size-sm); overflow-wrap: anywhere; user-select: all; }
 .segredo .botao { align-self: flex-start; }
 .acoes-gaveta { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.bloco-codigo { display: flex; align-items: flex-start; margin: 0.375rem 0; border: 1px solid var(--c-border); border-radius: var(--radius-md); background: var(--c-surface-raised); }
+.bloco-codigo pre { flex: 1; min-width: 0; margin: 0; padding: 0.625rem 0.75rem; overflow-x: auto; font-size: var(--font-size-sm); line-height: 1.5; }
+.bloco-codigo > .botao { flex: none; margin: 0.25rem; }
+.passos-ajuda { margin: 0.75rem 0; padding-left: 1.5rem; display: flex; flex-direction: column; gap: 1rem; }
+.passos-ajuda h3, .passos-ajuda p, .dobra-corpo > p { margin: 0 0 0.25rem; font-size: var(--font-size-md); }
+.dobra { border-top: 1px solid var(--c-border); }
+.dobra > summary { display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 0; cursor: pointer; font-weight: var(--font-weight-semibold); list-style: none; }
+.dobra > summary::-webkit-details-marker { display: none; }
+.dobra > summary > .icone { transition: transform var(--motion-fast); }
+.dobra[open] > summary > .icone { transform: rotate(180deg); }
+.dobra-corpo { padding-bottom: 0.75rem; }
 .metadados .lista-dados dt { white-space: nowrap; }
 
 /* ================================================================ páginas de configuração */

@@ -105,14 +105,18 @@ def test_termo_longo_de_tarja_e_recusado_e_nao_ignorado():
     assert catalogo.validar_parametros(op, {"termos": "Maria\n" + "x" * 4096})
 
 
-def test_conferencia_da_divisao_diz_que_o_texto_e_extenso(monkeypatch):
+def test_texto_extenso_demais_para_conferir_nao_descarta_o_resultado(monkeypatch):
+    """Páginas trocadas descartam o resultado. Não ter dado para conferir vira aviso na tela."""
+    from autospdf import cabecalhos
+
     def extenso(*a, **k):
         raise ferramentas_pdf.ErroPdf("texto_extenso", "O texto deste PDF é extenso demais.")
 
     monkeypatch.setattr(ferramentas_pdf, "texto_por_pagina", extenso)
-    with pytest.raises(ferramentas_pdf.ErroPdf) as e:
-        trabalhos._conferir_partes(b"", [b""], [(1, 1)])
-    assert e.value.codigo == "texto_extenso"
+    monkeypatch.setattr(cabecalhos, "texto_por_pagina", extenso)
+    for conferencia in (trabalhos._conferir_partes(b"", [b""], [(1, 1)]), cabecalhos.conferir(b"", b"", {}), trabalhos.conferir_ordem([b""], b"")):
+        assert conferencia["estado"] == "nao_verificada"
+    assert trabalhos._conferir_bates(b"", b"", ["1"]) is False
 
 
 def test_imagens_por_pagina_dividem_um_prazo_so(estado, monkeypatch):

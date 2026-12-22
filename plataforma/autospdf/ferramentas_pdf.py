@@ -16,6 +16,7 @@ from itertools import accumulate
 from typing import Any
 
 from pypdf import PdfReader, PdfWriter
+from pypdf.errors import LimitReachedError
 from pypdf.generic import ArrayObject, FloatObject, NullObject, NumberObject, StreamObject
 
 from . import pdf_util
@@ -27,7 +28,7 @@ MAX_PAGINAS_COMPARACAO = 2000
 MAX_CUSTO_PAREAMENTO = 20_000_000
 MAX_CUSTO_PAR = 20_000_000
 MAX_CUSTO_COMPARACAO = 500_000_000
-# Leitura do texto (o pypdf interpreta perto de 0,5 MB de conteúdo por segundo; várias páginas podem dividir um fluxo grande).
+# Leitura do texto (o pypdf interpreta de 0,5 a 2 MB de conteúdo por segundo; várias páginas podem dividir um fluxo grande).
 MAX_PAGINAS_TEXTO = 20_000
 MAX_CARACTERES_TEXTO = 100_000_000
 MAX_CONTEUDO_PAGINA = 50 * 1024 * 1024
@@ -225,32 +226,49 @@ def marcadores(dados: bytes) -> list[dict]:
         raise ErroPdf("pdf_ilegivel", "Não foi possível ler os marcadores do PDF.") from None
 
 
-def _bytes_de_conteudo(pagina, teto: int) -> int:
-    """Tamanho do conteúdo da página já descomprimido; para de somar quando passa do teto."""
+def _conteudos(pagina) -> list:
     conteudo = pagina.get("/Contents")
     conteudo = conteudo.get_object() if conteudo is not None else None
+    partes = [x.get_object() for x in (conteudo if isinstance(conteudo, ArrayObject) else [conteudo]) if x is not None]
+    return [x for x in partes if isinstance(x, StreamObject)]
+
+
+def _bytes_de_conteudo(partes: list, teto: int) -> int:
+    """Tamanho do conteúdo da página já descomprimido; para de somar quando passa do teto."""
     total = 0
-    for parte in conteudo if isinstance(conteudo, ArrayObject) else [conteudo]:
-        parte = parte.get_object() if parte is not None else None
-        if isinstance(parte, StreamObject):
-            total += len(parte.get_data())
+    for parte in partes:
+        total += len(parte.get_data())
         if total > teto:
             break
     return total
 
 
-def _usa_formulario(pagina) -> bool:
-    try:
-        xobjetos = pagina["/Resources"].get_object()["/XObject"].get_object()
-        return any(x.get_object().get("/Subtype") == "/Form" for x in xobjetos.values())
-    except (KeyError, AttributeError, TypeError):
-        return False
+def _largar(fluxos: list) -> None:
+    """O pypdf guarda no objeto o que descomprimiu. Somadas, as páginas de um PDF de poucos KB enchiam a memória."""
+    for f in fluxos:
+        if getattr(f, "decoded_self", None) is not None:
+            f.decoded_self = None
+
+
+def _formularios(pagina) -> list:
+    """Os desenhos (Form XObject) que a página pode chamar, também os que estão dentro de outros. Cada um uma vez."""
+    achados, abrir = {}, [pagina]
+    while abrir:
+        try:
+            xobjetos = [x.get_object() for x in abrir.pop()["/Resources"].get_object()["/XObject"].get_object().values()]
+        except (KeyError, AttributeError, TypeError):
+            continue
+        for x in xobjetos:
+            if isinstance(x, StreamObject) and x.get("/Subtype") == "/Form" and id(x) not in achados:
+                achados[id(x)] = x
+                abrir.append(x)
+    return list(achados.values())
 
 
 def texto_por_pagina(dados: bytes, *, max_paginas: int | None = None, max_caracteres: int | None = None, max_conteudo_pagina: int | None = None,
-                     max_conteudo: int | None = None, prazo_s: float | None = None) -> list[str]:
+                     max_conteudo: int | None = None, prazo_s: float | None = None, estrita: bool = False) -> list[str]:
     """Texto de cada página. Passar de um limite é erro (`texto_extenso`), nunca texto pela metade; sem indicação, valem os
-    limites do módulo."""
+    limites do módulo. A página que o leitor não entende sai vazia, ou é erro na leitura `estrita`."""
     max_paginas = max_paginas or MAX_PAGINAS_TEXTO
     max_caracteres = max_caracteres or MAX_CARACTERES_TEXTO
     max_conteudo_pagina = max_conteudo_pagina or MAX_CONTEUDO_PAGINA
@@ -268,18 +286,40 @@ def texto_por_pagina(dados: bytes, *, max_paginas: int | None = None, max_caract
     if len(leitor.pages) > max_paginas:
         raise extenso(f"ele tem mais de {max_paginas} páginas")
     textos: list[str] = []
-    conteudo = caracteres = 0
+    conteudo = caracteres = na_pagina = 0
+    formularios: list = []
+
+    def contar(texto: str, *_: Any) -> None:
+        nonlocal na_pagina
+        na_pagina += len(texto or "")
+
+    def a_cada_comando(comando: bytes, *_: Any) -> None:
+        conferir_prazo()
+        if caracteres + na_pagina > max_caracteres:   # um desenho chamado mil vezes repete o texto mil vezes
+            raise extenso("o texto é grande demais")
+        if comando == b"Do":
+            _largar(formularios)
+
     for p in leitor.pages:
+        na_pagina = 0
         try:
-            tamanho = _bytes_de_conteudo(p, max_conteudo_pagina)
+            partes = _conteudos(p)
+            tamanho = _bytes_de_conteudo(partes, max_conteudo_pagina)
             conteudo += tamanho
             if tamanho > max_conteudo_pagina or conteudo > max_conteudo:
                 raise extenso("o conteúdo das páginas é grande demais")
-            # Formulários podem se chamar em cadeia: nessas páginas o prazo é conferido a cada comando.
-            texto = (p.extract_text(visitor_operand_before=conferir_prazo) if _usa_formulario(p) else p.extract_text()) or ""
+            # Formulários podem se chamar em cadeia: nessas páginas prazo e tamanho são conferidos a cada comando. Nas outras o
+            # pypdf lê até 2 milhões de comandos (poucos segundos) e nem interpreta a página que só tem desenho.
+            formularios = _formularios(p)
+            texto = (p.extract_text(visitor_operand_before=a_cada_comando, visitor_text=contar) if formularios else p.extract_text()) or ""
+            _largar(partes + formularios)
         except ErroPdf:
             raise
+        except LimitReachedError:   # vazia ela não é: quem compara textos não pode tomá-la por conferida
+            raise extenso("o conteúdo das páginas é grande demais") from None
         except Exception:
+            if estrita:
+                raise ErroPdf("pdf_ilegivel", "Não foi possível ler o texto de uma das páginas deste PDF.") from None
             texto = ""
         conferir_prazo()  # também aqui: o pypdf engole o erro levantado dentro de um formulário
         caracteres += len(texto)

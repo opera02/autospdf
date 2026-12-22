@@ -15,6 +15,7 @@ import re
 import struct
 import subprocess
 import time
+import tracemalloc
 import zipfile
 
 import pytest
@@ -24,10 +25,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
-from pypdf import PdfWriter
+from pypdf import PdfWriter, apply_configuration
 from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject, RectangleObject, TextStringObject
 
-from autospdf import catalogo, certificados, exportacao, ferramentas_pdf, ia, imagem_cor, office, sinteticos
+from autospdf import catalogo, certificados, exportacao, ferramentas_pdf, ia, imagem_cor, office, sinteticos, trabalhos
 from imagem_png import png
 
 
@@ -88,6 +89,64 @@ def test_texto_por_pagina_para_no_prazo(monkeypatch, pdf):
     with pytest.raises(ferramentas_pdf.ErroPdf) as e:
         ferramentas_pdf.texto_por_pagina(dados)
     assert e.value.codigo == "texto_extenso" and time.monotonic() - inicio < 2
+
+
+def _pico_mb(chamada) -> float:
+    tracemalloc.start()
+    try:
+        chamada()
+        return tracemalloc.get_traced_memory()[1] / 1e6
+    finally:
+        tracemalloc.stop()
+
+
+def _paginas_enormes(n: int, mb: int, formulario: bool = False) -> bytes:
+    """Páginas com `mb` MB de desenho cada uma, que comprimidas não passam de alguns KB (PR 11)."""
+    w = PdfWriter()
+    for i in range(n):
+        fluxo = DecodedStreamObject()
+        fluxo.set_data(b"%% %d\n" % i + b"1 2 m 3 4 l S " * (mb * 1_000_000 // 14))
+        p = w.add_blank_page(595, 842)
+        fonte = DictionaryObject({NameObject("/F"): DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
+                                                                      NameObject("/BaseFont"): NameObject("/Helvetica")})})
+        p[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): fonte})
+        p[NameObject("/Contents")] = w._add_object(fluxo.flate_encode())
+    b = io.BytesIO()
+    w.write(b)
+    return b.getvalue()
+
+
+def test_texto_por_pagina_nao_acumula_o_conteudo_das_paginas():
+    """O pypdf guarda o conteúdo descomprimido de cada página: um PDF de poucos KB enchia a memória do trabalhador."""
+    dados = _paginas_enormes(12, 8)
+    assert len(dados) < 400_000
+    assert _pico_mb(lambda: ferramentas_pdf.texto_por_pagina(dados)) < 50
+
+
+def test_conferencias_da_uniao_e_da_numeracao_tambem_nao_acumulam():
+    dados = _paginas_enormes(6, 8)
+    assert _pico_mb(lambda: trabalhos.conferir_ordem([dados], dados)) < 50
+    assert _pico_mb(lambda: trabalhos._conferir_bates(dados, dados, [""] * 6)) < 50
+
+
+def test_texto_repetido_por_um_formulario_para_no_teto(monkeypatch):
+    """Um desenho pequeno chamado milhares de vezes repete o texto a cada chamada: a conta é feita durante a página."""
+    monkeypatch.setattr(ferramentas_pdf, "MAX_CARACTERES_TEXTO", 100_000)
+    dados = _pdf_texto(1, b"BT /F 12 Tf 72 700 Td (" + b"a" * 5_000 + b") Tj ET ", formularios=3)   # 1.000 vezes: 5 milhões de letras
+
+    def ler():
+        with pytest.raises(ferramentas_pdf.ErroPdf) as e:
+            ferramentas_pdf.texto_por_pagina(dados)
+        assert e.value.codigo == "texto_extenso"
+
+    assert _pico_mb(ler) < 5
+
+
+def test_pagina_que_passa_do_limite_do_leitor_e_erro_e_nao_pagina_vazia():
+    """Lida como vazia, a página não entrava na conferência, e o OCR dizia que ela ficou sem texto."""
+    with apply_configuration(stream_parsing_work_maximum_count=1000), pytest.raises(ferramentas_pdf.ErroPdf) as e:
+        ferramentas_pdf.texto_por_pagina(_pdf_texto(1, OLA * 1000))
+    assert e.value.codigo == "texto_extenso"
 
 
 def test_texto_por_pagina_aceita_limites_menores_para_a_consulta():

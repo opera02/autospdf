@@ -331,6 +331,30 @@ def test_o_prazo_conta_do_ultimo_bloco_pronto(app, admin, estado, fila_limpa, mo
     assert _trabalho(u, tid)["estado"] == "concluido" and not ex.estourado
 
 
+def test_o_ocr_inteiro_tem_um_teto_que_depende_das_paginas():
+    """Sem ele, um PDF de milhares de páginas lentas, que sempre avança, ocupava um trabalhador por dias (PR 12)."""
+    op = trabalhos.catalogo.OPERACOES["ocr"]
+    sem_avanco = trabalhos.prazo_total(op)
+    assert trabalhos.teto_ocr(op, 400) > trabalhos.teto_ocr(op, 45) > sem_avanco
+    assert trabalhos.teto_ocr(op, 3000) >= 3000 * 3.2       # o ritmo mais lento já medido
+    assert trabalhos.teto_ocr(op, 100_000) == trabalhos.TETO_OCR_S >= sem_avanco
+
+
+def test_ocr_que_passa_do_teto_para_no_bloco_seguinte(app, admin, estado, fila_limpa, monkeypatch):
+    """Para entre dois blocos: o processo não precisa reiniciar, e os trabalhos dos outros continuam."""
+    import time
+
+    u = _conta(app, admin, "ocrteto")
+    monkeypatch.setattr(trabalhos, "teto_ocr", lambda op, paginas: 1.0)
+    ex = estado.executor()
+    ex.stirling = nucleo = NucleoFalso(ao_chamar=lambda n: time.sleep(0.6))
+    tid = _pedir(u, _digitalizado(100))
+    ex.executar_um()
+    t = _trabalho(u, tid)
+    assert t["estado"] == "falhou" and t["erro"]["codigo"] == "tempo_excedido" and "40 de 100 páginas" in t["erro"]["mensagem"], t
+    assert len(nucleo.enviados) == 2 and not ex.estourado
+
+
 def test_ocr_numa_sequencia_tambem_vai_em_blocos(estado):
     ex = estado.executor()
     ex.stirling = nucleo = NucleoFalso(ilegiveis=[22])

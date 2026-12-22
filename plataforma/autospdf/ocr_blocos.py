@@ -47,7 +47,7 @@ def _so_nao_separa(f):
 def paginas_sem_texto(pdf: bytes) -> list[int] | None:
     """As páginas em que não há nenhum texto depois do OCR: em branco, ou que o OCR não conseguiu ler. None: não deu para saber."""
     try:
-        textos = ferramentas_pdf.texto_por_pagina(pdf, prazo_s=PRAZO_SEM_TEXTO_S)
+        textos = ferramentas_pdf.texto_por_pagina(pdf, max_caracteres=20_000_000, prazo_s=PRAZO_SEM_TEXTO_S)
     except Exception:   # é só um aviso: o resultado do OCR vale sem ele
         return None
     return [n for n, texto in enumerate(textos, 1) if not texto.strip()]

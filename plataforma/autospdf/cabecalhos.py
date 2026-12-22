@@ -62,7 +62,12 @@ def conferir(antes: bytes, depois: bytes, esperado: dict[int, list[str]]) -> dic
     def junto(texto: str) -> str:
         return "".join(unicodedata.normalize("NFKC", texto).split())
 
-    a, d = ([junto(t) for t in texto_por_pagina(x)] for x in (antes, depois))
+    try:
+        a, d = ([junto(t) for t in texto_por_pagina(x)] for x in (antes, depois))
+    except ErroPdf as e:
+        if e.codigo != "texto_extenso":
+            raise
+        return {"estado": "nao_verificada", "motivo": "texto_extenso"}   # não deu para conferir: a tela pede para olhar as páginas
     if len(a) != len(d) or any(x != y for p, (x, y) in enumerate(zip(a, d), 1) if p not in esperado):
         raise ErroPdf("conferencia_divergente", "A conferência independente encontrou mudança em página que não foi pedida. O resultado foi descartado.")
     achados = all(junto(t) in d[p - 1] for p, textos in esperado.items() for t in textos)

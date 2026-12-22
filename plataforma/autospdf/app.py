@@ -49,7 +49,7 @@ from .adaptadores import saml
 from .adaptadores.stirling import ErroNucleo, Stirling
 from .armazenamento import PADRAO, Armazenamento, Chaveiro, Conteudo, CotaExcedida, DestinoIndisponivel, ErroIntegridade
 from .autorizacao import (PAPEIS, NaoEncontrado, Principal, SemPermissao, documento_do_dono, documento_para_comentar,
-                          documento_para_editar, documento_para_leitura, escopos_da_sessao, versao_para_leitura)
+                          documento_para_editar, documento_para_leitura, escopos_da_sessao, principal_do_usuario, versao_para_leitura)
 from .config import Config, carregar
 from .verificador import ClienteVerificador
 
@@ -1452,9 +1452,17 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         e, novo = E(), None
         with e.banco.conexao() as c:
             reg = envios.obter(c, p.usuario_id, envio_id)
+
+        def reconferir(c) -> tuple[Principal, dict | None]:
+            """Quem pediu e o documento que recebe a versão, como estão agora: a montagem espera a vez e demora, e o acesso pode acabar
+            no meio (ADR 81). Vale a regra da fila de operações: conta e chave ativas; sair da conta não cancela o que foi pedido."""
+            agora = principal_do_usuario(c, p.usuario_id, p.canal, escopos=list(p.escopos), chave_id=p.chave_id)
+            quem = dataclasses.replace(p, papel=agora.papel, escopos=agora.escopos)
+            return quem, documento_para_editar(c, quem, str(reg["documento_id"]), "documento.nova_versao") if reg["documento_id"] else None
+
         try:
             with e.banco.conexao() as c:
-                d = documento_para_editar(c, p, str(reg["documento_id"]), "documento.nova_versao") if reg["documento_id"] else None
+                reconferir(c)
                 partes, sobras = envios.tomar_partes(c, e.arm, reg["id"])
                 exame = pdf_util.Exame()
                 try:
@@ -1465,6 +1473,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                     with e.arm.direto(e.arm.registro(c, novo.id)) as arquivo:   # confere o que foi gravado
                         gravado = servicos.Gravado(novo, pdf_util.contar_paginas(arquivo), exame.assinado)
                         _politica_conteudo(p, arquivo)
+                    p, d = reconferir(c)
                     if d is None:
                         d, v = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=reg["nome"], pasta=reg["pasta"], dados=gravado)
                     else:
@@ -1485,8 +1494,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 e.arm.remover_arquivo(oid, prefixo, destino)
         except (envios.ErroEnvio, ErroApi, pdf_util.ArquivoInvalido, SemPermissao) as ex:
             envios.falhar(e.banco, e.arm, reg["id"], getattr(ex, "codigo", "sem_permissao"), ex.mensagem, definitiva=True)
-        except NaoEncontrado:
-            envios.falhar(e.banco, e.arm, reg["id"], "nao_encontrado", "O documento que receberia a nova versão não está mais disponível.", definitiva=True)
+        except NaoEncontrado as ex:
+            codigo, mensagem = (("acesso_revogado", "A conta ou a chave que fez este envio não vale mais. O arquivo não foi gravado.")
+                                if ex.motivo in ("conta_inativa", "chave_revogada") else
+                                ("nao_encontrado", "O documento que receberia a nova versão não está mais disponível."))
+            envios.falhar(e.banco, e.arm, reg["id"], codigo, mensagem, definitiva=True)
         except CotaExcedida:
             envios.falhar(e.banco, e.arm, reg["id"], "cota_excedida", "A organização chegou ao limite de armazenamento. Exclua arquivos ou peça "
                           "mais espaço à administração da instalação.", definitiva=True)

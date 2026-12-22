@@ -226,7 +226,13 @@ app.vistaVisualizador = async (conteudo) => {
   desenharLateral(lateral, a, versao, info);
   app.desenharSobreposicoes();
   if (anterior) rolagem.scrollTop = anterior;
-  if (paginaPendente) { const n = paginaPendente; paginaPendente = null; rolarPara(n); }
+  if (paginaPendente) { const n = paginaPendente; paginaPendente = null; rolarPara(n, "instant"); }
+};
+
+/** Página e zoom do visualizador aberto; com `nova`, é onde ele vai abrir (depois de recarregar a página). */
+app.leitura = (nova) => {
+  if (nova) { paginaPendente = Number(nova.pagina) || null; zoom = Math.max(0.5, Math.min(2, Number(nova.zoom) || 1)); }
+  return estado.vista === "visualizador" && vis ? { pagina: paginaAtual(), zoom } : null;
 };
 
 /** Página em exibição se `docId` estiver aberto no visualizador; senão, null. */
@@ -249,11 +255,11 @@ function paginaAtual() {
   return atual;
 }
 
-function rolarPara(n) {
+function rolarPara(n, behavior = "smooth") {
   if (!vis) return;
   n = Math.max(1, Math.min(vis.info.paginas, n || 1));
   const c = vis.caixas.get(n);
-  if (c) c.parentElement.scrollIntoView({ block: "start", behavior: "smooth" });
+  if (c) c.parentElement.scrollIntoView({ block: "start", behavior });
 }
 
 function mudarZoom(d) {

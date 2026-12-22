@@ -104,7 +104,7 @@ def contar_paginas(dados) -> int | None:
 
 
 def texto_por_pagina_pypdf(dados: bytes) -> list[str]:
-    """Leitor independente (pypdf) usado nas conferências e nos testes."""
+    """Leitor independente (pypdf) dos testes e roteiros. Nas conferências vale `ferramentas_pdf.texto_por_pagina`, que tem limites."""
     from pypdf import PdfReader
 
     leitor = PdfReader(io.BytesIO(dados))

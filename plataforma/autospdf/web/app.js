@@ -72,6 +72,50 @@ app.exigirTrocaSenha = (motivo) => {
 // Contrato: `usuario.deve_trocar_senha` na resposta do login e `deve_trocar_senha` em GET /api/v1/eu.
 const precisaTrocar = (o) => !!(o && o.deve_trocar_senha === true);
 
+// ------------------------------------------------------------------ posição da tela (F5)
+// Recarregar a página volta para onde a pessoa estava. Fica no sessionStorage, que é só desta aba, nunca no endereço. Nomes são
+// sigilosos e não saem da memória: vão os identificadores e, da pasta, um resumo de 32 bits. O texto da busca não é guardado.
+const POSICAO = "autospdf.posicao";
+let posicaoLida = false; // antes disso, ou de saída, a tela não tem nada que valha a pena guardar
+
+const resumoDoNome = (nome) => [...nome].reduce((h, c) => Math.imul(h ^ c.codePointAt(0), 0x01000193) >>> 0, 0x811c9dc5);
+
+function guardarPosicao() {
+  if (!posicaoLida || !estado.eu) return;
+  const p = { conta: estado.eu.id, secao: estado.secao, subpaginas: app.subpaginas(), vista: estado.vista, ferramenta: estado.ferramenta,
+    pasta: estado.pasta && resumoDoNome(estado.pasta), dono: estado.dono && estado.dono.id, selecao: estado.selecao.map((s) => s.documento_id),
+    ativo: estado.ativo, leitura: app.leitura(), area: $("#app").dataset.area };
+  try { sessionStorage.setItem(POSICAO, JSON.stringify(p)); } catch { /* modo privado ou sem espaço */ }
+}
+window.addEventListener("pagehide", guardarPosicao);
+
+function esquecerPosicao() {
+  posicaoLida = false;
+  try { sessionStorage.removeItem(POSICAO); } catch { /* sem armazenamento */ }
+}
+
+/** Põe no estado o que estava aberto antes de recarregar e devolve a posição; `carregarArquivos` tira o que não existe mais. */
+async function lerPosicao() {
+  if (posicaoLida) return null; // a sessão expirou com a página aberta: está tudo na memória
+  posicaoLida = true;
+  let p = null;
+  try { p = JSON.parse(sessionStorage.getItem(POSICAO)); } catch { /* sem armazenamento, ou gravada por outra versão */ }
+  if (!p || p.conta !== estado.eu.id || !(p.secao === "conta" || SECOES.some((s) => s.id === p.secao && (!s.admin || estado.eu.papel === "admin")))) return null;
+  if (ESCOPO[p.secao]) estado.escopo = ESCOPO[p.secao];
+  if (["visualizador", "paginas"].includes(p.vista) || app.vistaExterna(p.vista)) estado.vista = p.vista;
+  if (p.pasta || p.dono) {
+    try { estado.resumo = await api("GET", "/api/v1/arquivos/resumo"); } catch { /* fica sem o filtro */ }
+    estado.pasta = app.listarPastas().find((c) => resumoDoNome(c) === p.pasta) || null;
+    estado.dono = estado.resumo.donos.find((d) => d.id === p.dono) || null;
+  }
+  estado.selecao = (Array.isArray(p.selecao) ? p.selecao : []).map((id) => ({ documento_id: id }));
+  estado.ativo = p.ativo || null;
+  estado.ferramenta = estado.regioesDe = p.ferramenta || null;
+  app.subpaginas(p.subpaginas || {});
+  if (p.leitura) app.leitura(p.leitura);
+  return p;
+}
+
 async function iniciar(respostaLogin) {
   const contaAnterior = estado.eu && estado.eu.id; // preenchida quando a sessão expirou com a página aberta
   try { estado.eu = await api("GET", "/api/v1/eu"); }
@@ -81,7 +125,7 @@ async function iniciar(respostaLogin) {
     return;
   }
   // Outra conta na mesma aba: recarrega para não sobrar nada da anterior na memória dos módulos nem na página.
-  if (contaAnterior && estado.eu.id !== contaAnterior) { location.reload(); return; }
+  if (contaAnterior && estado.eu.id !== contaAnterior) { esquecerPosicao(); location.reload(); return; }
   if (precisaTrocar(respostaLogin) || precisaTrocar(respostaLogin && respostaLogin.usuario) || precisaTrocar(estado.eu)) {
     app.exigirTrocaSenha(); return;
   }
@@ -90,12 +134,15 @@ async function iniciar(respostaLogin) {
   if (!temaSalvo && estado.eu.preferencias && estado.eu.preferencias.tema) aplicarTema(estado.eu.preferencias.tema);
   try { estado.operacoes = (await api("GET", "/api/v1/operacoes")).operacoes; }
   catch (e) { estado.operacoes = []; }
+  const posicao = await lerPosicao();
   mostrarTela("app");
   if (app.detectarNextcloud) app.detectarNextcloud();
   if (app.detectarNuvens) app.detectarNuvens();
   await app.detectarIA();
   await app.carregarArquivos();
+  if (posicao) estado.secao = posicao.secao;
   ir(estado.secao || "ferramentas");
+  if (posicao && ["painel", "bancada"].includes(posicao.area)) mostrarArea(posicao.area);
   if (app.retornoNuvem) app.retornoNuvem(); // voltando da página de login do Google ou do Microsoft
 }
 
@@ -143,6 +190,7 @@ $("#sair-troca").addEventListener("click", () => app.sair());
 
 app.sair = async () => {
   try { await api("DELETE", "/api/v1/sessao"); } catch { /* a sessão pode já ter expirado */ }
+  esquecerPosicao();
   location.reload();
 };
 

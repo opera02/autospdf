@@ -56,6 +56,8 @@ class AssinaturaRequerConfirmacao(ErroTrabalho):
         )
 
 
+SEGUNDOS_POR_PAGINA_OCR = 4
+TETO_OCR_S = 4 * 3600
 PAUSA_OCUPADO_S = 15   # antes de tentar de novo no verificador, que atende um pedido por vez
 
 
@@ -69,6 +71,12 @@ class TrabalhoEncerrado(Exception):
 def prazo_total(op: catalogo.Operacao | None) -> float:
     """Prazo de uma tentativa inteira: `timeout_s` é o da chamada ao motor; as conferências e as etapas vêm em volta dela."""
     return 2 * (op.timeout_s if op else 300) + 300
+
+
+def teto_ocr(op: catalogo.Operacao, paginas: int) -> float:
+    """Quanto o OCR em blocos pode levar no total. O prazo acima recomeça a cada bloco: sozinho, deixaria um PDF de milhares de
+    páginas lentas ocupar um trabalhador por dias. Medido: de 1 a 3,2 s por página."""
+    return min(TETO_OCR_S, prazo_total(op) + SEGUNDOS_POR_PAGINA_OCR * paginas)
 
 
 def conferir_tamanho(config, op: catalogo.Operacao, versoes: list[dict]) -> None:
@@ -1070,7 +1078,11 @@ class Executor:
         campos = catalogo.campos_nucleo(op, params)
         try:
             blocos = ocr_blocos.Blocos(dados)
+            fim = time.monotonic() + teto_ocr(op, blocos.total)
             for inicio in range(0, blocos.total, ocr_blocos.PAGINAS_POR_BLOCO):
+                if time.monotonic() > fim:
+                    raise ErroTrabalho("tempo_excedido", f"O OCR passou do tempo máximo com {inicio} de {blocos.total} páginas prontas. "
+                                                         "Divida o arquivo e faça o OCR de cada parte.")
                 self._avancar(inicio, blocos.total)
                 r = self.stirling.chamar(op.endpoint, [("entrada.pdf", blocos.bloco(inicio))], campos, timeout_s=op.timeout_s)
                 blocos.receber(inicio, r.conteudo)
@@ -1406,7 +1418,7 @@ def _conferir_bates(antes: bytes, depois: bytes, rotulos: list[str]) -> bool:
         return "".join(texto.split())
 
     try:
-        originais, novas = ([junto(x) for x in pdf_util.texto_por_pagina_pypdf(d)] for d in (antes, depois))
+        originais, novas = ([junto(x) for x in ferramentas_pdf.texto_por_pagina(d, estrita=True)] for d in (antes, depois))
     except Exception:
         return False
     if len(novas) != len(rotulos) or len(originais) != len(rotulos) or any(junto(r) not in n for r, n in zip(rotulos, novas)):
@@ -1421,7 +1433,7 @@ def _conferir_partes(original: bytes, partes: list[bytes], faixas: list[tuple[in
         iguais = all([_normalizar(t) for t in ferramentas_pdf.texto_por_pagina(p)] == antes[a - 1:b] for p, (a, b) in zip(partes, faixas, strict=True))
     except ferramentas_pdf.ErroPdf as e:
         if e.codigo == "texto_extenso":   # não deu para conferir; não é o mesmo que páginas trocadas
-            raise
+            return {"estado": "nao_verificada", "motivo": "texto_extenso"}
         iguais = False
     except ValueError:
         iguais = False
@@ -1437,8 +1449,8 @@ def conferir_ordem(entradas: list[bytes], saida: bytes) -> dict:
     permitem conferência e são contadas como "sem_texto").
     """
     try:
-        esperadas = [_normalizar(t) for dados in entradas for t in pdf_util.texto_por_pagina_pypdf(dados)]
-        obtidas = [_normalizar(t) for t in pdf_util.texto_por_pagina_pypdf(saida)]
+        esperadas = [_normalizar(t) for dados in entradas for t in ferramentas_pdf.texto_por_pagina(dados, estrita=True)]
+        obtidas = [_normalizar(t) for t in ferramentas_pdf.texto_por_pagina(saida, estrita=True)]
     except Exception:
         return {"estado": "nao_verificada", "motivo": "leitura_independente_falhou"}
     if len(esperadas) != len(obtidas):
