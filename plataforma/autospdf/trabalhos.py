@@ -192,8 +192,8 @@ class Executor:
             ).fetchone()
 
     def _renovar(self, t: dict, parar: threading.Event) -> None:
-        """Batimento: renova a posse do trabalho enquanto ele roda, até o prazo total, que recomeça a cada
-        avanço (`_avancar`). Passado o prazo, o trabalho falha aqui mesmo, o que a execução ainda produzir é descartado
+        """Batimento: renova a posse do trabalho enquanto ele roda, até o prazo total da tentativa.
+        Passado o prazo, o trabalho falha aqui mesmo, o que a execução ainda produzir é descartado
         (`_travar`) e quem dirige o processo é avisado, porque uma linha de execução presa não pode ser interrompida de fora."""
         tid = t["id"]
         while not parar.wait(max(0.05, min(max(5, self.config.lease_s // 3), self._fim - time.monotonic()))):
@@ -220,9 +220,8 @@ class Executor:
             self.ao_estourar(t)
 
     def _avancar(self, feitas: int | None, total: int) -> None:
-        """Entre as partes de um trabalho longo: mostra o andamento, recomeça o prazo e para se o trabalho foi cancelado."""
+        """Entre as partes de um trabalho longo: mostra o andamento e para se o trabalho foi cancelado."""
         t = self._trabalho
-        self._fim = time.monotonic() + prazo_total(catalogo.OPERACOES.get(t["operacao"]))
         with self.banco.conexao() as c:
             if c.execute("UPDATE trabalhos SET progresso = %s WHERE id = %s AND executor = %s AND estado = 'executando' RETURNING id",
                          (None if feitas is None else json.dumps({"feitas": feitas, "total": total}), t["id"], self.nome)).fetchone() is None:

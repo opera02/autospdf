@@ -318,8 +318,8 @@ def test_cancelar_para_o_ocr_no_bloco_seguinte(app, admin, estado, fila_limpa):
     assert _trabalho(u, tid)["estado"] == "cancelado" and len(nucleo.enviados) == 2
 
 
-def test_o_prazo_conta_do_ultimo_bloco_pronto(app, admin, estado, fila_limpa, monkeypatch):
-    """Mil páginas passam do prazo de uma operação comum sem estarem paradas: o que estoura é ficar sem avançar."""
+def test_avancar_blocos_nao_renova_o_prazo_total(app, admin, estado, fila_limpa, monkeypatch):
+    """Um PDF com blocos sempre produtivos não pode manter um trabalhador ocupado além do prazo total."""
     import time
 
     u = _conta(app, admin, "ocrlento")
@@ -328,7 +328,9 @@ def test_o_prazo_conta_do_ultimo_bloco_pronto(app, admin, estado, fila_limpa, mo
     ex.stirling = NucleoFalso(ao_chamar=lambda n: time.sleep(0.8))
     tid = _pedir(u, _digitalizado(65))
     ex.executar_um()
-    assert _trabalho(u, tid)["estado"] == "concluido" and not ex.estourado
+    t = _trabalho(u, tid)
+    assert t["estado"] == "falhou" and t["erro"]["codigo"] == "tempo_excedido", t
+    assert ex.estourado and len(ex.stirling.enviados) < 4
 
 
 def test_ocr_numa_sequencia_tambem_vai_em_blocos(estado):
