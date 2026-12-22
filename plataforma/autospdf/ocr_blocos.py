@@ -16,7 +16,10 @@ import io
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NullObject, NumberObject, PdfObject
 
+from . import ferramentas_pdf
+
 PAGINAS_POR_BLOCO = 20
+PRAZO_SEM_TEXTO_S = 20   # por bloco; medido: menos de 1 s em 20 páginas cheias
 
 _MARCA = "/AutosPDFPagina"   # some quando o OCRmyPDF troca a página inteira
 _SONDA = "/AutosPDFSonda"    # link invisível: a posição em que ele volta diz como a página foi girada
@@ -41,8 +44,17 @@ def _so_nao_separa(f):
     return com
 
 
+def paginas_sem_texto(pdf: bytes) -> list[int] | None:
+    """As páginas em que não há nenhum texto depois do OCR: em branco, ou que o OCR não conseguiu ler. None: não deu para saber."""
+    try:
+        textos = ferramentas_pdf.texto_por_pagina(pdf, prazo_s=PRAZO_SEM_TEXTO_S)
+    except Exception:   # é só um aviso: o resultado do OCR vale sem ele
+        return None
+    return [n for n, texto in enumerate(textos, 1) if not texto.strip()]
+
+
 class Blocos:
-    """Separa o documento e recebe de volta as páginas lidas."""
+    """Separa o documento e recebe de volta as páginas lidas. `sem_texto`: as que voltaram sem nenhum texto."""
 
     @_so_nao_separa
     def __init__(self, dados: bytes) -> None:
@@ -52,6 +64,7 @@ class Blocos:
         self._escritor = PdfWriter(clone_from=self._leitor)
         self.total = len(self._leitor.pages)
         self._trocadas = 0
+        self.sem_texto: list[int] = []
         self._idioma: PdfObject | None = None
 
     @_so_nao_separa
@@ -84,6 +97,7 @@ class Blocos:
             else:
                 self._trocar(pagina, lida)
                 self._trocadas += 1
+        self.sem_texto += [inicio + n for n in paginas_sem_texto(resultado) or []]
         self._idioma = self._idioma or r.root_object.get("/Lang")
         self._escritor.reset_translation(r)   # a tabela é por id(): outro leitor pode nascer no mesmo endereço
 

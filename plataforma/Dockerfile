@@ -49,6 +49,9 @@ RUN --mount=type=bind,from=wheels,source=/w/wheels,target=/tmp/wheels \
     # /estado: volume do assinador (marca do PIN recusado); um volume novo herda daqui o dono e o modo.
     mkdir -p /dados /chaves /backups /estado /tmp/autospdf; \
     chown 10001:10001 /dados /chaves /backups /estado /tmp/autospdf; chmod 0700 /dados /chaves /backups /estado
+# A mesma opção do OCR do núcleo: sem ela, a borda escura do scanner esconde o texto da página (ADR 78).
+RUN printf '%s\n' '#!/bin/sh' 'exec /usr/bin/tesseract -c thresholding_method=2 "$@"' > /usr/local/bin/tesseract-autospdf; \
+    chmod 755 /usr/local/bin/tesseract-autospdf
 COPY --from=pdfcraft /usr/local/bin/pdfcraft-cli /usr/local/bin/pdfcraft-cli
 COPY upstream/pdfcraft/LICENSE-MIT upstream/pdfcraft/LICENSE-APACHE upstream/pdfcraft/NOTICE /usr/share/autospdf/pdfcraft/
 COPY LICENSE /usr/share/autospdf/LICENSE
@@ -56,7 +59,7 @@ ENV AUTOSPDF_DIR_DADOS=/dados \
     AUTOSPDF_ARQUIVO_CHAVES=/chaves/chaves.json \
     AUTOSPDF_DIR_TEMP=/tmp/autospdf \
     AUTOSPDF_PDFCRAFT_CLI=/usr/local/bin/pdfcraft-cli \
-    AUTOSPDF_TESSERACT=/usr/bin/tesseract
+    AUTOSPDF_TESSERACT=/usr/local/bin/tesseract-autospdf
 ARG AUTOSPDF_REVISAO=desconhecida
 LABEL org.opencontainers.image.title="AutosPDF plataforma" \
       org.opencontainers.image.revision="${AUTOSPDF_REVISAO}" \

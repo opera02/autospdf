@@ -874,7 +874,8 @@ class Executor:
                 raise ErroTrabalho("passo_fora_de_ordem", f"Passo {i} ({sop.nome}) gerou {len(saidas)} arquivos; só o último passo pode dividir.")
             verificar = verificar or sop.verificar_apos
             relatorio.append({"passo": i, "operacao": sop.id, "nome": sop.nome, "conferencia": conf.get("estado"),
-                              "arquivos": len(saidas), "tamanho_bytes": sum(len(s.dados) for s in saidas)})
+                              "arquivos": len(saidas), "tamanho_bytes": sum(len(s.dados) for s in saidas),
+                              **({"paginas_sem_texto": conf["paginas_sem_texto"]} if conf.get("paginas_sem_texto") else {})})
             atual = saidas[0].dados
         return saidas, relatorio, verificar
 
@@ -1029,7 +1030,7 @@ class Executor:
     def _ocr(self, op: catalogo.Operacao, versao: dict, dados: bytes, params: dict) -> tuple[list[Saida], dict]:
         """Arquivo grande vai em blocos (ADR 77): numa chamada só, o núcleo guarda os arquivos de trabalho de todas as páginas."""
         if (pdf_util.contar_paginas(dados) or 0) <= ocr_blocos.PAGINAS_POR_BLOCO:
-            return self._transformar(op, versao, dados, params)
+            return self._ocr_inteiro(op, versao, dados, params)
         campos = catalogo.campos_nucleo(op, params)
         try:
             blocos = ocr_blocos.Blocos(dados)
@@ -1042,9 +1043,14 @@ class Executor:
         except ocr_blocos.NaoSepara as e:   # o leitor do núcleo conserta mais do que o pypdf: vai inteiro, como antes
             log.warning("OCR do trabalho %s sem blocos: o PDF não pôde ser separado (%s)", self._trabalho["id"], type(e.__cause__).__name__)
             self._avancar(None, 0)
-            return self._transformar(op, versao, dados, params)
+            return self._ocr_inteiro(op, versao, dados, params)
         pdf_util.validar_pdf(novo, self.config.max_upload_bytes * 4)
-        return [Saida(novo, f"{servicos.nome_seguro(versao['documento_nome'])[:-4]}{op.sufixo}.pdf")], {"estado": "nao_aplicavel"}
+        return [Saida(novo, f"{servicos.nome_seguro(versao['documento_nome'])[:-4]}{op.sufixo}.pdf")], {"estado": "nao_aplicavel", "paginas_sem_texto": blocos.sem_texto}
+
+    def _ocr_inteiro(self, op: catalogo.Operacao, versao: dict, dados: bytes, params: dict) -> tuple[list[Saida], dict]:
+        saidas, conferencia = self._transformar(op, versao, dados, params)
+        vazias = ocr_blocos.paginas_sem_texto(saidas[0].dados)
+        return saidas, conferencia if vazias is None else {**conferencia, "paginas_sem_texto": vazias}
 
     def _transformar(self, op: catalogo.Operacao, versao: dict, dados: bytes, params: dict,
                      extras: list[tuple[str, str]] | None = None) -> tuple[list[Saida], dict]:

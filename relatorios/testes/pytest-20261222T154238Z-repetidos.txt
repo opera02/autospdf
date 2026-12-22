@@ -1,0 +1,16 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- <projeto>\.venv\Scripts\python.exe
+armazenamento dos objetos: disco local
+rootdir: <projeto>\plataforma
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.16.0
+collecting ... collected 5 items
+
+testes/test_y_carimbo.py::test_catalogo_e_desligado_sem_autoridade PASSED [ 20%]
+testes/test_y_carimbo.py::test_carimbo_de_tempo_conferido PASSED         [ 40%]
+testes/test_y_carimbo.py::test_carimbo_preserva_assinatura_anterior PASSED [ 60%]
+testes/test_y_carimbo.py::test_autoridade_fora_do_ar_nao_altera_nada PASSED [ 80%]
+testes/test_y_franquia.py::test_nucleo_sem_conta_licenca_nem_vinculacao PASSED [100%]
+
+- generated xml file: <projeto>\relatorios\testes\pytest-20261222T154238Z-repetidos.xml -
+============================= 5 passed in 12.08s ==============================

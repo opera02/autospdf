@@ -89,6 +89,10 @@ RUN set -eux; apt-get update; \
     mkdir -p /configs /logs /customFiles /pipeline /storage /tmp/stirling-pdf; \
     chown -R stirling:stirling /configs /logs /customFiles /pipeline /storage /tmp/stirling-pdf
 ENV PATH="/opt/venv/bin:${PATH}"
+# O método padrão do Tesseract faz da borda escura do scanner uma moldura preta e perde o texto de dentro, sem erro (ADR 78).
+# O núcleo não tem opção para isso, mas aceita o caminho do programa.
+RUN printf '%s\n' '#!/bin/sh' 'exec /opt/venv/bin/ocrmypdf --tesseract-thresholding sauvola "$@"' > /usr/local/bin/ocrmypdf-autospdf; \
+    chmod 755 /usr/local/bin/ocrmypdf-autospdf
 WORKDIR /app
 COPY --from=extract --chown=1000:1000 /layers/dependencies/ /app/
 COPY --from=extract --chown=1000:1000 /layers/spring-boot-loader/ /app/
@@ -108,6 +112,7 @@ ENV STIRLING_TEMPFILES_DIRECTORY=/tmp/stirling-pdf TMPDIR=/tmp/stirling-pdf \
     SYSTEM_ENABLEANALYTICS=false SYSTEM_ENABLEPOSTHOG=false SYSTEM_ENABLESCARF=false \
     SYSTEM_SHOWUPDATE=false SYSTEM_SHOWUPDATEONLYADMIN=true \
     UI_APPNAME="AutosPDF" \
+    SYSTEM_CUSTOMPATHS_OPERATIONS_OCRMYPDF=/usr/local/bin/ocrmypdf-autospdf \
     JAVA_TOOL_OPTIONS="-XX:+UseG1GC -XX:MaxRAMPercentage=50 -XX:G1PeriodicGCInterval=15000 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true -Dspring.threads.virtual.enabled=true"
 USER 1000:1000
 EXPOSE 8080

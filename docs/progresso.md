@@ -25,10 +25,11 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 | 4 | "Verificar tarjas" (PdfCraft) na mesma tela, em 4 cenários | **validado** | `test_05a…test_05f`, `test_verificador_http.py`, `test_interpretacao_pdfcraft.py`; no Docker pelo serviço `verificador` isolado |
 | 5 | Bruno (outra equipe) sem acesso por URL direta, API, MCP ou miniatura; compartilhar, ler, revogar e repetir | **validado** | `test_06…`, `test_seguranca.py::test_mesmas_permissoes_web_api_mcp`; no Docker (2 rodadas) |
 | 6 | Arquivo inválido gera erro legível e remove temporários | **validado** | `test_07…`; no Docker (`formato_invalido`) |
-| — | Portabilidade em servidor Linux nativo (sem Docker Desktop) | **validado** | Provas completas em `6acc85a` e em `e2e97af`, atrás de um nginx (seção 3.20), informadas pela sessão do servidor; o OCR de 400 páginas é conferido à parte (seção 3.21) |
+| — | Portabilidade em servidor Linux nativo (sem Docker Desktop) | **validado** | Provas completas em `6acc85a` e em `e2e97af`, atrás de um nginx (seção 3.20), informadas pela sessão do servidor; o OCR de 400 páginas passou em `7ddfa24` (seção 3.21) |
 
 ## 3. Última verificação
 
+- **OCR de páginas com borda escura e aviso das páginas sem texto** (seção 3.21), em 2026-12-22 15:42–16:00 UTC: suíte completa **1.556 passed, 0 failed, 16 skipped** (`pytest-20261222T154238Z-*`), contando 3 testes repetidos depois de acertar a configuração do contêiner de teste, e OCR de verdade nas imagens novas do núcleo e da plataforma.
 - **Macro de OpenDocument com o nome disfarçado** (PR 10, seção 3.20), em 2026-12-22 14:20–14:31 UTC: suíte completa **1.548 passed, 0 failed, 16 skipped, 1 xfailed** (`pytest-20261222T142021Z-*`). Depois dela mudou só uma frase do guia sobre o token A3, e os testes do guia, de procedência e do Office antigo foram repetidos (82 passed).
 - **OCR de arquivos grandes em blocos** (seção 3.21), em 2026-12-22: suíte completa **1.545 passed, 0 failed, 16 skipped, 1 xfailed** e OCR de verdade em contêiner limitado a 1,3 GB, onde 130 páginas derrubavam o núcleo e agora terminam.
 - **Primeira instalação num servidor Linux** (seção 3.20), em 2026-12-22: no servidor, em `6acc85a`, **20/20**, **78/78** e **13/13**; aqui, com as correções, suíte completa **1.523 passed, 0 failed, 16 skipped, 1 xfailed**.
@@ -179,7 +180,19 @@ Achado no uso real do servidor: um PDF digitalizado de 400 páginas derrubou o n
 - **Também mudou:** o prazo conta do último bloco pronto (antes, 900 s para o arquivo todo, perto de 330 páginas); cancelar para no bloco seguinte; a tela mostra quantas páginas estão prontas; a queda do núcleo no meio tem mensagem própria; a mensagem do login único serve também para quem ainda não tem conta.
 - **Testes:** [`test_z_ocr_blocos.py`](../plataforma/testes/test_z_ocr_blocos.py) (22) e uma checagem nova em `verificar_funcoes.py`, com 23 páginas. O total passa a 79, ou 80 com a página da web.
 - **Suíte completa:** em 2026-12-22 14:05–14:17 UTC, no Windows 11 com Python 3.12.10 e o núcleo em `127.0.0.1:8180`: **1.545 passed, 0 failed, 16 skipped, 1 xfailed**, em 2 partes paralelas mais o fluxo principal sozinho (`pytest-20261222T140551Z-*` em [`relatorios/testes/`](../relatorios/testes/)). Os pulados são os mesmos da seção 3.20.
-- **Falta:** repetir as 400 páginas no servidor.
+- **No servidor**, em `7ddfa24`, com o núcleo em 3 GB (números informados pela sessão do servidor): PDF sintético de 400 páginas e 80 MB concluído em **366 s**, as 400 com texto e no lugar certo, pico de 829 MB, nenhum reinício e auditoria íntegra. Implantação **20/20**, isolamento **13/13** e funções **78/79**: a que falhou foi a checagem nova, por um defeito anterior aos blocos (abaixo).
+
+**Páginas que voltavam sem texto** (ADR 78). A checagem de 23 páginas leu 20, 23, 20 e 22 no servidor, sem erro nenhum.
+
+- **Causa:** o método padrão do Tesseract para passar a página a preto e branco faz da borda cinza do scanner uma moldura preta, e o texto de dentro se perde. Acontece com ou sem blocos, e também em parte: numa página densa de 306 palavras, o OCR do núcleo devolvia 189, 156 delas certas. Agora devolve todas, 264 certas; as outras têm letras trocadas, por causa da baixa resolução.
+- **Correção:** o OCR do núcleo e o "Revisar texto reconhecido" usam o limiar de Sauvola. A sugestão inicial, ampliar a imagem, foi medida e descartada: as falhas só mudavam de página.
+- **Aviso novo:** o resultado do OCR e o passo de OCR das automações dizem quais páginas ficaram sem texto, em branco ou ilegíveis.
+- **Testes:** `test_ocr_no_nucleo_le_pagina_com_borda_escura_de_scanner`, em [`test_catalogo_nucleo.py`](../plataforma/testes/test_catalogo_nucleo.py) (OCR de verdade, com uma página sintética que falhava), e 5 casos em [`test_z_ocr_blocos.py`](../plataforma/testes/test_z_ocr_blocos.py).
+- **Provado com as duas imagens novas**, compiladas aqui: a checagem de 23 páginas passou 6 vezes seguidas, com arquivos diferentes, sem queda do núcleo (3 GB de limite, 1,7 GB de pico). No "Revisar texto reconhecido", a página densa foi de 224 para 270 palavras certas. Na tela, um PDF com uma folha em branco mostrou o aviso da página 2.
+- **No arquivo do servidor** (informado pela sessão dele): sem a opção, 20 de 23 páginas certas; com ela, 23 de 23.
+- **O aviso não prende a fila:** a leitura que procura as páginas sem texto usa os limites e o prazo que já valiam nas outras. Um PDF montado de propósito, de poucos KB, a prendia por mais de um minuto.
+- **Suíte completa:** em 2026-12-22 15:42–15:53 UTC, no Windows 11 com Python 3.12.10 e o núcleo em contêiner (a imagem nova, com OCR de verdade): 1.553 passaram, 3 falharam e 16 foram pulados, em 2 partes paralelas mais o fluxo principal sozinho (`pytest-20261222T154238Z-*`). As 3 falhas eram do contêiner de teste, que subiu sem a `SPRING_APPLICATION_JSON` do `compose.yaml` (vinculação de conta desligada e autoridade de tempo liberada). Com a configuração certa, passaram: a da licença na imagem nova e no núcleo local, as duas do carimbo de tempo no núcleo local (`pytest-20261222T154238Z-repetidos`). Total: **1.556 passed, 0 failed, 16 skipped**. O teste de OCR que ficava em `xfail` sem o Tesseract agora roda.
+- **Falta:** repetir no servidor, com as duas imagens recompiladas, os três verificadores, a checagem de 23 páginas algumas vezes e as 400 páginas.
 
 ### 3.20 Primeira instalação num servidor Linux (2026-12-22)
 
@@ -493,7 +506,7 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 
 ## 4. Pendências, em ordem (o primeiro teste pendente é o 1)
 
-1. **Servidor Linux nativo:** passou em `6acc85a` e em `e2e97af` (seção 3.20). Falta repetir o bloco abaixo com o OCR em blocos (79 checagens) e ler um PDF digitalizado de 400 páginas (seção 3.21):
+1. **Servidor Linux nativo:** passou em `6acc85a` e em `e2e97af` (seção 3.20). Em `7ddfa24`, as 400 páginas digitalizadas passaram, e as funções ficaram em 78 de 79. Falta repetir o bloco abaixo com a correção da ADR 78 (seção 3.21), recompilando as duas imagens:
    ```sh
    ./scripts/obter-upstream.sh && ./scripts/gerar-segredos.sh && cp .env.example .env
    docker compose up -d --build && docker compose ps

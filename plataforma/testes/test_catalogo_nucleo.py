@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 
 import pytest
 from pypdf import PdfReader
@@ -94,6 +95,20 @@ def test_ocr_no_nucleo_pagina_digitalizada(contas, executor):
         pytest.xfail(f"OCR indisponível neste ambiente de desenvolvimento (Windows sem Tesseract no PATH): {t['erro']['codigo']}")
     texto = " ".join(textos(ana.get(f"/api/v1/versoes/{t['resultado']['saidas'][0]['versao_id']}/conteudo").content))
     assert "PROCURA" in texto.upper(), texto
+
+
+def test_ocr_no_nucleo_le_pagina_com_borda_escura_de_scanner(contas, executor):
+    """Folha torta sobre fundo cinza, com 306 palavras. Com o método padrão do Tesseract, um terço delas sumia: 189 lidas, 156 certas
+    (ADR 78). Hoje aparecem todas; as erradas são letras trocadas, normais em letra pequena a 108 dpi."""
+    ana = contas["ana"]
+    d = ana.enviar("Borda.pdf", (Path(__file__).parent / "dados" / "borda-de-scanner.pdf").read_bytes()).json()
+    r, t = ana.operar("ocr", [d["versao_atual"]["id"]], executor, idiomas=["por"])
+    if t["estado"] != "concluido":
+        pytest.xfail(f"OCR indisponível neste ambiente de desenvolvimento (Windows sem Tesseract no PATH): {t['erro']['codigo']}")
+    lidas = " ".join(textos(ana.get(f"/api/v1/versoes/{t['resultado']['saidas'][0]['versao_id']}/conteudo").content)).split()
+    esperadas = "contrato autor requer prazo recurso valor processo parte pedido juntada tutela custas laudo testemunha acordo penhora".split()
+    certas = sum(p in esperadas for p in lidas)
+    assert len(lidas) >= 290 and certas >= 230, (len(lidas), certas, lidas[:40])
 
 
 def test_parametros_validados_no_servidor(contas):

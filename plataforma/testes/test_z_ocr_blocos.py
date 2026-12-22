@@ -68,13 +68,15 @@ def _numero(pagina) -> int:
     return d[0] * 256 + d[1]
 
 
-def _ocr_falso(dados: bytes, forcar: bool = False) -> bytes:
+def _ocr_falso(dados: bytes, forcar: bool = False, ilegiveis=()) -> bytes:
     w = PdfWriter(clone_from=io.BytesIO(dados))
     for i, p in enumerate(w.pages):
         nativa = "/Font" in p["/Resources"]
         if nativa and not forcar:
             continue
         nome, numero = f"/OCR-{i}abc", 0 if nativa else _numero(p)
+        if numero in ilegiveis:
+            continue
         if not forcar:
             p["/Resources"]["/XObject"][N(nome)] = _camada(w, f"lida {numero}")
             p[N("/Contents")] = w._add_object(_fluxo(b"q " + nome.encode() + b" Do Q " + p.get_contents().get_data()))
@@ -100,15 +102,15 @@ def _ocr_falso(dados: bytes, forcar: bool = False) -> bytes:
 
 
 class NucleoFalso:
-    def __init__(self, forcar=False, ao_chamar=None):
-        self.enviados, self.forcar, self.ao_chamar = [], forcar, ao_chamar
+    def __init__(self, forcar=False, ao_chamar=None, ilegiveis=()):
+        self.enviados, self.forcar, self.ao_chamar, self.ilegiveis = [], forcar, ao_chamar, ilegiveis
 
     def chamar(self, endpoint, arquivos, campos=None, timeout_s=None, **_):
         assert endpoint == "/api/v1/misc/ocr-pdf"
         self.enviados.append(arquivos[0][1])
         if self.ao_chamar:
             self.ao_chamar(len(self.enviados))
-        return Resposta(_ocr_falso(arquivos[0][1], self.forcar), "application/pdf", 1)
+        return Resposta(_ocr_falso(arquivos[0][1], self.forcar, self.ilegiveis), "application/pdf", 1)
 
     def paginas(self):
         return [len(PdfReader(io.BytesIO(d)).pages) for d in self.enviados]
@@ -277,6 +279,36 @@ def test_ocr_de_poucas_paginas_continua_numa_chamada_so(app, admin, estado, fila
     assert _trabalho(u, tid)["estado"] == "concluido" and nucleo.enviados == [dados]
 
 
+@pytest.mark.parametrize("paginas, ilegiveis", [(45, [3, 21, 45]), (10, [4]), (10, [])])
+def test_o_resultado_diz_quais_paginas_ficaram_sem_texto(app, admin, estado, fila_limpa, paginas, ilegiveis):
+    """Uma certidão ilegível no meio dos autos não aparece na busca: a pessoa precisa saber qual é."""
+    u = _conta(app, admin, f"ocrvazia{paginas}{len(ilegiveis)}")
+    ex = estado.executor()
+    ex.stirling = NucleoFalso(ilegiveis=ilegiveis)
+    tid = _pedir(u, _digitalizado(paginas))
+    ex.executar_um()
+    t = _trabalho(u, tid)
+    assert t["estado"] == "concluido" and t["resultado"]["conferencia"].get("paginas_sem_texto") == ilegiveis, t
+
+
+def test_procurar_paginas_sem_texto_nao_prende_a_fila(monkeypatch):
+    """Desenhos que se chamam em cadeia: poucos KB viram milhões de comandos. Sem prazo, a leitura prendia quem faz o OCR."""
+    import time
+
+    w = PdfWriter()
+    p = w.add_blank_page(600, 800)
+    fonte = w._add_object(DictionaryObject({N("/Type"): N("/Font"), N("/Subtype"): N("/Type1"), N("/BaseFont"): N("/Helvetica")}))
+    desenho = w._add_object(_fluxo(b"BT /F1 9 Tf (a) Tj ET " + b"1 2 m 3 4 l S " * 2000, Type=N("/XObject"), Subtype=N("/Form"), BBox=_nums(0, 0, 600, 800),
+                                   Resources=DictionaryObject({N("/Font"): DictionaryObject({N("/F1"): fonte})})))
+    p[N("/Resources")] = DictionaryObject({N("/Font"): DictionaryObject({N("/F1"): fonte}), N("/XObject"): DictionaryObject({N("/X"): desenho})})
+    p[N("/Contents")] = w._add_object(_fluxo(b"/X Do " * 4000))
+    b = io.BytesIO()
+    w.write(b)
+    monkeypatch.setattr(ocr_blocos, "PRAZO_SEM_TEXTO_S", 1)
+    antes = time.monotonic()
+    assert ocr_blocos.paginas_sem_texto(b.getvalue()) is None and time.monotonic() - antes < 10
+
+
 def test_cancelar_para_o_ocr_no_bloco_seguinte(app, admin, estado, fila_limpa):
     u = _conta(app, admin, "ocrcancela")
     ex = estado.executor()
@@ -301,9 +333,10 @@ def test_o_prazo_conta_do_ultimo_bloco_pronto(app, admin, estado, fila_limpa, mo
 
 def test_ocr_numa_sequencia_tambem_vai_em_blocos(estado):
     ex = estado.executor()
-    ex.stirling = nucleo = NucleoFalso()
+    ex.stirling = nucleo = NucleoFalso(ilegiveis=[22])
     ex._avancar = lambda feitas, total: None
-    saidas, _, _ = ex._em_sequencia({"documento_nome": "Autos.pdf"}, _digitalizado(30), [{"operacao": "ocr", "parametros": {}}], {"ocr"}, "a automação")
+    saidas, passos, _ = ex._em_sequencia({"documento_nome": "Autos.pdf"}, _digitalizado(30), [{"operacao": "ocr", "parametros": {}}], {"ocr"}, "a automação")
+    assert passos[0]["paginas_sem_texto"] == [22]
     assert nucleo.paginas() == [20, 10] and len(PdfReader(io.BytesIO(saidas[0].dados)).pages) == 30
 
 
@@ -372,6 +405,21 @@ def test_o_java_do_nucleo_deixa_espaco_e_devolve_a_memoria():
         opcoes = re.search(r'JAVA_TOOL_OPTIONS[:=] ?"([^"]+)"', (RAIZ / arquivo).read_text("utf-8")).group(1)
         assert int(re.search(r"MaxRAMPercentage=(\d+)", opcoes).group(1)) <= 50, arquivo
         assert "-XX:+UseG1GC" in opcoes and re.search(r"G1PeriodicGCInterval=[1-9]\d+", opcoes), arquivo
+
+
+def test_as_duas_imagens_leem_a_pagina_com_borda_escura_de_scanner():
+    """O método padrão do Tesseract faz da borda cinza uma moldura preta e perde o texto de dentro, sem erro nenhum. O Stirling e o
+    PdfCraft não têm opção para isso, mas os dois aceitam o caminho do programa: é por ele que a opção entra (ADR 78)."""
+    nucleo, plataforma = ((RAIZ / p / "Dockerfile").read_text("utf-8") for p in ("nucleo", "plataforma"))
+    caminho = re.search(r"SYSTEM_CUSTOMPATHS_OPERATIONS_OCRMYPDF=(\S+)", nucleo).group(1)
+    assert re.search(r'exec /opt/venv/bin/ocrmypdf --tesseract-thresholding sauvola "\$@".*> ' + re.escape(caminho), nucleo)
+    caminho = re.search(r"AUTOSPDF_TESSERACT=(\S+)", plataforma).group(1)
+    assert re.search(r'exec /usr/bin/tesseract -c thresholding_method=2 "\$@".*> ' + re.escape(caminho), plataforma)
+
+
+def test_a_tela_avisa_das_paginas_sem_texto():
+    js = (RAIZ / "plataforma/autospdf/web/ferramentas.js").read_text("utf-8")
+    assert js.count("avisoSemTexto(") == 3 and "sem texto" in js   # a função, o resultado do OCR e o passo de uma automação
 
 
 def test_a_tela_mostra_o_andamento_por_paginas():

@@ -1086,6 +1086,13 @@ function resultadoTrabalho(op, t) {
   return caixa;
 }
 
+/** Depois do OCR: páginas em branco ou que não puderam ser lidas. A busca não as encontra. */
+function avisoSemTexto(paginas) {
+  const mostradas = paginas.slice(0, 30).join(", ") + (paginas.length > 30 ? ` e mais ${paginas.length - 30}` : "");
+  return paginas.length === 1 ? `A página ${mostradas} ficou sem texto: está em branco ou não pôde ser lida. A busca não a encontra.`
+    : `As páginas ${mostradas} ficaram sem texto: estão em branco ou não puderam ser lidas. A busca não as encontra.`;
+}
+
 /** Imagem e cor, fontes e notas: o que a conferência independente encontrou além de “conferido”. */
 function notasDaConferencia(c) {
   const itens = [];
@@ -1093,6 +1100,7 @@ function notasDaConferencia(c) {
     + (c.imagens_restantes ? `; ${plural(c.imagens_restantes, "imagem ficou", "imagens ficaram")} (dentro de anotações ou desenhos agrupados).` : ".") }));
   if (Array.isArray(c.paginas_em_branco) && c.paginas_em_branco.length) itens.push(blocoAviso(`${c.paginas_em_branco.length === 1 ? "A página" : "As páginas"} `
     + `${c.paginas_em_branco.join(", ")} ${c.paginas_em_branco.length === 1 ? "ficou" : "ficaram"} em branco: eram só imagem (digitalização). O original continua preservado.`));
+  if (Array.isArray(c.paginas_sem_texto) && c.paginas_sem_texto.length) itens.push(blocoAviso(avisoSemTexto(c.paginas_sem_texto)));
   if (c.texto_pesquisavel === false) itens.push(blocoAviso(c.aviso || "O resultado é só imagem: o texto deixou de ser selecionável e pesquisável."));
   if (Array.isArray(c.sem_incorporar_antes)) {
     const feitas = c.sem_incorporar_antes.filter((f) => !(c.sem_incorporar_depois || []).includes(f));
@@ -1242,7 +1250,8 @@ function resultadoAutomacao(c) {
     ol.append(el("li", { class: "item-checklist" + (atencao ? " atencao" : "") },
       el("span", { class: "marca-checklist", "aria-hidden": "true" }, icone(atencao ? "alerta" : "check", 13)),
       el("span", { class: "texto-checklist" }, el("span", { class: "nome-passo", texto: `${ps.passo ?? ""}${ps.passo != null ? ". " : ""}${ps.nome || nomeOperacao(ps.operacao)}` }),
-        detalhes ? el("span", { class: "sutil", texto: detalhes }) : null)));
+        detalhes ? el("span", { class: "sutil", texto: detalhes }) : null,
+        ps.paginas_sem_texto ? el("span", { class: "sutil", texto: avisoSemTexto(ps.paginas_sem_texto) }) : null)));
   }
   return el("div", { class: "checklist-automacao" },
     el("p", { class: "checklist-titulo" }, icone("automacao", 15), el("strong", { texto: `Automação “${(c.automacao && c.automacao.nome) || "sem nome"}”` }),
