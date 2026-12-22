@@ -1,0 +1,130 @@
+# AutosPDF
+
+Plataforma livre de PDF para escritórios de advocacia. Roda no **seu servidor**, com Docker, e é usada pelo **navegador**, em
+português do Brasil. Os documentos não saem da sua rede, a menos que você ligue uma integração externa e confirme o envio.
+
+[![Licença: AGPL-3.0](https://img.shields.io/badge/licen%C3%A7a-AGPL--3.0-blue)](LICENSE)
+
+![Tela principal do AutosPDF, com a lista de ferramentas à esquerda e os arquivos à direita](relatorios/interface/10-bancada-estilo-stirling.jpg)
+
+O AutosPDF junta a parte de código aberto do [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF) (MIT), que faz as
+operações de PDF, e o [PdfCraft](https://github.com/storytold/pdfcraft) (MIT/Apache-2.0), que verifica tarjas e trata texto. Em
+volta dos dois, este projeto acrescenta o que um escritório precisa: contas, equipes, permissões por arquivo, versões, auditoria,
+assinaturas e automações.
+
+> **Situação:** versão 0.1, em desenvolvimento. Foi testada com Docker Compose no Docker Desktop (motor Linux). Falta repetir a
+> instalação num servidor Linux nativo. Comece por um ambiente de teste, com documentos fictícios.
+
+## O que faz
+
+São 93 operações, na interface e na API:
+
+| Área | Recursos |
+|---|---|
+| **Organizar** | Unir, dividir, girar, reordenar e extrair páginas; marcadores, anexos e portfólios; numeração Bates em sequência por vários arquivos |
+| **Converter** | De Word, Excel, PowerPoint, OpenDocument, HTML, e-mail, imagens e EPUB para PDF; de PDF para PDF/A, Word, Excel, CSV, texto, imagens e outros |
+| **OCR** | Reconhecimento de texto, com revisão palavra a palavra sobre a imagem |
+| **Tarjar** | Por termo ou por área, com **verificação automática** de texto que continua recuperável sob a tarja |
+| **Editar** | Texto e parágrafos na própria página, anotações, carimbos, formulários, cabeçalho e rodapé |
+| **Assinar** | Certificado A1, token A3 ligado ao servidor, imagem da assinatura, carimbo de tempo e pedidos de assinatura a várias pessoas |
+| **Conferir** | Comparar versões, validar assinaturas, achar informação oculta, JavaScript, revisões antigas e problemas de acessibilidade |
+| **Trabalhar em equipe** | Equipes, papéis por arquivo, comentários, links com prazo, envio de fotos pelo celular com QR Code |
+| **Automatizar** | Sequências de operações, lotes, pastas monitoradas, políticas obrigatórias, API REST e servidor MCP |
+| **Administrar** | Auditoria encadeada, login único (OIDC e SAML), SCIM, organizações isoladas, S3, vários servidores, métricas e backup |
+
+Integrações opcionais, todas **desligadas por padrão**: Nextcloud, Google Drive, OneDrive/SharePoint e assistente de IA (modelo na
+sua rede ou provedor externo).
+
+<table>
+<tr>
+<td width="50%"><img src="relatorios/interface/15-tarja-por-area-verificada.jpg" alt="Tarja aplicada e verificada, sem indícios de texto recuperável"><br><sub>Tarja aplicada e conferida em seguida</sub></td>
+<td width="50%"><img src="relatorios/interface/39-token-assinado-conferido.jpg" alt="Documento de teste assinado com token e conferência da assinatura ao lado"><br><sub>Assinatura com token (de teste) e conferência</sub></td>
+</tr>
+</table>
+
+## Instalar
+
+Você precisa de um servidor Linux x86_64 com Docker Engine 24+ e Compose v2, 4 vCPU, 8 GB de memória e 20 GB livres.
+
+```sh
+git clone https://github.com/opera02/autospdf.git && cd autospdf
+./scripts/obter-upstream.sh      # baixa o Stirling-PDF e o PdfCraft nas revisões fixadas
+./scripts/gerar-segredos.sh      # cria as senhas e chaves desta instalação em segredos/
+cp .env.example .env             # ajuste domínio, porta e limites
+docker compose up -d --build     # a primeira compilação demora
+docker compose ps                # todos os serviços devem ficar "healthy"
+```
+
+Abra `https://localhost:8443` (ou o domínio que você definiu no `.env`) e entre com `AUTOSPDF_ADMIN_EMAIL` e a senha de
+`segredos/admin_senha.txt`. A troca da senha é pedida no primeiro acesso. Com o certificado local padrão, o navegador mostra um
+aviso até você instalar a autoridade do Caddy.
+
+**Guarde uma cópia de `segredos/` e do volume de chaves, separada da cópia dos dados.** Sem as chaves, os documentos não podem ser
+recuperados.
+
+O [guia de instalação](docs/instalacao.md) trata de TLS, backup, instalação sem internet, integrações, token A3 e vários servidores.
+
+## Segurança
+
+- A permissão é conferida no servidor, por arquivo e por ação. O original é preservado; cada operação cria uma versão nova.
+- Os documentos ficam cifrados em disco, com as chaves separadas dos dados.
+- Os conversores rodam em contêineres sem privilégios, sem internet e com limites de memória e tempo.
+- Só o proxy publica porta. Os logs e as métricas não levam nomes de arquivos, pessoas ou conteúdo.
+
+Em dezembro de 2026, o projeto passou por uma revisão de segurança com agentes de IA, e as falhas confirmadas foram corrigidas com
+testes ([registro](docs/progresso.md)). Isso não substitui uma auditoria independente, que ainda não foi feita.
+
+O [modelo de ameaças](THREAT-MODEL.md) diz o que o projeto protege e contra quem. Encontrou uma falha? Siga o [SECURITY.md](SECURITY.md) e
+não abra uma issue pública.
+
+## O que o projeto não promete
+
+- **Validade jurídica.** A plataforma assina e confere a integridade, mas não garante validade jurídica nem a confiança na cadeia ICP-Brasil.
+- **Conformidade com a LGPD.** Ela depende de como o escritório usa e administra o sistema.
+- **Tarja infalível.** A verificação reduz o risco, mas não substitui a conferência humana.
+- **Paridade total com os planos pagos do Stirling-PDF.** De 101 itens acompanhados, 92 estão validados por teste, 8 parciais e 1 fora do
+  escopo (aplicativo de desktop). Veja a [matriz](docs/paridade.csv) e as [lacunas](docs/lacunas.md).
+
+Entre os itens parciais: Google Drive e Microsoft foram testados só com simuladores; a assinatura com token A3 funcionou com um token
+físico no Windows, mas falta repetir num servidor Linux.
+
+## Como funciona
+
+```mermaid
+flowchart LR
+  N[Navegador, API ou MCP] -->|HTTPS| P[Proxy]
+  P --> A[Plataforma]
+  A --> B[(Banco e fila)]
+  T[Trabalhador] --> B
+  A --> D[(Arquivos cifrados)]
+  T --> D
+  T --> S[Núcleo Stirling-PDF]
+  T --> V[Verificador PdfCraft]
+```
+
+| Pasta | Conteúdo |
+|---|---|
+| `plataforma/` | Aplicação (Python e FastAPI), interface web e testes |
+| `nucleo/` | Imagem do núcleo Stirling-PDF, compilada só da parte MIT |
+| `implantacao/`, `compose*.yaml` | Proxy, observabilidade e variações da instalação |
+| `scripts/` | Instalação, verificação e desenvolvimento |
+| `docs/` | [Arquitetura e decisões](docs/arquitetura.md), [análise técnica](docs/analise.md), [andamento](docs/progresso.md) |
+| `relatorios/` | Resultados dos testes, capturas de tela e SBOM |
+
+## Contribuir
+
+Relatos de erro, ideias, documentação e código são bem-vindos. Leia o [CONTRIBUTING.md](CONTRIBUTING.md) antes de começar e use
+**somente dados fictícios**, inclusive em capturas de tela.
+
+## Licença
+
+O código do AutosPDF está sob a [GNU Affero General Public License, versão 3](LICENSE). Você pode usar, estudar, alterar e
+distribuir. Se oferecer uma versão alterada a outras pessoas pela rede, ofereça também o código dela: publique a sua versão e
+informe o endereço em `AUTOSPDF_URL_CODIGO_FONTE`, que aparece no link "Código-fonte" da interface.
+
+Os componentes de terceiros mantêm as próprias licenças, listadas nos [avisos](docs/licencas/AVISOS-TERCEIROS.md) e no
+[inventário](docs/licencas/inventario.csv).
+
+O AutosPDF é um projeto independente, sem vínculo com o Stirling-PDF ou o PdfCraft nem apoio deles. As funções equivalentes às dos
+planos pagos foram escritas do zero; nenhum código restrito do Stirling-PDF é usado, e nada aqui exige conta, licença ou crédito do
+fornecedor.

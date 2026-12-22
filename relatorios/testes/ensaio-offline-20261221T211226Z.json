@@ -1,0 +1,88 @@
+{
+  "ensaio": "instalação sem internet (OFF-02, ADR 64)",
+  "quando": "20261221T211226Z",
+  "ok": true,
+  "aprovadas": 11,
+  "total": 11,
+  "etapas": [
+    {
+      "etapa": "pacote íntegro na origem (SHA256SUMS e manifesto)",
+      "ok": true,
+      "pacote": "pacote-offline"
+    },
+    {
+      "etapa": "máquina isolada no ar, numa rede sem rota para fora",
+      "ok": true,
+      "rede_interna": true,
+      "docker": "29.10.2",
+      "imagem": "docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c"
+    },
+    {
+      "etapa": "sem internet: DNS, HTTPS por IP e docker pull falham",
+      "ok": true,
+      "dns": "\t127.0.0.11:53\n\n** server can't find registry-1.docker.io: SERVFAIL\n\n** server can't find registry-1.docker.io: SERVFAIL",
+      "https": "wget: can't connect to remote host (1.1.1.1): Network unreachable",
+      "pull": "request: Head \"https://registry-1.docker.io/v2/library/hello-world/manifests/latest\": dial tcp: lookup registry-1.docker.io on 127.0.0.11:53: server misbehaving"
+    },
+    {
+      "etapa": "máquina isolada começa sem imagens",
+      "ok": true,
+      "imagens": "0"
+    },
+    {
+      "etapa": "instalar-offline.sh: somas conferidas, imagens carregadas com o digest do manifesto",
+      "ok": true,
+      "carregadas": [
+        "autospdf/nucleo-stirling:3.6.2-504c5dc",
+        "autospdf/plataforma:0.1.0",
+        "caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d",
+        "postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325"
+      ],
+      "saida": "428579955fec06c5db325\n3/3 copiando o projeto para /opt/autospdf...\n\nPróximos passos (docs/instalacao.md, seção 2, Instalação sem internet):\n  cd /opt/autospdf\n  sh scripts/gerar-segredos.sh\n  cp .env.example .env    # ajuste domínio, porta e certificado\n  docker compose up -d --no-build --pull never"
+    },
+    {
+      "etapa": "segredos gerados e .env do modelo",
+      "ok": true,
+      "saida": "organização desligada)\n\nSenha inicial do administrador: arquivo ./segredos/admin_senha.txt (troque após o primeiro acesso).\nFaça backup de ./segredos e do volume de chaves em local separado dos dados."
+    },
+    {
+      "etapa": "docker compose up --no-build --pull never",
+      "ok": true,
+      "saida": "tainer autospdf-banco-1 Healthy \n Container autospdf-nucleo-1 Healthy \n Container autospdf-plataforma-1 Starting \n Container autospdf-plataforma-1 Started \n Container autospdf-plataforma-1 Waiting \n Container autospdf-plataforma-1 Healthy \n Container autospdf-proxy-1 Starting \n Container autospdf-trabalhador-1 Starting \n Container autospdf-proxy-1 Started \n Container autospdf-trabalhador-1 Started"
+    },
+    {
+      "etapa": "todos os serviços no ar e saudáveis",
+      "ok": true,
+      "servicos": {
+        "banco": "running/healthy",
+        "nucleo": "running/healthy",
+        "plataforma": "running/healthy",
+        "proxy": "running/-",
+        "trabalhador": "running/healthy",
+        "verificador": "running/healthy"
+      }
+    },
+    {
+      "etapa": "nenhuma imagem além das do pacote",
+      "ok": true,
+      "imagens": 4,
+      "do_pacote": 4
+    },
+    {
+      "etapa": "verificar_implantacao.py sem internet",
+      "ok": true,
+      "saida": "   login único e SCIM: desligados por padrão, ou só com caminhos próprios e token {'provedores': [], 'senha': 'todos', 'metadados_saml': 404, 'scim': 404}\nOK    arquivo inválido recusado com erro legível {'codigo': 'formato_invalido'}\nOK    cadeia de auditoria íntegra {'registros': 44}\nresultado: ok",
+      "relatorio": {
+        "resultado": "ok",
+        "etapas": 20,
+        "aprovadas": 20,
+        "falhas": []
+      }
+    },
+    {
+      "etapa": "a plataforma em execução não alcança a internet",
+      "ok": true,
+      "saida": "aise exceptions[0]\n  File \"/usr/local/lib/python3.12/socket.py\", line 850, in create_connection\n    sock.connect(sa)\nOSError: [Errno 101] Network is unreachable"
+    }
+  ]
+}

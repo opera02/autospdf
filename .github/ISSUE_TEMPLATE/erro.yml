@@ -1,0 +1,37 @@
+name: Relatar um erro
+description: Algo não funcionou como deveria
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Não anexe documentos reais.** Issues são públicas: use só PDFs, nomes, números de processo e capturas de tela fictícios.
+        Falhas de segurança vão pelo relato privado descrito no SECURITY.md, nunca por aqui.
+  - type: textarea
+    id: ocorrido
+    attributes:
+      label: O que aconteceu e o que você esperava
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: Passos para repetir
+    validations:
+      required: true
+  - type: input
+    id: versao
+    attributes:
+      label: Versão ou commit
+    validations:
+      required: true
+  - type: input
+    id: ambiente
+    attributes:
+      label: Sistema do servidor, versão do Docker e navegador
+  - type: checkboxes
+    id: dados
+    attributes:
+      label: Dados
+      options:
+        - label: Conferi que não há dados reais de clientes, senhas ou chaves neste relato.
+          required: true

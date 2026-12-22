@@ -1,0 +1,258 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- <projeto>\.venv\Scripts\python.exe
+armazenamento dos objetos: disco local
+rootdir: <projeto>\plataforma
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.16.0
+collecting ... collected 203 items
+
+testes/test_a_fluxo_entrega1.py::test_01_instalacao_limpa PASSED         [  0%]
+testes/test_a_fluxo_entrega1.py::test_02_ana_une_peticao_e_anexo PASSED  [  0%]
+testes/test_a_fluxo_entrega1.py::test_03_ordem_conferida_por_leitores_independentes PASSED [  1%]
+testes/test_a_fluxo_entrega1.py::test_04_reinicio_persistencia_e_auditoria PASSED [  1%]
+testes/test_a_fluxo_entrega1.py::test_04b_auditoria_somente_insercao PASSED [  2%]
+testes/test_a_fluxo_entrega1.py::test_05a_tarja_falsa_aponta_pagina_e_regiao PASSED [  2%]
+testes/test_a_fluxo_entrega1.py::test_05b_marcacao_pendente_avisa PASSED [  3%]
+testes/test_a_fluxo_entrega1.py::test_05c_tarja_aplicada_sem_indicios_e_leitor_independente PASSED [  3%]
+testes/test_a_fluxo_entrega1.py::test_05d_falha_ou_timeout_e_inconclusiva_e_bloqueia_liberacao PASSED [  4%]
+testes/test_a_fluxo_entrega1.py::test_05e_nada_sigiloso_em_banco_logs_ou_auditoria PASSED [  4%]
+testes/test_a_fluxo_entrega1.py::test_05f_verificacao_vinculada_a_versao_exata PASSED [  5%]
+testes/test_a_fluxo_entrega1.py::test_06_bruno_compartilhamento_e_revogacao PASSED [  5%]
+testes/test_a_fluxo_entrega1.py::test_06b_equipe_e_link_externo PASSED   [  6%]
+testes/test_a_fluxo_entrega1.py::test_07_arquivo_invalido_erro_legivel_e_temporarios FAILED [  6%]
+testes/test_assinador.py::test_partida_sem_token_e_estado_normal_e_abre_quando_o_token_volta PASSED [  7%]
+testes/test_assinador.py::test_assina_so_digest_info_e_confere_a_assinatura_antes_de_devolver PASSED [  7%]
+testes/test_assinador.py::test_pin_errado_e_tentado_uma_vez_so_mesmo_depois_de_reiniciar_o_servico PASSED [  8%]
+testes/test_assinador.py::test_contador_baixo_ou_bloqueado_nao_tenta_login PASSED [  8%]
+testes/test_assinador.py::test_arquivo_do_pin_vazio_nao_gasta_tentativa PASSED [  9%]
+testes/test_assinador.py::test_administracao_libera_uma_tentativa_so_com_o_contador_baixo PASSED [  9%]
+testes/test_assinador.py::test_assinaturas_simultaneas_entram_em_fila PASSED [ 10%]
+testes/test_assinador.py::test_retirada_e_recolocacao_reabrem_a_sessao_sem_reiniciar PASSED [ 10%]
+testes/test_assinador.py::test_falhas_seguidas_reinicializam_a_biblioteca PASSED [ 11%]
+testes/test_assinador.py::test_limite_de_assinaturas_por_minuto PASSED   [ 11%]
+testes/test_assinador.py::test_dois_tokens_exigem_escolher_pela_serie PASSED [ 12%]
+testes/test_assinador.py::test_recusas_http_chegam_ao_cliente_mesmo_com_corpo_nao_lido PASSED [ 12%]
+testes/test_assinador.py::test_espaco_vazio_nao_conta_como_segundo_token PASSED [ 13%]
+testes/test_assinador.py::test_biblioteca_que_nao_carrega_vira_estado_e_nao_derruba PASSED [ 13%]
+testes/test_assinador.py::test_http_exige_o_segredo_e_nao_expoe_o_pin PASSED [ 14%]
+testes/test_i_office.py::test_documento_do_office_vira_pdf_novo[Peti\xe7\xe3o inicial.docx--] PASSED [ 14%]
+testes/test_i_office.py::test_documento_do_office_vira_pdf_novo[Custas.xlsx--] PASSED [ 15%]
+testes/test_i_office.py::test_documento_do_office_vira_pdf_novo[Sustenta\xe7\xe3o.pptx--] PASSED [ 15%]
+testes/test_i_office.py::test_documento_do_office_vira_pdf_novo[Contrato.odt--] PASSED [ 16%]
+testes/test_i_office.py::test_documento_do_office_vira_pdf_novo[Parcelas.ods--] PASSED [ 16%]
+testes/test_i_office.py::test_documento_do_office_vira_pdf_novo[Sustenta\xe7\xe3o.odp--] PASSED [ 17%]
+testes/test_i_office.py::test_documento_do_office_vira_pdf_novo[Nota.rtf--] PASSED [ 17%]
+testes/test_i_office.py::test_documento_do_office_vira_pdf_novo[Rol.txt--] PASSED [ 18%]
+testes/test_i_office.py::test_documento_do_office_vira_pdf_novo[Rol antigo.txt--] PASSED [ 18%]
+testes/test_i_office.py::test_documento_do_office_vira_pdf_novo[Parcelas.csv--] PASSED [ 19%]
+testes/test_i_office.py::test_extensao_que_nao_corresponde_ao_conteudo_e_recusada PASSED [ 19%]
+testes/test_i_office.py::test_formatos_com_macro_antigos_ou_desconhecidos_sao_recusados PASSED [ 20%]
+testes/test_i_office.py::test_expansao_excessiva_e_recusada_antes_do_nucleo PASSED [ 20%]
+testes/test_i_office.py::test_tamanho_declarado_falso_nao_engana_o_limite PASSED [ 21%]
+testes/test_i_office.py::test_caminho_fora_do_pacote_e_recusado PASSED   [ 21%]
+testes/test_i_office.py::test_documento_danificado_da_erro_que_fala_do_documento PASSED [ 22%]
+testes/test_i_office.py::test_nome_original_nao_vai_ao_nucleo_e_auditoria_registra PASSED [ 22%]
+testes/test_i_office.py::test_exige_sessao_e_csrf PASSED                 [ 23%]
+testes/test_n_listagem.py::test_lista_maior_que_a_pagina_avisa_e_da_acesso_a_todos PASSED [ 23%]
+testes/test_n_listagem.py::test_paginas_nao_repetem_nem_pulam_com_datas_iguais PASSED [ 24%]
+testes/test_n_listagem.py::test_ultima_pagina_exata_nao_promete_mais PASSED [ 24%]
+testes/test_n_listagem.py::test_arquivo_novo_ou_excluido_entre_paginas_nao_desloca_a_lista PASSED [ 25%]
+testes/test_n_listagem.py::test_cursor_adulterado_e_recusado[x] PASSED   [ 25%]
+testes/test_n_listagem.py::test_cursor_adulterado_e_recusado[!!!!] PASSED [ 26%]
+testes/test_n_listagem.py::test_cursor_adulterado_e_recusado[MjAyNi0wMS0wMQ] PASSED [ 26%]
+testes/test_n_listagem.py::test_cursor_adulterado_e_recusado[MjAyNi0wMS0wMVQwMDowMDowMHx4] PASSED [ 27%]
+testes/test_n_listagem.py::test_cursor_adulterado_e_recusado[cursor4] PASSED [ 27%]
+testes/test_n_listagem.py::test_pedido_invalido_e_recusado_sem_repetir_o_valor[pedido0] PASSED [ 28%]
+testes/test_n_listagem.py::test_pedido_invalido_e_recusado_sem_repetir_o_valor[pedido1] PASSED [ 28%]
+testes/test_n_listagem.py::test_pedido_invalido_e_recusado_sem_repetir_o_valor[pedido2] PASSED [ 29%]
+testes/test_n_listagem.py::test_pedido_invalido_e_recusado_sem_repetir_o_valor[pedido3] PASSED [ 29%]
+testes/test_n_listagem.py::test_pedido_invalido_e_recusado_sem_repetir_o_valor[pedido4] PASSED [ 30%]
+testes/test_n_listagem.py::test_pedido_invalido_e_recusado_sem_repetir_o_valor[pedido5] PASSED [ 30%]
+testes/test_n_listagem.py::test_pedido_invalido_e_recusado_sem_repetir_o_valor[pedido6] PASSED [ 31%]
+testes/test_n_listagem.py::test_busca_acha_o_arquivo_que_nao_veio_na_primeira_pagina[procura\xe7\xe3o ANTIGA] PASSED [ 31%]
+testes/test_n_listagem.py::test_busca_acha_o_arquivo_que_nao_veio_na_primeira_pagina[PROCURA\xc7\xc3O] PASSED [ 32%]
+testes/test_n_listagem.py::test_busca_acha_o_arquivo_que_nao_veio_na_primeira_pagina[100%_final] PASSED [ 32%]
+testes/test_n_listagem.py::test_busca_acha_o_arquivo_que_nao_veio_na_primeira_pagina[  antiga  ] PASSED [ 33%]
+testes/test_n_listagem.py::test_busca_acha_o_arquivo_que_nao_veio_na_primeira_pagina[procurac\u0327a\u0303o] PASSED [ 33%]
+testes/test_n_listagem.py::test_busca_nao_diferencia_acentos_nem_cedilha[procuracao-1] PASSED [ 33%]
+testes/test_n_listagem.py::test_busca_nao_diferencia_acentos_nem_cedilha[PROCURACAO ANTIGA-1] PASSED [ 34%]
+testes/test_n_listagem.py::test_busca_nao_diferencia_acentos_nem_cedilha[peca 1-100] PASSED [ 34%]
+testes/test_n_listagem.py::test_busca_nao_diferencia_acentos_nem_cedilha[mais rec\xe9nte-1] PASSED [ 35%]
+testes/test_n_listagem.py::test_busca_nao_diferencia_acentos_nem_cedilha[p\xeaca 1-100] PASSED [ 35%]
+testes/test_n_listagem.py::test_busca_sem_acentos_vale_para_maiusculas_e_preserva_os_outros_sinais[A\xe7\xe3o de Cobran\xe7a.pdf-acao de cobranca] PASSED [ 36%]
+testes/test_n_listagem.py::test_busca_sem_acentos_vale_para_maiusculas_e_preserva_os_outros_sinais[\xd3RG\xc3O JULGADOR.pdf-orgao] PASSED [ 36%]
+testes/test_n_listagem.py::test_busca_sem_acentos_vale_para_maiusculas_e_preserva_os_outros_sinais[Acordo n\xba 3.pdf-n\xba 3] PASSED [ 37%]
+testes/test_n_listagem.py::test_curingas_do_sql_valem_como_texto PASSED  [ 37%]
+testes/test_n_listagem.py::test_busca_pagina_so_os_resultados PASSED     [ 38%]
+testes/test_n_listagem.py::test_filtro_de_pasta_inclui_subpastas_e_nao_as_vizinhas PASSED [ 38%]
+testes/test_n_listagem.py::test_resumo_conta_o_acervo_inteiro PASSED     [ 39%]
+testes/test_n_listagem.py::test_consulta_por_ids_acompanha_a_versao_atual PASSED [ 39%]
+testes/test_n_listagem.py::test_consulta_por_versao_acha_o_documento PASSED [ 40%]
+testes/test_n_listagem.py::test_listagem_so_enxerga_o_que_a_conta_pode_ler PASSED [ 40%]
+testes/test_n_listagem.py::test_chave_precisa_do_escopo_de_leitura PASSED [ 41%]
+testes/test_n_listagem.py::test_nome_e_pasta_procurados_nao_vao_para_url_nem_registros PASSED [ 41%]
+testes/test_n_listagem.py::test_mcp_informa_que_ha_mais_e_continua_pelo_cursor PASSED [ 42%]
+testes/test_n_listagem.py::test_mcp_lista_completa_nao_traz_aviso PASSED [ 42%]
+testes/test_n_listagem.py::test_mcp_recusa_cursor_adulterado PASSED      [ 43%]
+testes/test_n_listagem.py::test_mcp_descreve_a_continuacao PASSED        [ 43%]
+testes/test_p_entradas.py::test_documento_vira_pdf_novo[html] PASSED     [ 44%]
+testes/test_p_entradas.py::test_documento_vira_pdf_novo[htm-cp1252] PASSED [ 44%]
+testes/test_p_entradas.py::test_documento_vira_pdf_novo[md] PASSED       [ 45%]
+testes/test_p_entradas.py::test_documento_vira_pdf_novo[markdown] PASSED [ 45%]
+testes/test_p_entradas.py::test_documento_vira_pdf_novo[epub] PASSED     [ 46%]
+testes/test_p_entradas.py::test_cbz_vira_pdf_com_uma_pagina_por_imagem_na_ordem_natural PASSED [ 46%]
+testes/test_p_entradas.py::test_svg_sai_no_tamanho_fisico[milimetros] PASSED [ 47%]
+testes/test_p_entradas.py::test_svg_sai_no_tamanho_fisico[so-viewbox] PASSED [ 47%]
+testes/test_p_entradas.py::test_svg_sai_no_tamanho_fisico[porcentagem] PASSED [ 48%]
+testes/test_p_entradas.py::test_svg_sai_no_tamanho_fisico[enorme] PASSED [ 48%]
+testes/test_p_entradas.py::test_email_mostra_quem_quando_e_o_que PASSED  [ 49%]
+testes/test_p_entradas.py::test_email_so_de_texto_e_com_cabecalhos_estranhos PASSED [ 49%]
+testes/test_p_entradas.py::test_imagem_colada_no_email_aparece_e_a_externa_e_avisada PASSED [ 50%]
+testes/test_p_entradas.py::test_corpo_do_email_nao_esconde_nem_imita_o_cabecalho PASSED [ 50%]
+testes/test_p_entradas.py::test_conversao_nao_busca_nada_fora_nem_roda_script[html] PASSED [ 51%]
+testes/test_p_entradas.py::test_conversao_nao_busca_nada_fora_nem_roda_script[md] PASSED [ 51%]
+testes/test_p_entradas.py::test_conversao_nao_busca_nada_fora_nem_roda_script[eml] PASSED [ 52%]
+testes/test_p_entradas.py::test_conversao_nao_busca_nada_fora_nem_roda_script[epub] PASSED [ 52%]
+testes/test_p_entradas.py::test_svg_perde_scripts_e_referencias_externas PASSED [ 53%]
+testes/test_p_entradas.py::test_texto_do_svg_aparece_mas_vira_traco_e_isso_e_avisado PASSED [ 53%]
+testes/test_p_entradas.py::test_svg_com_referencia_interna_quebrada_ainda_converte PASSED [ 54%]
+testes/test_p_entradas.py::test_pagina_com_imagem_externa_tem_aviso PASSED [ 54%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.exe--Formatos aceitos] PASSED [ 55%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.msg--.eml] PASSED [ 55%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.html--vazio] PASSED [ 56%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.html--n\xe3o \xe9 texto] PASSED [ 56%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.eml--n\xe3o \xe9 uma mensagem] PASSED [ 57%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.svg--n\xe3o \xe9 SVG0] PASSED [ 57%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.svg--n\xe3o \xe9 SVG1] PASSED [ 58%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.svg--entidades] PASSED [ 58%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.svg--repeti\xe7\xf5es] PASSED [ 59%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.svg--n\xedveis] PASSED [ 59%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.epub--n\xe3o \xe9 .epub] PASSED [ 60%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.epub--inv\xe1lido] PASSED [ 60%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.epub--prote\xe7\xe3o] PASSED [ 61%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.cbz--nenhuma imagem] PASSED [ 61%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.cbz--2.\xaa imagem] PASSED [ 62%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.cbz--n\xe3o \xe9 .cbz] PASSED [ 62%]
+testes/test_p_entradas.py::test_entrada_invalida_ou_perigosa_e_recusada_antes_do_nucleo[a.cbz--500] PASSED [ 63%]
+testes/test_p_entradas.py::test_pacote_que_se_expande_demais_e_recusado PASSED [ 63%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[img] PASSED [ 64%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[img-src] PASSED [ 64%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[md-img] PASSED [ 65%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[md-link] PASSED [ 65%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[comentario] PASSED [ 66%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[etiqueta] PASSED [ 66%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[cdata] PASSED [ 66%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[estilo] PASSED [ 67%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[multipartes] PASSED [ 67%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[remetente] PASSED [ 68%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[tipo] PASSED [ 68%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[css-comentario] PASSED [ 69%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[css-arroba] PASSED [ 69%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[css-url] PASSED [ 70%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[css-longo] PASSED [ 70%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[cadeia-de-usos] PASSED [ 71%]
+testes/test_p_entradas.py::test_entrada_feita_para_travar_termina_logo[entidades] PASSED [ 71%]
+testes/test_p_entradas.py::test_css_que_tenta_escapar_da_limpeza_e_descartado PASSED [ 72%]
+testes/test_p_entradas.py::test_aninhamento_profundo_no_email_nao_derruba_a_conversao PASSED [ 72%]
+testes/test_p_entradas.py::test_nome_original_nao_vai_ao_nucleo_e_auditoria_registra PASSED [ 73%]
+testes/test_p_entradas.py::test_exige_sessao_e_csrf PASSED               [ 73%]
+testes/test_t_manutencao.py::test_limpeza_dos_resultados_antigos_preserva_os_documentos PASSED [ 74%]
+testes/test_t_manutencao.py::test_retencao_da_auditoria_so_remove_o_que_ja_foi_exportado PASSED [ 74%]
+testes/test_t_manutencao.py::test_poda_recusa_cadeia_alterada PASSED     [ 75%]
+testes/test_t_manutencao.py::test_cobertura_da_exportacao_nao_pula_buracos PASSED [ 75%]
+testes/test_u_inspecao.py::test_catalogo_inspecao PASSED                 [ 76%]
+testes/test_u_inspecao.py::test_propriedades_do_pdf PASSED               [ 76%]
+testes/test_u_inspecao.py::test_verificar_pdfa PASSED                    [ 77%]
+testes/test_u_inspecao.py::test_javascript_e_mostrado_sem_executar PASSED [ 77%]
+testes/test_u_inspecao.py::test_incorporar_fontes PASSED                 [ 78%]
+testes/test_u_inspecao.py::test_remover_assinatura_digital PASSED        [ 78%]
+testes/test_u_inspecao.py::test_renomear_pelo_titulo PASSED              [ 79%]
+testes/test_u_inspecao.py::test_gravar_comentarios_como_notas PASSED     [ 79%]
+testes/test_y_armazenamento_s3.py::test_assinatura_v4_confere_com_os_exemplos_da_aws PASSED [ 80%]
+testes/test_y_armazenamento_s3.py::test_endpoint_privado_exige_permissao_e_http_so_na_rede_interna PASSED [ 80%]
+testes/test_y_armazenamento_s3.py::test_endpoint_sem_dns_na_partida_e_conferido_no_primeiro_pedido PASSED [ 81%]
+testes/test_y_armazenamento_s3.py::test_enderecos_da_aws_e_estilos_de_caminho PASSED [ 81%]
+testes/test_y_armazenamento_s3.py::test_grava_le_confere_e_remove_com_assinatura_conferida PASSED [ 82%]
+testes/test_y_armazenamento_s3.py::test_limites_repeticoes_e_redirecionamento PASSED [ 82%]
+testes/test_y_armazenamento_s3.py::test_envelope_cifrado_no_s3_detecta_alteracao_e_troca PASSED [ 83%]
+testes/test_y_armazenamento_s3.py::test_copia_objetos_do_disco_para_o_s3_e_de_volta PASSED [ 83%]
+testes/test_y_armazenamento_s3.py::test_backup_e_restauracao_com_objetos_no_s3 PASSED [ 84%]
+testes/test_y_armazenamento_s3.py::test_manifesto_com_caminho_estranho_nao_grava_no_destino PASSED [ 84%]
+testes/test_y_armazenamento_s3.py::test_configuracao_do_armazenamento_pelo_ambiente PASSED [ 85%]
+testes/test_y_armazenamento_s3.py::test_destino_local_mantem_o_layout_de_sempre PASSED [ 85%]
+testes/test_y_celular.py::test_fotos_e_pdfs_chegam_na_pasta_do_dono PASSED [ 86%]
+testes/test_y_celular.py::test_expiracao_cota_e_limite_de_sessoes PASSED [ 86%]
+testes/test_y_scim.py::test_scim_desligado_por_padrao PASSED             [ 87%]
+testes/test_y_scim.py::test_token_so_da_administracao_e_mostrado_uma_vez PASSED [ 87%]
+testes/test_y_scim.py::test_sem_token_ou_com_outra_credencial PASSED     [ 88%]
+testes/test_y_scim.py::test_configuracao_do_provedor_de_servico PASSED   [ 88%]
+testes/test_y_scim.py::test_criar_conta PASSED                           [ 89%]
+testes/test_y_scim.py::test_criar_repetido_e_recusado PASSED             [ 89%]
+testes/test_y_scim.py::test_corpo_invalido[isto nao e json-400-invalidSyntax] PASSED [ 90%]
+testes/test_y_scim.py::test_corpo_invalido[corpo1-400-invalidValue] PASSED [ 90%]
+testes/test_y_scim.py::test_corpo_invalido[corpo2-400-invalidValue] PASSED [ 91%]
+testes/test_y_scim.py::test_corpo_invalido[corpo3-400-invalidValue] PASSED [ 91%]
+testes/test_y_scim.py::test_filtros_e_paginacao PASSED                   [ 92%]
+testes/test_y_scim.py::test_administracao_e_invisivel PASSED             [ 92%]
+testes/test_y_scim.py::test_desativar_como_o_entra_id_encerra_as_sessoes PASSED [ 93%]
+testes/test_y_scim.py::test_patch_sem_path_como_o_okta PASSED            [ 93%]
+testes/test_y_scim.py::test_patch_troca_email_e_nome PASSED              [ 94%]
+testes/test_y_scim.py::test_put_substitui_a_conta PASSED                 [ 94%]
+testes/test_y_scim.py::test_excluir_desativa_preserva_os_dados_e_some_do_scim PASSED [ 95%]
+testes/test_y_scim.py::test_equipes_como_grupos PASSED                   [ 95%]
+testes/test_y_scim.py::test_grupo_nao_aceita_administracao_nem_conta_desconhecida PASSED [ 96%]
+testes/test_y_scim.py::test_excluir_grupo_tira_os_membros_e_preserva_a_equipe PASSED [ 96%]
+testes/test_y_token_a3.py::test_catalogo_e_desligado_sem_assinador PASSED [ 97%]
+testes/test_y_token_a3.py::test_administracao_ve_o_token_e_cadastra_com_titular PASSED [ 97%]
+testes/test_y_token_a3.py::test_so_o_titular_autoriza_e_revoga PASSED    [ 98%]
+testes/test_y_token_a3.py::test_assinar_com_o_token_confere_o_resultado_e_registra PASSED [ 98%]
+testes/test_y_token_a3.py::test_autorizacao_revogada_na_fila_nao_assina PASSED [ 99%]
+testes/test_y_token_a3.py::test_token_retirado_falha_sem_publicar PASSED [ 99%]
+testes/test_y_token_a3.py::test_titular_de_outra_organizacao_nao_e_aceito PASSED [100%]
+
+================================== FAILURES ===================================
+_____________ test_07_arquivo_invalido_erro_legivel_e_temporarios _____________
+
+contas = {'ana': <conftest.Usuario object at 0x000002754B057B60>, 'bruno': <conftest.Usuario object at 0x000002754B059E80>, 'ca...s': {'Contencioso': '922e950f-40b4-485b-89fe-e9688849b71e', 'Tributário': 'e5b7265e-757d-4013-934e-46e5a43a77d5'}, ...}
+pdfs = {'peticao.pdf': b'%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /...000000459 00000 n \n0000000613 00000 n \ntrailer\n<< /Size 8 /Root 1 0 R /Info 4 0 R >>\nstartxref\n755\n%%EOF\n', ...}
+executor = <autospdf.trabalhos.Executor object at 0x000002754B05BFE0>
+config = Config(url_banco='postgresql://postgres:@127.0.0.1:50509/autospdf_teste_2a2215527f', dir_dados=WindowsPath('C:/Users/u...0, extras={'admin_email': 'admin@teste.local', 'admin_senha': 'admin-SENHA-DE-TESTE', 'token_verificador': ''})
+
+    def test_07_arquivo_invalido_erro_legivel_e_temporarios(contas, pdfs, executor, config):
+        ana = contas["ana"]
+        for nome, codigo in (("nao-pdf.pdf", "formato_invalido"), ("corrompido.pdf", "pdf_incompleto")):
+            r = ana.enviar(nome, pdfs[nome])
+            assert r.status_code == 422 and r.json()["erro"]["codigo"] == codigo
+            assert "PDF" in r.json()["erro"]["mensagem"]
+        # Passa na triagem, mas o núcleo não consegue ler: erro legível, sem nova tentativa, sem temporários.
+        nucleo_tmp = Path(os.environ.get("AUTOSPDF_TESTE_NUCLEO_TMP", Path(__file__).resolve().parents[2] / "build" / "nucleo-run" / "tmp"))
+        antes = set(nucleo_tmp.rglob("*")) if nucleo_tmp.exists() else set()
+        d = ana.enviar("Quebrado.pdf", pdfs["corrompido-com-fim.pdf"]).json()
+        r, t = ana.operar("unir", [d["versao_atual"]["id"], CTX["anx"]["versao_atual"]["id"]], executor)
+        assert t["estado"] == "falhou", t
+        assert t["erro"]["codigo"] == "pdf_invalido" and t["tentativas"] == 1
+        assert "não pôde ser lido" in t["erro"]["mensagem"]
+        r, t = ana.operar("verificar_tarjas", [d["versao_atual"]["id"]], executor)
+        assert t["resultado"]["estado"] == "inconclusiva" and t["resultado"]["codigo"] == "arquivo_ilegivel"
+        assert list((config.dir_temp / "pdfcraft").glob("*")) == []
+        if nucleo_tmp.exists():
+            novos = {p for p in set(nucleo_tmp.rglob("*")) - antes if p.is_file()}
+>           assert not novos, f"temporários deixados pelo núcleo: {sorted(str(p) for p in novos)[:5]}"
+E           AssertionError: temporários deixados pelo núcleo: ['<projeto>\\build\\nucleo-run\\tmp\\jetty-127_0_0_1-8180--_-any-c1a4d699-7cc3-4f6e-9405-20acb4845fca\\MultiPart12493240068784905720', '<projeto>\\build\\nucleo-run\\tmp\\jetty-127_0_0_1-8180--_-any-c1a4d699-7cc3-4f6e-9405-20acb4845fca\\MultiPart12910101869572932616', '<projeto>\\build\\nucleo-run\\tmp\\stirling-pdf\\stirling-pdf-738083221633573918.pdf']
+E           assert not {WindowsPath('<projeto>/build/nucleo-run/tmp/jetty-127_0_0_1-8180--_-any-c1a4d699-7cc3-4f6e-9405-20acb4845fca/MultiPart12493240068784905720'), WindowsPath('<projeto>/build/nucleo-run/tmp/jetty-127_0_0_1-8180--_-any-c1a4d699-7cc3-4f6e-9405-20acb4845fca/MultiPart12910101869572932616'), WindowsPath('<projeto>/build/nucleo-run/tmp/stirling-pdf/stirling-pdf-738083221633573918.pdf')}
+
+testes\test_a_fluxo_entrega1.py:350: AssertionError
+------------------------------ Captured log call ------------------------------
+WARNING  pypdf._reader:_utils.py:592 incorrect startxref pointer(2)
+WARNING  pypdf._reader:_utils.py:597 parsing for Object Streams
+WARNING  pypdf._reader:_utils.py:597 Cannot find "/Root" key in trailer
+WARNING  pypdf._reader:_utils.py:597 Searching object with "/Catalog" key
+WARNING  autospdf.trabalhos:trabalhos.py:205 núcleo falhou no trabalho 94a648c8-fdb5-4a88-946e-ca6b0a389892: pdf_invalido (500)
+============================== warnings summary ===============================
+testes/test_y_token_a3.py::test_assinar_com_o_token_confere_o_resultado_e_registra
+  <projeto>\.venv\Lib\site-packages\pyhanko\sign\signers\pdf_cms.py:20: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+    from cryptography.hazmat.primitives.asymmetric.dsa import DSAPrivateKey
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: <projeto>\relatorios\testes\pytest-20261221T223154Z-parte5de6.xml -
+============ 1 failed, 202 passed, 1 warning in 383.38s (0:06:23) =============

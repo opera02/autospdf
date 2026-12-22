@@ -1,0 +1,55 @@
+{
+  "quando": "20261218T150849Z",
+  "url": "https://localhost:8443",
+  "etapas": [
+    {
+      "etapa": "exportar para Word (DOCX baixado como anexo)",
+      "ok": true
+    },
+    {
+      "etapa": "certificado de teste cadastrado (PKCS#12 selado)",
+      "ok": true,
+      "status": 201
+    },
+    {
+      "etapa": "assinatura digital conferida pelo validador do núcleo",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "alterar PDF assinado exige confirmação",
+      "ok": true,
+      "status": 409
+    },
+    {
+      "etapa": "assinatura visual na última página, conferida",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "automação tarja e numera (termo some do texto)",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "lote de 3 arquivos concluído",
+      "ok": true,
+      "por_estado": {
+        "concluido": 3
+      }
+    },
+    {
+      "etapa": "comentário criado e lido",
+      "ok": true
+    },
+    {
+      "etapa": "painel de uso registra a conta de teste",
+      "ok": true,
+      "trabalhos": 7
+    }
+  ],
+  "resultado": "ok"
+}

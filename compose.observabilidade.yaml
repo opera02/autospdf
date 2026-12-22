@@ -1,0 +1,138 @@
+# Observabilidade de exemplo (OBS-03, ADR 61): Prometheus com as regras de alerta, Grafana com o painel pronto e
+# Jaeger para os rastros. Sobreposição do compose.yaml, opcional:
+#
+#   ./scripts/gerar-segredos.sh            # cria segredos/grafana_admin.txt e segredos/prometheus_chave.txt (vazio)
+#   # crie uma chave de API com só o escopo "metricas" (Conta → Chaves de API, conta de administrador) e grave-a em
+#   # segredos/prometheus_chave.txt; ou rode: python scripts/observabilidade_teste.py subir
+#   docker compose -f compose.yaml -f compose.observabilidade.yaml up -d
+#
+# Painel: http://127.0.0.1:3000 (usuário admin, senha em segredos/grafana_admin.txt), só nesta máquina. Para abrir de
+# outra máquina, use um túnel SSH ou um proxy com TLS; não publique a porta 3000 na rede.
+#
+# Redes:
+#   observabilidade  plataforma/trabalhador -> Jaeger (rastros); Prometheus -> plataforma (métricas);
+#                    Grafana -> Prometheus/Jaeger.  internal: sem saída para a internet.
+#   painel           só o Grafana, para publicar a porta em 127.0.0.1. O Grafana vem com as consultas a serviços de
+#                    fora desligadas (atualizações, notícias, plugins, estatísticas de uso, instantâneos externos).
+# Nenhum dado sai da máquina: os rastros vão para o Jaeger daqui (AUTOSPDF_OTEL_ENVIO_EXTERNO=false) e levam só
+# rotas, códigos e tempos, sem nomes de arquivos, pessoas, equipes ou organizações (plataforma/autospdf/observabilidade.py).
+# O Jaeger guarda os rastros em memória (somem ao reiniciar); o Prometheus guarda as métricas por 15 dias.
+# Com vários servidores (compose.servidores.yaml) a plataforma exige TLS mútuo: colete pelo proxy (prometheus.yml).
+
+x-obs: &obs
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  read_only: true
+  pids_limit: 256
+  logging:
+    driver: local
+    options: { max-size: "10m", max-file: "3" }
+
+x-otel: &otel
+  AUTOSPDF_OTEL_ENDPOINT: http://jaeger:4318
+  AUTOSPDF_OTEL_ENVIO_EXTERNO: "false"
+  AUTOSPDF_OTEL_AMOSTRA: ${AUTOSPDF_OTEL_AMOSTRA:-1.0}
+
+services:
+  plataforma:
+    environment:
+      <<: *otel
+    networks: [borda, interna, motor, isolada, observabilidade]
+
+  trabalhador:
+    environment:
+      <<: *otel
+    networks: [interna, motor, isolada, observabilidade]
+
+  jaeger:
+    <<: *obs
+    # 2.20.0: a última que ainda atende a API HTTP antiga (/api/traces), que a busca do plugin Jaeger do Grafana 13.4
+    # usa; da 2.21 em diante só existe a API v3 e a busca do painel responde 404. Suba junto com o Grafana.
+    image: jaegertracing/jaeger:2.20.0@sha256:46a886260e04002d8f45e213fc39063fa11a50446048fdaa64786fc0840cb9f8
+    # Configuração padrão da imagem: recebe OTLP em 4317 (gRPC) e 4318 (HTTP), interface em 16686, memória.
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    mem_limit: ${AUTOSPDF_MEMORIA_JAEGER:-512m}
+    memswap_limit: ${AUTOSPDF_MEMORIA_JAEGER:-512m}
+    cpus: 1
+    networks: [observabilidade]
+
+  prometheus:
+    <<: *obs
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${AUTOSPDF_PROMETHEUS_RETENCAO:-15d}
+      - --web.listen-address=:9090
+    secrets: [prometheus_chave]
+    volumes:
+      - ./implantacao/observabilidade/prometheus:/etc/prometheus:ro
+      - prometheus_dados:/prometheus
+    mem_limit: ${AUTOSPDF_MEMORIA_PROMETHEUS:-512m}
+    memswap_limit: ${AUTOSPDF_MEMORIA_PROMETHEUS:-512m}
+    cpus: 1
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    networks: [observabilidade]
+    depends_on:
+      plataforma: { condition: service_healthy }
+
+  grafana:
+    <<: *obs
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"          # sem estatísticas de uso para a Grafana Labs
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_ANALYTICS_FEEDBACK_LINKS_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"           # não baixa plugins na partida
+      GF_PLUGINS_PREINSTALL_AUTO_UPDATE: "false"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"           # instantâneos só nesta instalação
+      GF_LOG_MODE: console
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/paineis/autospdf.json
+    secrets: [grafana_admin]
+    volumes:
+      - ./implantacao/observabilidade/grafana/provisionamento:/etc/grafana/provisioning:ro
+      - ./implantacao/observabilidade/grafana/paineis:/etc/grafana/paineis:ro
+      - grafana_dados:/var/lib/grafana
+    tmpfs: ["/tmp:size=64m,mode=1777", "/var/log/grafana:size=16m,mode=1777"]
+    ports:
+      - "127.0.0.1:${AUTOSPDF_PORTA_GRAFANA:-3000}:3000"
+    mem_limit: ${AUTOSPDF_MEMORIA_GRAFANA:-512m}
+    memswap_limit: ${AUTOSPDF_MEMORIA_GRAFANA:-512m}
+    cpus: 1
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
+    networks: [observabilidade, painel]
+    depends_on:
+      prometheus: { condition: service_healthy }
+      jaeger: { condition: service_started }
+
+networks:
+  observabilidade: { internal: true }
+  painel: {}
+
+volumes:
+  prometheus_dados: {}
+  grafana_dados: {}
+
+secrets:
+  prometheus_chave:           # chave de API com só o escopo "metricas" (vazia = coleta recusada com 401)
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/prometheus_chave.txt
+  grafana_admin:
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/grafana_admin.txt

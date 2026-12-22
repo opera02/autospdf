@@ -1,0 +1,48 @@
+# Proxy TLS do AutosPDF. Variáveis vêm do compose.yaml/.env.
+#   AUTOSPDF_TLS=internal                         -> certificado da CA local do Caddy (rede interna/LAN)
+#   AUTOSPDF_TLS="/certs/cert.pem /certs/chave.pem" -> certificado próprio (coloque em implantacao/certificados/)
+#   AUTOSPDF_TLS=email@dominio                    -> ACME (exige DNS público e saída para a internet no proxy)
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$AUTOSPDF_DOMINIO:localhost}:443 {
+	tls {$AUTOSPDF_TLS:internal}
+
+	request_body {
+		max_size {$AUTOSPDF_PROXY_MAX_CORPO:120MB}
+	}
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+	}
+
+	reverse_proxy plataforma:8000 {
+		header_up X-Forwarded-Proto https
+		transport http {
+			response_header_timeout 10m
+		}
+	}
+
+	log {
+		output stdout
+		format json
+		# Não registra o token dos links temporários (/l/) e do envio pelo celular (/m/) nem query strings: buscas podem ter nomes de
+		# clientes, e o retorno do Google e do Microsoft traz o código de autorização.
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp ^(/l/|/m/|/api/v1/celular/)[^?]*(?:\?.*)?$|(\?).*$ ${1}${2}***
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				request>headers>X-Csrf-Token delete
+				# Traz o nome do documento baixado.
+				resp_headers>Content-Disposition delete
+			}
+		}
+	}
+}

@@ -1,0 +1,92 @@
+{
+  "em": "2026-12-21T19:11:21.450835+00:00",
+  "etapas": [
+    {
+      "etapa": "grafana no ar",
+      "ok": true
+    },
+    {
+      "etapa": "giro concluído pela fila",
+      "ok": true,
+      "estado": "concluido"
+    },
+    {
+      "etapa": "prometheus coleta /api/v1/metricas com a chave 'metricas'",
+      "ok": true,
+      "erro": null
+    },
+    {
+      "etapa": "regras de alerta carregadas e avaliadas sem erro",
+      "ok": true,
+      "alertas": 10,
+      "gravadas": 2,
+      "com_erro": []
+    },
+    {
+      "etapa": "nenhum alerta crítico disparado na pilha saudável",
+      "ok": true,
+      "disparados": []
+    },
+    {
+      "etapa": "séries de cada processo (web e trabalhador)",
+      "ok": true,
+      "papeis": [
+        "trabalhador",
+        "web"
+      ]
+    },
+    {
+      "etapa": "execuções contadas no trabalhador",
+      "ok": true
+    },
+    {
+      "etapa": "painel AutosPDF provisionado",
+      "ok": true,
+      "titulo": "AutosPDF"
+    },
+    {
+      "etapa": "consultas do painel aceitas",
+      "ok": true,
+      "erros": [],
+      "sem_dados": [
+        "Erros internos (5xx)"
+      ]
+    },
+    {
+      "etapa": "rastro liga requisição web, trabalho na fila e chamada ao núcleo",
+      "ok": true,
+      "trechos": [
+        "POST /api/v1/general/rotate-pdf",
+        "POST /api/v1/operacoes/{op_id}",
+        "trabalho girar"
+      ]
+    },
+    {
+      "etapa": "rastro atravessa os processos web e trabalhador",
+      "ok": true,
+      "papeis": [
+        "trabalhador",
+        "web"
+      ]
+    },
+    {
+      "etapa": "busca de rastros do painel (Grafana -> Jaeger)",
+      "ok": true,
+      "erro": null
+    },
+    {
+      "etapa": "nome sentinela fora dos rastros e das métricas",
+      "ok": true,
+      "tamanho_rastros": 8353
+    },
+    {
+      "etapa": "prometheus sem saída para a internet",
+      "ok": true
+    },
+    {
+      "etapa": "grafana sem estatísticas de uso, atualizações, notícias, plugins baixados nem acesso anônimo",
+      "ok": true,
+      "diferentes": {}
+    }
+  ]
+}

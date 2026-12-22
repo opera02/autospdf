@@ -1,0 +1,123 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- <projeto>\.venv\Scripts\python.exe
+armazenamento dos objetos: disco local
+rootdir: <projeto>\plataforma
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.16.0
+collecting ... collected 100 items
+
+testes/test_catalogo_nucleo.py::test_operacao_no_nucleo[achatar] PASSED  [  1%]
+testes/test_catalogo_nucleo.py::test_operacao_no_nucleo[comprimir] PASSED [  2%]
+testes/test_catalogo_nucleo.py::test_operacao_no_nucleo[converter_pdfa] PASSED [  3%]
+testes/test_catalogo_nucleo.py::test_operacao_no_nucleo[girar] PASSED    [  4%]
+testes/test_catalogo_nucleo.py::test_operacao_no_nucleo[marca_dagua] PASSED [  5%]
+testes/test_catalogo_nucleo.py::test_operacao_no_nucleo[metadados] PASSED [  6%]
+testes/test_catalogo_nucleo.py::test_operacao_no_nucleo[numerar_paginas] PASSED [  7%]
+testes/test_catalogo_nucleo.py::test_operacao_no_nucleo[remover_em_branco] PASSED [  8%]
+testes/test_catalogo_nucleo.py::test_operacao_no_nucleo[remover_paginas] PASSED [  9%]
+testes/test_catalogo_nucleo.py::test_operacao_no_nucleo[reorganizar_paginas] PASSED [ 10%]
+testes/test_catalogo_nucleo.py::test_operacao_no_nucleo[reparar] PASSED  [ 11%]
+testes/test_catalogo_nucleo.py::test_operacao_no_nucleo[sanitizar] PASSED [ 12%]
+testes/test_catalogo_nucleo.py::test_tarjar_texto_e_verificar PASSED     [ 13%]
+testes/test_catalogo_nucleo.py::test_ocr_no_nucleo_pagina_digitalizada PASSED [ 14%]
+testes/test_catalogo_nucleo.py::test_parametros_validados_no_servidor PASSED [ 15%]
+testes/test_catalogo_nucleo.py::test_catalogo_consistente PASSED         [ 16%]
+testes/test_e_assinatura.py::test_certificado_importar_listar_remover PASSED [ 17%]
+testes/test_e_assinatura.py::test_assinar_conferir_e_isolamento PASSED   [ 18%]
+testes/test_e_assinatura.py::test_senha_errada_bloqueia_e_expirado_recusa PASSED [ 19%]
+testes/test_e_assinatura.py::test_segunda_assinatura_preserva_a_primeira PASSED [ 20%]
+testes/test_e_assinatura.py::test_assinatura_visual_posicionada_e_conferida PASSED [ 21%]
+testes/test_e_assinatura.py::test_assinatura_visual_recusa_imagens_suspeitas_e_mcp PASSED [ 22%]
+testes/test_e_assinatura.py::test_assinatura_visual_em_pdf_assinado_pede_confirmacao PASSED [ 23%]
+testes/test_h_comentarios.py::test_comentarios_seguem_o_acesso_ao_documento PASSED [ 24%]
+testes/test_o_divisao.py::test_nenhuma_parte_passa_do_tamanho_pedido PASSED [ 25%]
+testes/test_o_divisao.py::test_pagina_maior_que_o_limite_sai_sozinha_e_e_avisada PASSED [ 26%]
+testes/test_o_divisao.py::test_imagem_repetida_em_todas_as_paginas_conta_uma_vez_por_parte PASSED [ 27%]
+testes/test_o_divisao.py::test_divisao_por_numero_de_paginas_ou_de_partes[paginas-3-esperado0] PASSED [ 28%]
+testes/test_o_divisao.py::test_divisao_por_numero_de_paginas_ou_de_partes[partes-3-esperado1] PASSED [ 29%]
+testes/test_o_divisao.py::test_divisao_por_numero_de_paginas_ou_de_partes[partes-7-esperado2] PASSED [ 30%]
+testes/test_o_divisao.py::test_divisao_impossivel_ou_sem_efeito_tem_aviso_claro[paginas-7-nada_a_dividir] PASSED [ 31%]
+testes/test_o_divisao.py::test_divisao_impossivel_ou_sem_efeito_tem_aviso_claro[partes-8-paginas_insuficientes] PASSED [ 32%]
+testes/test_o_divisao.py::test_divisao_impossivel_ou_sem_efeito_tem_aviso_claro[partes-1-None] PASSED [ 33%]
+testes/test_o_divisao.py::test_divisao_impossivel_ou_sem_efeito_tem_aviso_claro[paginas-1.5-None] PASSED [ 34%]
+testes/test_o_divisao.py::test_divisao_impossivel_ou_sem_efeito_tem_aviso_claro[partes-201-None] PASSED [ 35%]
+testes/test_o_divisao.py::test_divisao_impossivel_ou_sem_efeito_tem_aviso_claro[tamanho-0-None] PASSED [ 36%]
+testes/test_o_divisao.py::test_mais_de_200_partes_e_recusado_antes_de_dividir PASSED [ 37%]
+testes/test_o_divisao.py::test_capitulos_viram_arquivos_com_o_titulo_e_o_inicio_nao_se_perde PASSED [ 38%]
+testes/test_o_divisao.py::test_capitulos_por_nivel_fora_de_ordem_e_na_mesma_pagina PASSED [ 39%]
+testes/test_o_divisao.py::test_pdf_sem_capitulos_tem_aviso_claro[itens0-sem_marcadores] PASSED [ 40%]
+testes/test_o_divisao.py::test_pdf_sem_capitulos_tem_aviso_claro[itens1-nada_a_dividir] PASSED [ 41%]
+testes/test_o_divisao.py::test_secoes_separam_as_colunas_de_cada_pagina PASSED [ 42%]
+testes/test_o_divisao.py::test_secoes_podem_eliminar_o_que_ficou_fora PASSED [ 43%]
+testes/test_o_divisao.py::test_secoes_de_pagina_girada_seguem_o_que_aparece_na_tela PASSED [ 44%]
+testes/test_o_divisao.py::test_secoes_em_arquivos_separados PASSED       [ 45%]
+testes/test_o_divisao.py::test_folha_separadora_tem_instrucao_em_portugues PASSED [ 46%]
+testes/test_o_divisao.py::test_folha_separadora_exige_sessao PASSED      [ 47%]
+testes/test_o_divisao.py::test_lote_digitalizado_e_separado_nas_folhas PASSED [ 48%]
+testes/test_o_divisao.py::test_lote_frente_e_verso_descarta_o_verso_da_folha PASSED [ 49%]
+testes/test_o_divisao.py::test_lote_sem_folha_separadora_tem_aviso_claro PASSED [ 50%]
+testes/test_o_divisao.py::test_divisao_fecha_a_automacao_e_mantem_o_nome_do_capitulo PASSED [ 51%]
+testes/test_o_divisao.py::test_folha_impressa_e_digitalizada_continua_reconhecida PASSED [ 52%]
+testes/test_o_divisao.py::test_autos_longos_sao_medidos_em_poucas_chamadas_ao_nucleo PASSED [ 53%]
+testes/test_s_imagem_cor.py::test_catalogo_imagem_e_cor PASSED           [ 54%]
+testes/test_s_imagem_cor.py::test_remover_imagens_preserva_o_texto_e_aponta_paginas_em_branco PASSED [ 55%]
+testes/test_s_imagem_cor.py::test_extrair_imagens_em_zip_com_nomes_neutros PASSED [ 56%]
+testes/test_s_imagem_cor.py::test_separar_fotos_digitalizadas PASSED     [ 57%]
+testes/test_s_imagem_cor.py::test_faixas_estreitas_nao_viram_foto PASSED [ 58%]
+testes/test_s_imagem_cor.py::test_adicionar_imagem_so_nas_paginas_escolhidas PASSED [ 59%]
+testes/test_s_imagem_cor.py::test_carimbo_de_texto_literal_na_pagina_escolhida PASSED [ 60%]
+testes/test_s_imagem_cor.py::test_marca_dagua_com_imagem PASSED          [ 61%]
+testes/test_s_imagem_cor.py::test_substituir_e_inverter_cores PASSED     [ 62%]
+testes/test_s_imagem_cor.py::test_efeito_de_digitalizacao_vira_imagem PASSED [ 63%]
+testes/test_s_imagem_cor.py::test_automacao_com_imagem_e_carimbo_guarda_a_imagem_selada PASSED [ 64%]
+testes/test_y_carimbo.py::test_catalogo_e_desligado_sem_autoridade PASSED [ 65%]
+testes/test_y_carimbo.py::test_carimbo_de_tempo_conferido PASSED         [ 66%]
+testes/test_y_carimbo.py::test_carimbo_preserva_assinatura_anterior PASSED [ 67%]
+testes/test_y_carimbo.py::test_autoridade_fora_do_ar_nao_altera_nada PASSED [ 68%]
+testes/test_y_editar_paragrafos.py::test_catalogo_editor_de_texto PASSED [ 69%]
+testes/test_y_editar_paragrafos.py::test_edicoes_sao_validadas PASSED    [ 70%]
+testes/test_y_editar_paragrafos.py::test_referencias_sao_conferidas_na_leitura_guardada PASSED [ 71%]
+testes/test_y_editar_paragrafos.py::test_deslocamento_da_tela_vira_o_da_pagina_conforme_a_rotacao PASSED [ 72%]
+testes/test_y_editar_paragrafos.py::test_interpretar_paragrafos_do_componente PASSED [ 73%]
+testes/test_y_editar_paragrafos.py::test_ler_e_editar_os_paragrafos PASSED [ 74%]
+testes/test_y_editar_paragrafos.py::test_apagar_um_paragrafo_nao_desloca_os_outros PASSED [ 75%]
+testes/test_y_editar_paragrafos.py::test_a_leitura_e_de_quem_pediu_e_as_referencias_existem PASSED [ 76%]
+testes/test_y_editar_paragrafos.py::test_pagina_girada_move_na_direcao_da_tela[90] PASSED [ 77%]
+testes/test_y_editar_paragrafos.py::test_pagina_girada_move_na_direcao_da_tela[180] PASSED [ 78%]
+testes/test_y_editar_paragrafos.py::test_pagina_girada_move_na_direcao_da_tela[270] PASSED [ 79%]
+testes/test_y_editar_paragrafos.py::test_leitura_divergente_descarta_o_resultado PASSED [ 80%]
+testes/test_y_editar_paragrafos.py::test_caractere_sem_fonte_falha_e_texto_sobreposto_e_avisado PASSED [ 81%]
+testes/test_y_editar_paragrafos.py::test_pagina_sem_texto_e_pdf_assinado PASSED [ 82%]
+testes/test_y_papeis.py::test_leitor_comentarista_editor PASSED          [ 83%]
+testes/test_y_papeis.py::test_vale_o_papel_mais_amplo_e_padrao_comentarista PASSED [ 84%]
+testes/test_y_papeis.py::test_link_externo_e_sempre_leitor PASSED        [ 85%]
+testes/test_y_pedidos_assinatura.py::test_pedido_em_ordem_ate_concluir PASSED [ 86%]
+testes/test_y_pedidos_assinatura.py::test_recusa_cancelamento_e_pedido_que_muda_no_meio PASSED [ 87%]
+testes/test_z_keycloak_real.py::test_oidc_com_keycloak_real SKIPPED      [ 88%]
+testes/test_z_keycloak_real.py::test_oidc_keycloak_email_nao_verificado SKIPPED [ 89%]
+testes/test_z_keycloak_real.py::test_oidc_keycloak_por_https_com_a_ca_do_escritorio SKIPPED [ 90%]
+testes/test_z_keycloak_real.py::test_saml_com_keycloak_real SKIPPED      [ 91%]
+testes/test_z_keycloak_real.py::test_keycloak_recusa_pedido_saml_sem_assinatura SKIPPED [ 92%]
+testes/test_z_minio_real.py::test_conta_da_plataforma_grava_le_e_apaga_so_no_seu_prefixo PASSED [ 93%]
+testes/test_z_minio_real.py::test_segredo_errado_e_tls_sem_a_ca_sao_recusados PASSED [ 94%]
+testes/test_z_minio_real.py::test_envelope_no_minio_guarda_so_cifrado_e_percebe_adulteracao PASSED [ 95%]
+testes/test_z_minio_real.py::test_copiar_objetos_pela_linha_de_comando_ida_e_volta PASSED [ 96%]
+testes/test_z_minio_real.py::test_residencia_por_organizacao_em_dois_baldes_com_contas_separadas PASSED [ 97%]
+testes/test_z_token_softhsm.py::test_estado_le_certificados_e_chaves_pelo_cka_id PASSED [ 98%]
+testes/test_z_token_softhsm.py::test_assinatura_rsa_pkcs1_do_modulo_confere_com_o_certificado PASSED [ 99%]
+testes/test_z_token_softhsm.py::test_pdf_assinado_pela_plataforma_com_o_softhsm PASSED [100%]
+
+============================== warnings summary ===============================
+testes/test_z_token_softhsm.py::test_pdf_assinado_pela_plataforma_com_o_softhsm
+  <projeto>\.venv\Lib\site-packages\pyhanko\sign\signers\pdf_cms.py:20: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+    from cryptography.hazmat.primitives.asymmetric.dsa import DSAPrivateKey
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: <projeto>\relatorios\testes\pytest-20261221T223154Z-parte4de6.xml -
+=========================== short test summary info ===========================
+SKIPPED [1] testes\test_z_keycloak_real.py:129: Keycloak de teste fora do ar (scripts/keycloak_teste.py subir)
+SKIPPED [1] testes\test_z_keycloak_real.py:141: Keycloak de teste fora do ar (scripts/keycloak_teste.py subir)
+SKIPPED [1] testes\test_z_keycloak_real.py:147: Keycloak de teste fora do ar (scripts/keycloak_teste.py subir)
+SKIPPED [1] testes\test_z_keycloak_real.py:167: Keycloak de teste fora do ar (scripts/keycloak_teste.py subir)
+SKIPPED [1] testes\test_z_keycloak_real.py:186: Keycloak de teste fora do ar (scripts/keycloak_teste.py subir)
+============ 95 passed, 5 skipped, 1 warning in 330.36s (0:05:30) =============

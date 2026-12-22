@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Enviar do celular · AutosPDF</title>
+<link rel="icon" href="/web/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/web/tokens.css">
+<link rel="stylesheet" href="/web/celular.css">
+<script src="/web/tema.js"></script>
+<script type="module" src="/web/celular.js"></script>
+</head>
+<body>
+<main class="celular">
+  <header class="celular-topo"><img src="/web/icone.svg" alt="" width="32" height="32"><span>AutosPDF</span></header>
+  <h1>Enviar do celular</h1>
+  <p id="situacao" class="ajuda" aria-live="polite">Conferindo o QR Code…</p>
+  <section id="envio" hidden>
+    <label class="botao-grande primario" for="fotos">Tirar foto ou escolher fotos</label>
+    <input id="fotos" type="file" accept="image/jpeg,image/png" capture="environment" multiple hidden>
+    <ol id="fila" class="fila" aria-label="Fotos deste envio"></ol>
+    <div id="acoes-fotos" class="linha" hidden>
+      <button id="enviar-fotos" type="button" class="botao-grande primario">Enviar fotos como um PDF</button>
+      <button id="limpar" type="button" class="botao-grande secundario">Descartar</button>
+    </div>
+    <label class="botao-grande secundario" for="pdfs">Escolher PDF</label>
+    <input id="pdfs" type="file" accept="application/pdf" multiple hidden>
+    <p class="ajuda">As fotos de um envio viram um PDF só, na ordem em que aparecem. Os arquivos vão para a sua conta no AutosPDF; nada fica guardado neste celular.</p>
+  </section>
+  <section aria-labelledby="titulo-enviados">
+    <h2 id="titulo-enviados" hidden>Enviados agora</h2>
+    <ul id="enviados" class="enviados"></ul>
+  </section>
+  <footer class="ajuda">Software livre, licença AGPL-3.0. <a href="/codigo-fonte" target="_blank" rel="noopener noreferrer">Código-fonte</a></footer>
+</main>
+</body>
+</html>

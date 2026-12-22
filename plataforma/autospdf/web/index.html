@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutosPDF</title>
+<link rel="icon" href="/web/icone.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/web/tokens.css">
+<link rel="stylesheet" href="/web/estilo.css">
+<script src="/web/tema.js"></script>
+<script type="module" src="/web/app.js"></script>
+</head>
+<body>
+<a class="pular" href="#principal">Ir para o conteúdo</a>
+
+<!-- Entrada -->
+<section id="tela-login" class="tela-entrada" hidden>
+  <div class="cartao-entrada">
+    <div class="marca-entrada"><img src="/web/icone.svg" alt="" width="40" height="40"><span>AutosPDF</span></div>
+    <h1>Entrar</h1>
+    <p class="sutil" id="instrucao-login">Plataforma de PDFs do escritório. Use o e-mail e a senha fornecidos pelo administrador.</p>
+    <p class="erro" id="erro-sso" role="alert"></p>
+    <div id="login-unico" class="login-unico" hidden></div>
+    <form id="form-login" novalidate>
+      <label class="campo"><span class="rotulo">E-mail</span><input type="email" name="email" autocomplete="username" required></label>
+      <label class="campo"><span class="rotulo">Senha</span><input type="password" name="senha" autocomplete="current-password" required></label>
+      <p class="erro" id="erro-login" role="alert"></p>
+      <button type="submit" class="botao primario largo">Entrar</button>
+    </form>
+    <p class="sutil rodape-licenca">Software livre, licença AGPL-3.0. <a href="/codigo-fonte" target="_blank" rel="noopener noreferrer">Código-fonte</a></p>
+  </div>
+</section>
+
+<!-- Troca de senha obrigatória -->
+<section id="tela-troca-senha" class="tela-entrada" hidden>
+  <div class="cartao-entrada">
+    <div class="marca-entrada"><img src="/web/icone.svg" alt="" width="40" height="40"><span>AutosPDF</span></div>
+    <h1>Troque sua senha</h1>
+    <p class="sutil" id="motivo-troca">Por segurança, defina uma nova senha antes de continuar.</p>
+    <form id="form-troca-obrigatoria" novalidate>
+      <label class="campo"><span class="rotulo">Senha atual</span><input type="password" name="atual" autocomplete="current-password" required></label>
+      <label class="campo"><span class="rotulo">Nova senha (mínimo de 12 caracteres)</span><input type="password" name="nova" autocomplete="new-password" minlength="12" required></label>
+      <label class="campo"><span class="rotulo">Repita a nova senha</span><input type="password" name="repetir" autocomplete="new-password" minlength="12" required></label>
+      <p class="erro" id="erro-troca" role="alert"></p>
+      <button type="submit" class="botao primario largo">Salvar nova senha</button>
+      <button type="button" class="botao fantasma largo" id="sair-troca">Sair</button>
+    </form>
+  </div>
+</section>
+
+<!-- Aplicação -->
+<div id="app" class="moldura" hidden>
+  <div class="alternador" id="alternador" role="group" aria-label="Área visível">
+    <button type="button" class="vista-botao" data-area="painel">Painel</button>
+    <button type="button" class="vista-botao" data-area="bancada">Documentos</button>
+  </div>
+  <nav class="trilho" id="trilho" aria-label="Navegação principal"></nav>
+  <aside class="painel" id="painel" aria-label="Painel lateral"></aside>
+  <main class="bancada" id="principal" tabindex="-1">
+    <header class="barra-bancada" id="barra-bancada"></header>
+    <div class="bancada-corpo">
+      <div class="bancada-conteudo" id="conteudo"></div>
+      <aside class="gaveta" id="gaveta" aria-label="Detalhes do arquivo" hidden></aside>
+    </div>
+  </main>
+</div>
+
+<div id="avisos" class="avisos" aria-live="polite"></div>
+<input type="file" id="envio" accept="application/pdf,.pdf,image/png,image/jpeg,.png,.jpg,.jpeg,.docx,.xlsx,.pptx,.odt,.ods,.odp,.rtf,.csv,.txt,.html,.htm,.md,.markdown,.eml,.svg,.epub,.cbz" multiple hidden>
+</body>
+</html>

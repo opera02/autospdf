@@ -1,0 +1,91 @@
+# Regras de alerta do AutosPDF (OBS-03, ADR 61). Conferidas por `promtool check rules` e pelo ensaio
+# scripts/observabilidade_teste.py; os nomes das métricas são conferidos contra /api/v1/metricas pela suíte.
+# Os alertas aparecem no Prometheus e no Grafana. Para avisar alguém, ligue um Alertmanager com um destino da rede do
+# escritório (e-mail interno, por exemplo): nenhum envio externo vem ligado.
+groups:
+  - name: autospdf-disponibilidade
+    rules:
+      - alert: AutosPDFForaDoAr
+        expr: up{job="autospdf"} == 0
+        for: 2m
+        labels: { severity: critico }
+        annotations:
+          summary: "O AutosPDF não responde às métricas há 2 minutos."
+          description: "Confira o proxy e a plataforma (docker compose ps; docker compose logs plataforma)."
+      - alert: AutosPDFComponenteFalhando
+        expr: autospdf_pronto == 0
+        for: 5m
+        labels: { severity: critico }
+        annotations:
+          summary: "O componente {{ $labels.componente }} está falhando no /pronto há 5 minutos."
+          description: "Banco, núcleo, armazenamento, verificador ou conferências do conjunto de servidores."
+      - alert: AutosPDFServidorInapto
+        expr: autospdf_servidores{estado="inapto"} > 0
+        for: 2m
+        labels: { severity: critico }
+        annotations:
+          summary: "Há {{ $value }} processo(s) fora do conjunto por erro nas conferências (chaves ou armazenamento)."
+          description: "Veja Administração → Servidores: o problema de cada processo aparece lá."
+      - alert: AutosPDFServidorSemSinal
+        expr: autospdf_servidores{estado="sem_sinal"} > 0
+        for: 5m
+        labels: { severity: aviso }
+        annotations:
+          summary: "Há {{ $value }} processo(s) sem sinal de vida."
+          description: "Um servidor ou trabalhador parou sem avisar; o trabalho dele volta à fila quando o prazo vence."
+  - name: autospdf-fila
+    rules:
+      - alert: AutosPDFFilaParada
+        expr: autospdf_fila_idade_mais_antigo_segundos > 900
+        for: 5m
+        labels: { severity: critico }
+        annotations:
+          summary: "O trabalho pendente mais antigo espera há mais de 15 minutos."
+          description: "Confira o serviço trabalhador e o núcleo (docker compose logs trabalhador nucleo)."
+      - alert: AutosPDFFalhasDeTrabalhos
+        expr: sum(increase(autospdf_no_trabalhos_total{resultado="falhou"}[30m])) > 10
+        labels: { severity: aviso }
+        annotations:
+          summary: "Mais de 10 trabalhos falharam nos últimos 30 minutos."
+          description: "Os códigos de erro aparecem nos rastros (autospdf.erro.codigo) e na tela Atividade de quem pediu."
+  - name: autospdf-requisicoes
+    rules:
+      - record: autospdf:http_erros_5xx:razao5m
+        expr: sum(rate(autospdf_http_requisicoes_total{classe="5xx"}[5m])) / clamp_min(sum(rate(autospdf_http_requisicoes_total[5m])), 0.001)
+      - record: autospdf:http_duracao:p95_5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(autospdf_http_duracao_segundos_bucket[5m])))
+      - alert: AutosPDFErrosInternos
+        expr: autospdf:http_erros_5xx:razao5m > 0.05
+        for: 10m
+        labels: { severity: critico }
+        annotations:
+          summary: "Mais de 5% das requisições terminam em erro interno (5xx)."
+          description: "Procure o rastro das requisições com erro no Jaeger (status de erro) e o registro técnico da plataforma."
+      - alert: AutosPDFLento
+        expr: autospdf:http_duracao:p95_5m > 5
+        for: 10m
+        labels: { severity: aviso }
+        annotations:
+          summary: "95% das requisições levam até {{ $value | humanizeDuration }}: acima de 5 s."
+          description: "Os rastros mostram onde o tempo vai (banco, núcleo, verificador, armazenamento)."
+  - name: autospdf-seguranca
+    rules:
+      - alert: AutosPDFNegacoesEmExcesso
+        expr: autospdf_acessos_negados_ultima_hora > 100
+        labels: { severity: aviso }
+        annotations:
+          summary: "Mais de 100 acessos negados na última hora."
+          description: "Pode ser tentativa de acesso a arquivos alheios ou de outra organização; confira a auditoria."
+      - alert: AutosPDFCotaQuaseCheia
+        expr: max by (organizacao) (autospdf_organizacao_uso_razao) > 0.9
+        for: 15m
+        labels: { severity: aviso }
+        annotations:
+          summary: "Organização {{ $labels.organizacao }} acima de 90% da cota de armazenamento."
+          description: "Ao chegar a 100%, envios respondem 507 e operações falham com cota_excedida. Aumente a cota em Administração → Organizações ou peça à organização que exclua arquivos (ADR 62)."
+      - alert: AutosPDFRastrosDescartados
+        expr: sum(increase(autospdf_rastros_descartados_total[15m])) > 0
+        labels: { severity: aviso }
+        annotations:
+          summary: "Trechos de rastreamento foram descartados nos últimos 15 minutos."
+          description: "Coletor fora do ar, fila cheia ou endereço externo recusado (AUTOSPDF_OTEL_ENVIO_EXTERNO desligado)."

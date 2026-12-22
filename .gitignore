@@ -1,0 +1,11 @@
+# Código de terceiros (clonado por revisão fixada; ver upstream.lock) e artefatos locais
+upstream/
+build/
+.venv/
+dados/
+segredos/
+.env
+implantacao/certificados/*.pem
+**/__pycache__/
+*.pyc
+.pytest_cache/

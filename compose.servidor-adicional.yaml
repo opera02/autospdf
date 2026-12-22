@@ -1,0 +1,54 @@
+# Vários servidores em conjunto (CLU-02, ADR 60): sobreposição para cada SERVIDOR ADICIONAL. Ele não tem banco nem
+# proxy próprios: a plataforma e o trabalhador daqui usam o banco do servidor principal (por TLS) e o mesmo S3, e o
+# proxy do principal manda pedidos para a plataforma daqui. Use junto do compose.yaml e do compose.s3-externo.yaml:
+#
+#   docker compose -f compose.yaml -f compose.s3-externo.yaml -f compose.servidor-adicional.yaml up -d
+#
+# Antes de subir (docs/instalacao.md, seção "Vários servidores"):
+#   * o chaves.json do principal em AUTOSPDF_VOLUME_CHAVES (sem ele a plataforma não sobe: um chaveiro novo deixaria
+#     tudo ilegível aqui);
+#   * segredos/db_senha.txt igual ao do principal; o certificado deste servidor e a ca.pem em AUTOSPDF_DIR_TLS;
+#   * AUTOSPDF_DB_HOST_PRINCIPAL (nome ou IP que esteja no certificado do banco) e AUTOSPDF_SERVIDOR_NOME distinto.
+# No principal, acrescente o endereço publicado aqui (AUTOSPDF_PLATAFORMA_PUBLICAR) em AUTOSPDF_PLATAFORMAS_ADICIONAIS.
+
+x-db-principal: &db-principal
+  AUTOSPDF_DB_HOST: "${AUTOSPDF_DB_HOST_PRINCIPAL:?defina AUTOSPDF_DB_HOST_PRINCIPAL com o endereço do banco do servidor principal}"
+  AUTOSPDF_DB_PORTA: ${AUTOSPDF_DB_PORTA_PRINCIPAL:-5432}
+  AUTOSPDF_DB_TLS: verificar
+  AUTOSPDF_DB_CA: /run/secrets/conjunto_ca
+  AUTOSPDF_SERVIDOR_NOME: "${AUTOSPDF_SERVIDOR_NOME:?defina AUTOSPDF_SERVIDOR_NOME, por exemplo servidor-2}"
+
+services:
+  banco:
+    profiles: ["somente-no-servidor-principal"]   # o banco é o do principal
+  proxy:
+    profiles: ["somente-no-servidor-principal"]   # quem recebe os usuários é o proxy do principal
+
+  plataforma:
+    depends_on: !override
+      nucleo: { condition: service_healthy }
+    environment:
+      <<: *db-principal
+      AUTOSPDF_TLS_CERTIFICADO: /run/secrets/plataforma_tls_cert
+      AUTOSPDF_TLS_CHAVE: /run/secrets/plataforma_tls_chave
+      AUTOSPDF_TLS_CA: /run/secrets/conjunto_ca   # TLS mútuo: só o proxy do principal conecta
+    ports:
+      - "${AUTOSPDF_PLATAFORMA_PUBLICAR:-127.0.0.1:58443}:8000"
+    secrets: [conjunto_ca, plataforma_tls_cert, plataforma_tls_chave]
+
+  trabalhador:
+    environment:
+      <<: *db-principal
+    networks: [interna, motor, isolada, conjunto]   # alcança o banco do principal
+    secrets: [conjunto_ca]
+
+networks:
+  conjunto: {}
+
+secrets:
+  conjunto_ca:
+    file: ${AUTOSPDF_DIR_TLS:-./segredos/tls}/ca.pem
+  plataforma_tls_cert:
+    file: ${AUTOSPDF_DIR_TLS:-./segredos/tls}/${AUTOSPDF_TLS_NOME:-plataforma-2}.pem
+  plataforma_tls_chave:
+    file: ${AUTOSPDF_DIR_TLS:-./segredos/tls}/${AUTOSPDF_TLS_NOME:-plataforma-2}-chave.pem

@@ -1,0 +1,215 @@
+{
+  "quando": "20261221T073419Z",
+  "memoria_sonda_mib": 512,
+  "tmp_sonda_mib": 256,
+  "etapas": [
+    {
+      "etapa": "proxy: limites aplicados pelo Docker e pelo kernel iguais ao compose (sem troca)",
+      "ok": true,
+      "memoria_mib": 256,
+      "troca": "nenhuma",
+      "cpus": 1.0,
+      "processos": 128,
+      "kernel": {
+        "memory.max": "268435456",
+        "memory.swap.max": "0",
+        "pids.max": "128",
+        "cpu.max": "100000 100000"
+      }
+    },
+    {
+      "etapa": "plataforma: limites aplicados pelo Docker e pelo kernel iguais ao compose (sem troca)",
+      "ok": true,
+      "memoria_mib": 1024,
+      "troca": "nenhuma",
+      "cpus": 2.0,
+      "processos": 256,
+      "kernel": {
+        "memory.max": "1073741824",
+        "memory.swap.max": "0",
+        "pids.max": "256",
+        "cpu.max": "200000 100000"
+      },
+      "tmp_mib": 512
+    },
+    {
+      "etapa": "trabalhador: limites aplicados pelo Docker e pelo kernel iguais ao compose (sem troca)",
+      "ok": true,
+      "memoria_mib": 2048,
+      "troca": "nenhuma",
+      "cpus": 2.0,
+      "processos": 256,
+      "kernel": {
+        "memory.max": "2147483648",
+        "memory.swap.max": "0",
+        "pids.max": "256",
+        "cpu.max": "200000 100000"
+      },
+      "tmp_mib": 2048
+    },
+    {
+      "etapa": "verificador: limites aplicados pelo Docker e pelo kernel iguais ao compose (sem troca)",
+      "ok": true,
+      "memoria_mib": 1536,
+      "troca": "nenhuma",
+      "cpus": 2.0,
+      "processos": 128,
+      "kernel": {
+        "memory.max": "1610612736",
+        "memory.swap.max": "0",
+        "pids.max": "128",
+        "cpu.max": "200000 100000"
+      },
+      "tmp_mib": 1024
+    },
+    {
+      "etapa": "banco: limites aplicados pelo Docker e pelo kernel iguais ao compose (sem troca)",
+      "ok": true,
+      "memoria_mib": 1024,
+      "troca": "nenhuma",
+      "cpus": 2.0,
+      "processos": 256,
+      "kernel": {
+        "memory.max": "1073741824",
+        "memory.swap.max": "0",
+        "pids.max": "256",
+        "cpu.max": "200000 100000"
+      }
+    },
+    {
+      "etapa": "nucleo: limites aplicados pelo Docker e pelo kernel iguais ao compose (sem troca)",
+      "ok": true,
+      "memoria_mib": 3072,
+      "troca": "nenhuma",
+      "cpus": 4.0,
+      "processos": 1024,
+      "kernel": {
+        "memory.max": "3221225472",
+        "memory.swap.max": "0",
+        "pids.max": "1024",
+        "cpu.max": "400000 100000"
+      },
+      "tmp_mib": 4096
+    },
+    {
+      "etapa": "verificador: memória além do limite encerra o processo (OOM)",
+      "ok": true,
+      "limite_mib": 512,
+      "alocado_antes_mib": 496,
+      "codigo": 137
+    },
+    {
+      "etapa": "trabalhador: memória além do limite encerra o processo (OOM)",
+      "ok": true,
+      "limite_mib": 512,
+      "alocado_antes_mib": 496,
+      "codigo": 137
+    },
+    {
+      "etapa": "verificador: processos e threads param no limite",
+      "ok": true,
+      "limite": 128,
+      "threads_criadas": 127,
+      "eventos": "['max', '1']"
+    },
+    {
+      "etapa": "trabalhador: processos e threads param no limite",
+      "ok": true,
+      "limite": 256,
+      "threads_criadas": 255,
+      "eventos": "['max', '1']"
+    },
+    {
+      "etapa": "verificador: /tmp cheio devolve 'sem espaço' (ENOSPC) no tamanho configurado",
+      "ok": true,
+      "tmp_mib": 256,
+      "gravado_mib": 256,
+      "errno": 28
+    },
+    {
+      "etapa": "plataforma: /tmp cheio devolve 'sem espaço' (ENOSPC) no tamanho configurado",
+      "ok": true,
+      "tmp_mib": 256,
+      "gravado_mib": 256,
+      "errno": 28
+    },
+    {
+      "etapa": "verificador: uso de CPU fica na cota",
+      "ok": true,
+      "cpus": 2.0,
+      "processos_ocupados": 8,
+      "cpus_usadas": 2.01,
+      "periodos_contidos": 40
+    },
+    {
+      "etapa": "verificador: raiz só leitura (EROFS)",
+      "ok": true,
+      "saida": [
+        "erro 30 /usr/local/lib/sonda.txt",
+        "erro 30 /sonda.txt"
+      ]
+    },
+    {
+      "etapa": "PdfCraft (processo): memória além do limite falha no próprio processo",
+      "ok": true,
+      "codigo": 1,
+      "memory_error": true,
+      "alocou": false,
+      "pasta_removida": true
+    },
+    {
+      "etapa": "PdfCraft (processo): tempo de CPU esgotado encerra o processo (SIGXCPU)",
+      "ok": true,
+      "codigo": -9,
+      "segundos": 1.0
+    },
+    {
+      "etapa": "PdfCraft (processo): arquivo maior que o limite falha (EFBIG)",
+      "ok": true,
+      "saida": "errno 27",
+      "tamanho": 8388608
+    },
+    {
+      "etapa": "PdfCraft (processo): arquivos abertos param no limite (EMFILE)",
+      "ok": true,
+      "saida": "errno 24 61"
+    },
+    {
+      "etapa": "PdfCraft (processo): prazo encerra o grupo de processos e remove a pasta da tarefa",
+      "ok": true,
+      "falha": "tempo_excedido",
+      "segundos": 2.5,
+      "sleep_vivos": 0,
+      "pasta_removida": true
+    },
+    {
+      "etapa": "núcleo: memória além do limite encerra o processo (OOM)",
+      "ok": true,
+      "limite_mib": 512,
+      "pico_mib": 512,
+      "eventos": "oom_kill 1"
+    },
+    {
+      "etapa": "núcleo: heap máximo do Java em 70% do limite do contêiner",
+      "ok": true,
+      "heap_mib": 2152,
+      "limite_mib": 3072
+    },
+    {
+      "etapa": "núcleo: processos param no limite",
+      "ok": true,
+      "atual": "1024",
+      "limite": "1024",
+      "eventos": "max 1"
+    },
+    {
+      "etapa": "núcleo: uso de CPU fica na cota",
+      "ok": true,
+      "cpus": 4.0,
+      "processos_ocupados": 8,
+      "cpus_usadas": 4.0,
+      "periodos_contidos": 49
+    }
+  ],
+  "resultado": "ok"
+}

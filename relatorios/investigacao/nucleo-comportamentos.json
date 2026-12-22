@@ -1,0 +1,80 @@
+{
+  "quando": "2026-12-18T07:46:48+00:00",
+  "nucleo": {
+    "version": "3.6.2",
+    "status": "UP"
+  },
+  "comando": ".venv/Scripts/python scripts/investigar_nucleo.py",
+  "casos": [
+    {
+      "caso": "tarja manual (/api/v1/security/redact), área = página inteira, convertPDFToImage=false",
+      "status": 200,
+      "cpf_extraivel_pypdf": true,
+      "cpf_extraivel_pdftotext": true,
+      "conclusao": "texto continua extraível sob a tarja (só cobertura)"
+    },
+    {
+      "caso": "PdfCraft audit na saída da tarja manual",
+      "codigo_saida": 1,
+      "achados_covered_text": 2,
+      "conclusao": "retângulo opaco sobre texto extraível detectado"
+    },
+    {
+      "caso": "tarja manual com convertPDFToImage=true",
+      "status": 200,
+      "cpf_extraivel_pypdf": false,
+      "conclusao": "rasterizado; texto não extraível"
+    },
+    {
+      "caso": "tarja automática (/api/v1/security/auto-redact) do CPF",
+      "status": 200,
+      "cpf_extraivel_pypdf": false,
+      "rotulo_CPF_restante": true,
+      "conclusao": "termo removido do texto"
+    },
+    {
+      "caso": "união assíncrona (merge-pdfs?async=true), 10 tentativas",
+      "resultados": {
+        "erro: Path nulo (NullPointerException)": 4,
+        "erro: arquivo temporário já removido (NoSuchFileException, expõe caminho do servidor)": 6
+      }
+    },
+    {
+      "caso": "união assíncrona com 4 arquivos grandes (192 KiB cada)",
+      "status": 200,
+      "estado_job": "erro",
+      "detalhe": "java.nio.file.NoSuchFileException: <caminho-do-servidor>",
+      "paginas_esperadas": 1200
+    },
+    {
+      "caso": "assinatura de teste no núcleo (/api/v1/security/cert-sign, PKCS12 autoassinado)",
+      "status": 200,
+      "campos_de_assinatura": 1,
+      "byterange": true
+    },
+    {
+      "caso": "união de PDF assinado, sem o campo (padrão da API)",
+      "status": 200,
+      "campos_de_assinatura_na_saida": 0,
+      "byterange_na_saida": false
+    },
+    {
+      "caso": "união de PDF assinado, removeCertSign=false (padrão da interface)",
+      "status": 200,
+      "campos_de_assinatura_na_saida": 1,
+      "byterange_na_saida": true
+    },
+    {
+      "caso": "união de PDF assinado, removeCertSign=true",
+      "status": 200,
+      "campos_de_assinatura_na_saida": 0,
+      "byterange_na_saida": false
+    },
+    {
+      "caso": "erro de arquivo inválido devolvido pelo núcleo",
+      "status": 500,
+      "content_type": "application/json",
+      "corpo": "{\"error\":\"Job failed: java.io.IOException: JPDFium merge failed\"}"
+    }
+  ]
+}

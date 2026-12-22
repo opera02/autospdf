@@ -1,0 +1,90 @@
+{
+  "quando": "2026-12-18T07:33:15+00:00",
+  "ambiente": {
+    "so": "Windows-11-10.0.26200-SP0",
+    "python": "3.12.10"
+  },
+  "comando": ".venv/Scripts/python scripts/ensaio_topologia.py",
+  "etapas": [
+    {
+      "etapa": "verificador e plataforma sobem",
+      "ok": true
+    },
+    {
+      "etapa": "prontidão com banco, núcleo e verificador",
+      "ok": true,
+      "componentes": {
+        "banco": "ok",
+        "nucleo": "ok",
+        "verificador": "ok"
+      }
+    },
+    {
+      "etapa": "healthcheck da plataforma (autospdf saude)",
+      "ok": true
+    },
+    {
+      "etapa": "healthcheck do verificador (saude --url)",
+      "ok": true
+    },
+    {
+      "etapa": "healthcheck do trabalhador (saude --arquivo)",
+      "ok": true
+    },
+    {
+      "etapa": "healthcheck falha sem sinal de vida",
+      "ok": true
+    },
+    {
+      "etapa": "admin inicial entra com a senha do segredo",
+      "ok": true
+    },
+    {
+      "etapa": "união processada pelo trabalhador separado",
+      "ok": true,
+      "conferencia": "conferida"
+    },
+    {
+      "etapa": "ordem das 3 páginas (leitor independente)",
+      "ok": true,
+      "paginas": [
+        "Petição 1",
+        "Petição 2",
+        "Anexo 1"
+      ]
+    },
+    {
+      "etapa": "verificação de tarjas via contêiner verificador (modo servico)",
+      "ok": true
+    },
+    {
+      "etapa": "tarja falsa apontada via serviço",
+      "ok": true,
+      "achados": 1
+    },
+    {
+      "etapa": "verificador sem temporários",
+      "ok": true
+    },
+    {
+      "etapa": "plataforma volta após reinício",
+      "ok": true
+    },
+    {
+      "etapa": "sessão e arquivos persistem após reinício",
+      "ok": true,
+      "arquivos": 4
+    },
+    {
+      "etapa": "cadeia de auditoria íntegra (autospdf verificar-auditoria)",
+      "ok": true,
+      "saida": "{'integra': True, 'registros': 14, 'primeira_falha': None}"
+    },
+    {
+      "etapa": "banco próprio criado do zero pela migração",
+      "ok": true,
+      "tabelas": 15
+    }
+  ],
+  "resultado": "ok"
+}

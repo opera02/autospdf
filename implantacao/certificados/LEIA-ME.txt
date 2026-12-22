@@ -1,0 +1,2 @@
+Coloque aqui cert.pem e chave.pem se usar certificado próprio (AUTOSPDF_TLS="/certs/cert.pem /certs/chave.pem").
+Este diretório é montado somente leitura no proxy. Não versione chaves privadas.

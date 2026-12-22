@@ -1,0 +1,542 @@
+{
+  "quando": "20261221T152016Z",
+  "url": "https://localhost:8443",
+  "etapas": [
+    {
+      "etapa": "exportar para Word (DOCX baixado como anexo)",
+      "ok": true
+    },
+    {
+      "etapa": "certificado de teste cadastrado (PKCS#12 selado)",
+      "ok": true,
+      "status": 201
+    },
+    {
+      "etapa": "assinatura digital conferida pelo validador do núcleo",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "alterar PDF assinado exige confirmação",
+      "ok": true,
+      "status": 409
+    },
+    {
+      "etapa": "assinatura digital removida com confirmação e conferida",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "assinatura visual na última página, conferida",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "duas imagens viram um PDF de 2 páginas",
+      "ok": true,
+      "status": 201,
+      "paginas": 2
+    },
+    {
+      "etapa": "automação tarja e numera (termo some do texto)",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "pasta monitorada dispara a automação no envio",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "lote de 3 arquivos concluído",
+      "ok": true,
+      "por_estado": {
+        "concluido": 3
+      }
+    },
+    {
+      "etapa": "comentário criado e lido",
+      "ok": true
+    },
+    {
+      "etapa": "Word, Excel, PowerPoint e OpenDocument viram PDF com o texto",
+      "ok": true,
+      "formatos": {
+        "docx": true,
+        "xlsx": true,
+        "pptx": true,
+        "odt": true,
+        "ods": true,
+        "odp": true
+      }
+    },
+    {
+      "etapa": "formato antigo do Office recusado com explicação",
+      "ok": true,
+      "status": 422
+    },
+    {
+      "etapa": "recortar, margens, tamanho, N por folha, livreto, página única e pôster",
+      "ok": true,
+      "paginas": {
+        "recortar": 5,
+        "remover_margens": 5,
+        "redimensionar_paginas": 5,
+        "varias_por_folha": 2,
+        "livreto": 4,
+        "pagina_unica": 1,
+        "poster": 20
+      }
+    },
+    {
+      "etapa": "sobrepor timbre em todas as páginas",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "endireitar páginas (reconhecimento de orientação no núcleo)",
+      "ok": true,
+      "giros": [
+        0,
+        0
+      ],
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "criar campos de formulário",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "preencher formulário, com valores conferidos",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "editar campos (exclusão de um campo)",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "exportar os dados do formulário em CSV",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "anexar arquivo e baixar o mesmo conteúdo",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "criar portfólio com dois documentos",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "desfazer portfólio (os documentos continuam como anexos)",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "numeração Bates contínua em dois documentos, conferida",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "dividir por quantidade de páginas, conferido",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "dividir por tamanho: nenhuma parte passa do limite",
+      "ok": true,
+      "tamanhos": [
+        326233,
+        326204,
+        326250
+      ],
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "dividir por capítulos, com o título no nome e o início preservado",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "dividir páginas em seções",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "dividir na folha separadora com QR Code, que é retirada",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "HTML, Markdown, e-mail, SVG, EPUB e CBZ viram PDF sem buscar nada fora do arquivo",
+      "ok": true,
+      "formatos": {
+        "html": true,
+        "md": true,
+        "eml": true,
+        "svg": true,
+        "epub": true,
+        "cbz": true
+      }
+    },
+    {
+      "etapa": "formato desconhecido recusado com explicação",
+      "ok": true,
+      "status": 422
+    },
+    {
+      "etapa": "PDF para PowerPoint, Excel, CSV, HTML, XML, EPUB e CBZ, conferidos",
+      "ok": true,
+      "formatos": {
+        "powerpoint": true,
+        "excel": true,
+        "csv": true,
+        "html": true,
+        "xml": true,
+        "epub": true,
+        "cbz": true
+      }
+    },
+    {
+      "etapa": "cabeçalho e rodapé só nas páginas pedidas, com o número real, conferidos",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "lacunas de um formulário impresso são detectadas e viram campos",
+      "ok": true,
+      "status": 200,
+      "detectados": 2,
+      "criados": 2
+    },
+    {
+      "etapa": "substituir cores (alto contraste) mantém o texto pesquisável",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "inverter todas as cores vira imagem e avisa",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "efeito de digitalização: uma imagem por página, sem texto",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "remover imagens preserva o texto",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "extrair imagens em ZIP com nomes neutros",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "separar fotos digitalizadas",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "adicionar imagem só na página pedida",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "carimbo de texto literal na página pedida",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "marca d'água com imagem em todas as páginas",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "propriedades do PDF (resumo sem o título do documento)",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "PDF comum não passa na verificação de PDF/A",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "PDF convertido para PDF/A passa na verificação",
+      "ok": true,
+      "resumo": {
+        "Declara PDF/A": "Sim",
+        "Padrão": "PDF/A-ISO 19005-2:2011B compliant",
+        "Conforme": "Sim",
+        "Falhas": 0,
+        "Avisos": 0
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "JavaScript listado (inclusive o que roda ao abrir), sem executar",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "fontes incorporadas e conferidas",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "renomear pelo título sem criar versão",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "comentários gravados como notas no PDF",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "OCR lê a página digitalizada com a confiança de cada palavra (o texto fica só no relatório)",
+      "ok": true,
+      "resumo": {
+        "media": 95.1,
+        "idioma": "pt",
+        "palavras": 6,
+        "suspeitas": 0,
+        "paginas_lidas": 1,
+        "paginas_puladas": 0
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "a leitura do OCR só vale para a versão lida",
+      "ok": true,
+      "status": 422
+    },
+    {
+      "etapa": "revisão do OCR aplicada: correção pesquisável e palavra removida, conferidas sem mudar a imagem",
+      "ok": true,
+      "achadas": [
+        2,
+        3
+      ],
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "lista em páginas traz todos os arquivos, sem repetir",
+      "ok": true,
+      "paginas": 12,
+      "vistos": 79,
+      "total": 79
+    },
+    {
+      "etapa": "busca por nome no servidor, sem diferenciar maiúsculas nem acentos",
+      "ok": true,
+      "totais": [
+        3,
+        3,
+        3
+      ]
+    },
+    {
+      "etapa": "informação oculta contada por categoria, sem o conteúdo",
+      "ok": true,
+      "resumo": {
+        "Itens ocultos": 2,
+        "Categorias com itens": 1,
+        "Versões anteriores dentro do arquivo": 0
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "acessibilidade verificada pelas 32 regras",
+      "ok": true,
+      "resumo": {
+        "Aprovadas": 22,
+        "Reprovadas": 4,
+        "Conferir manualmente": 5,
+        "Não verificadas": 1
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "acessibilidade corrigida (título, idioma, marcação) e conferida",
+      "ok": true,
+      "conferencia": {
+        "depois": {
+          "aprovadas": 26,
+          "reprovadas": 0,
+          "conferir_manualmente": 5
+        },
+        "estado": "conferida",
+        "marcacao": "aplicada",
+        "ferramenta": "pypdf (leitura independente) e verificador do PdfCraft",
+        "reprovadas_depois": []
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "texto substituído só na página pedida, conferido",
+      "ok": true,
+      "conferencia": {
+        "estado": "conferida",
+        "leitor": "pypdf",
+        "paginas": [
+          2
+        ],
+        "ignorados": {},
+        "substituidos": 1
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "trecho destacado nas duas páginas, com autor e o texto intacto",
+      "ok": true,
+      "conferencia": {
+        "estado": "conferida",
+        "leitor": "pypdf",
+        "paginas": [
+          1,
+          2
+        ],
+        "anotacoes": 2,
+        "ocorrencias": 2,
+        "busca_completa": true,
+        "anotacoes_novas": 2
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "caixa de texto na área desenhada, letras pretas sobre a cor escolhida",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "parágrafos lidos para edição (o texto fica só no relatório cifrado)",
+      "ok": true,
+      "resumo": {
+        "paginas": 1,
+        "paragrafos": 3,
+        "recortados": 0
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "parágrafo que não existe na leitura é recusado antes da fila",
+      "ok": true,
+      "status": 422
+    },
+    {
+      "etapa": "parágrafos editados (tamanho, negrito, cor, centro e texto) e um apagado, conferidos pelo pypdf",
+      "ok": true,
+      "conferencia": {
+        "estado": "conferida",
+        "fontes": [
+          "Helvetica"
+        ],
+        "movidos": 0,
+        "paginas": 1,
+        "editados": 3,
+        "removidos": 1,
+        "ferramenta": "PdfCraft (text_edit) e pypdf",
+        "sobreposicoes": [],
+        "paginas_editadas": [
+          1
+        ]
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "a leitura dos parágrafos só vale para a versão lida",
+      "ok": true,
+      "status": 422
+    },
+    {
+      "etapa": "políticas obrigatórias desligadas numa instalação nova e só a administração altera",
+      "ok": true,
+      "status": 200,
+      "dora": 403
+    },
+    {
+      "etapa": "registros dos contêineres sem nomes de arquivos, campos, anexos ou valores",
+      "ok": true,
+      "linhas": 1099,
+      "servicos": []
+    },
+    {
+      "etapa": "painel de uso registra a conta de teste",
+      "ok": true,
+      "trabalhos": 69
+    },
+    {
+      "etapa": "métricas só para a administração, sem nomes",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "etapa": "interface servida é a desta versão do código",
+      "ok": true,
+      "diferentes": []
+    },
+    {
+      "etapa": "senha redefinida: sessão antiga cai e a nova senha é provisória",
+      "ok": true,
+      "sessao_antiga": 401,
+      "troca_exigida": true
+    }
+  ],
+  "resultado": "ok"
+}

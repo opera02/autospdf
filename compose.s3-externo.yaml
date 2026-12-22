@@ -1,0 +1,15 @@
+# Sobreposição para guardar os objetos num S3 fora desta máquina (AWS, Cloudflare R2, Backblaze B2, Wasabi, MinIO de
+# outro servidor etc.), ADR 59. Use junto do compose.yaml:
+#
+#   docker compose -f compose.yaml -f compose.s3-externo.yaml up -d
+#
+# Sem ela, o trabalhador não tem saída para fora da máquina (redes "interna", "motor" e "isolada" são internas) e não
+# alcança o provedor. Com ela, ganha uma rede de saída só para isso; a plataforma já sai pela rede "borda".
+# O conteúdo vai cifrado (envelope AES-256-GCM, chaves no volume "chaves"); o provedor nunca vê o PDF nem as chaves.
+# A verificação de isolamento (scripts/verificar_isolamento.py) passa a apontar essa saída do trabalhador, como esperado.
+services:
+  trabalhador:
+    networks: [interna, motor, isolada, saida_s3]
+
+networks:
+  saida_s3: {}

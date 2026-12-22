@@ -1,0 +1,68 @@
+{
+  "quando": "20261220T175300Z",
+  "url": "https://localhost:8443",
+  "etapas": [
+    {
+      "etapa": "só o proxy publica portas",
+      "ok": true,
+      "proxy": [
+        "443/tcp"
+      ]
+    },
+    {
+      "etapa": "serviços próprios sem root, raiz só leitura, sem capacidades nem novos privilégios",
+      "ok": true
+    },
+    {
+      "etapa": "todos com limite de memória e de processos",
+      "ok": true,
+      "sem_limite": []
+    },
+    {
+      "etapa": "trabalhador lê o chaveiro, mas não cria nem altera nada nele",
+      "ok": true
+    },
+    {
+      "etapa": "chaveiro fora do volume de dados",
+      "ok": true,
+      "achados": ""
+    },
+    {
+      "etapa": "núcleo e verificador sem arquivos de usuários, chaves nem senha do banco",
+      "ok": true,
+      "achados": {}
+    },
+    {
+      "etapa": "núcleo, verificador e trabalhador sem saída para a internet",
+      "ok": true,
+      "com_saida": []
+    },
+    {
+      "etapa": "controle: o teste de conexão funciona (trabalhador alcança banco e núcleo)",
+      "ok": true
+    },
+    {
+      "etapa": "núcleo e verificador não alcançam o banco",
+      "ok": true,
+      "alcancam": []
+    },
+    {
+      "etapa": "senha redefinida pela linha de comando do contêiner",
+      "ok": true
+    },
+    {
+      "etapa": "contêineres recriados e saudáveis",
+      "ok": true
+    },
+    {
+      "etapa": "arquivo e sessão continuam após recriar os contêineres",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "etapa": "cadeia de auditoria íntegra após recriar",
+      "ok": true
+    }
+  ],
+  "resultado": "ok"
+}

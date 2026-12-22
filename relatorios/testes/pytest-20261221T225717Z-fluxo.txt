@@ -1,0 +1,25 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- <projeto>\.venv\Scripts\python.exe
+armazenamento dos objetos: disco local
+rootdir: <projeto>\plataforma
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.16.0
+collecting ... collected 14 items
+
+testes/test_a_fluxo_entrega1.py::test_01_instalacao_limpa PASSED         [  7%]
+testes/test_a_fluxo_entrega1.py::test_02_ana_une_peticao_e_anexo PASSED  [ 14%]
+testes/test_a_fluxo_entrega1.py::test_03_ordem_conferida_por_leitores_independentes PASSED [ 21%]
+testes/test_a_fluxo_entrega1.py::test_04_reinicio_persistencia_e_auditoria PASSED [ 28%]
+testes/test_a_fluxo_entrega1.py::test_04b_auditoria_somente_insercao PASSED [ 35%]
+testes/test_a_fluxo_entrega1.py::test_05a_tarja_falsa_aponta_pagina_e_regiao PASSED [ 42%]
+testes/test_a_fluxo_entrega1.py::test_05b_marcacao_pendente_avisa PASSED [ 50%]
+testes/test_a_fluxo_entrega1.py::test_05c_tarja_aplicada_sem_indicios_e_leitor_independente PASSED [ 57%]
+testes/test_a_fluxo_entrega1.py::test_05d_falha_ou_timeout_e_inconclusiva_e_bloqueia_liberacao PASSED [ 64%]
+testes/test_a_fluxo_entrega1.py::test_05e_nada_sigiloso_em_banco_logs_ou_auditoria PASSED [ 71%]
+testes/test_a_fluxo_entrega1.py::test_05f_verificacao_vinculada_a_versao_exata PASSED [ 78%]
+testes/test_a_fluxo_entrega1.py::test_06_bruno_compartilhamento_e_revogacao PASSED [ 85%]
+testes/test_a_fluxo_entrega1.py::test_06b_equipe_e_link_externo PASSED   [ 92%]
+testes/test_a_fluxo_entrega1.py::test_07_arquivo_invalido_erro_legivel_e_temporarios PASSED [100%]
+
+- generated xml file: <projeto>\relatorios\testes\pytest-20261221T225717Z-fluxo.xml -
+============================= 14 passed in 20.68s =============================

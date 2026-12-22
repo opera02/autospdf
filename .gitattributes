@@ -1,0 +1,12 @@
+# Scripts e arquivos lidos dentro de contêineres Linux precisam de LF, mesmo com core.autocrlf no Windows.
+*.sh        text eol=lf
+Dockerfile  text eol=lf
+*.Dockerfile text eol=lf
+Caddyfile   text eol=lf
+*.sql       text eol=lf
+*.py        text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+*.pdf       binary
+*.png       binary
+*.jpg       binary

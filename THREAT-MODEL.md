@@ -1,0 +1,147 @@
+# Threat model: AutosPDF
+<!-- threat-model-format: 1 -->
+
+Os títulos e códigos em inglês seguem o formato lido pela ferramenta de auditoria; o conteúdo está em português.
+
+## System
+Plataforma web de PDF hospedada pelo próprio escritório (Docker Compose, Linux). Um proxy Caddy publica uma única porta com
+TLS; atrás dele ficam a plataforma (FastAPI), o trabalhador (fila no PostgreSQL), o núcleo Stirling-PDF (parte MIT, sem
+login), o verificador (PdfCraft) e, opcionalmente, o assinador do token A3. Pode ficar exposta à internet ou só na rede
+interna. Uma instalação pode ter várias organizações isoladas. Os documentos são sigilosos (advocacia).
+Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/dev_local.py`, `scripts/ensaio_*.py`, `relatorios/**`.
+
+## Principals
+- P1 Anônimo na rede: alcança o proxy. Controla: qualquer requisição HTTP, links externos, respostas de SSO. Trusted for: nothing.
+- P2 Portador de link externo ou de QR Code: Controla: o token e os arquivos enviados. Trusted for: baixar aquela versão ou
+  enviar para aquela pasta, dentro do prazo e da quantidade.
+- P3 Usuário comum: conta ativa numa organização. Controla: arquivos, nomes, parâmetros, automações. Trusted for: os próprios
+  arquivos, os da sua equipe e os compartilhados com ele, conforme o papel (ler, comentar, editar).
+- P4 Chave de API, cliente MCP ou automação: age em nome de P3, só com os escopos da chave.
+- P5 Autor de um arquivo recebido (PDF, Word, e-mail, SVG, EPUB, imagem): controla todos os bytes. Trusted for: nothing.
+- P6 Provedor de identidade (OIDC, SAML) e cliente SCIM: Trusted for: identificar pessoas e criar contas comuns da organização
+  a que está ligado; nunca para dar papel de administração.
+- P7 Administração da organização: contas, equipes, uso e auditoria da própria organização. Não lê o conteúdo dos arquivos dos outros.
+- P8 Administração da instalação (organização principal): políticas, servidores, organizações, token A3. Não lê arquivos de
+  outra organização pela interface. Recupera a administração só de uma organização sem ninguém ativo nela.
+- P9 Operador do servidor: controla `.env`, `segredos/`, volumes e o Docker. Trusted for: tudo.
+- P10 Modelo de IA (local ou externo): devolve texto e propostas. Trusted for: nothing; suas ações dependem da confirmação da pessoa.
+
+## Assets
+- A1 Conteúdo dos documentos, nomes de arquivos e comentários: sigilo profissional.
+- A2 Certificados A1 e senhas, PIN e uso do token A3: assinatura em nome de outra pessoa.
+- A3 Sessões, chaves de API, tokens de nuvem e de SCIM: agir como outra pessoa.
+- A4 Chaves de dados e senha do banco: leitura de todos os arquivos.
+- A5 Trilha de auditoria: prova de quem fez o quê.
+- A6 Disponibilidade do serviço para as demais pessoas.
+
+## Wanted
+- W1 Uma pessoa ou organização lê, altera ou apaga dados de outra sem permissão. Where: S1, S2, S4, S6. Why: A1.
+- W2 Entrar como outra pessoa, manter o acesso depois de encerrado ou ganhar papel de administração. Where: S1, S3. Why: A3.
+- W3 Um arquivo malicioso executa código, lê arquivos do servidor ou faz a plataforma acessar a rede (SSRF). Where: S5, S6. Why: A1, A4.
+- W4 Script de um arquivo ou nome de arquivo roda no navegador de outra pessoa. Where: S7, S2. Why: A3.
+- W5 Assinar em nome de outra pessoa, ou gastar tentativas do PIN do token. Where: S8, S2. Why: A2.
+- W6 Segredos, senhas ou texto de documentos em log, métrica, erro, URL ou relatório. Where: S1, S4, S9. Why: A1, A3.
+- W7 Uma requisição ou um arquivo de P1, P2 ou P5 derruba o serviço para todos. Where: S1, S5, S6. Why: A6.
+- W8 Uma tarja dada como conferida quando o texto continua recuperável. Where: S5, S6. Why: A1.
+
+## Not wanted
+- N1 Ações de P9 (quem administra o servidor lê segredos, PIN e volumes). Reason: principal confiável. Source: `docs/instalacao.md`, 4.3.6.
+- N2 Falhas do núcleo Stirling, do PdfCraft ou de outra dependência que não sejam alcançáveis pela plataforma. Reason: corrigidas no projeto de origem; aqui interessa o alcance.
+- N3 Falhas só em código de teste, ensaio ou demonstração. Reason: não é implantado. Source: seção System.
+- N4 Validade jurídica da assinatura e confiança na cadeia ICP-Brasil. Reason: a plataforma não promete. Source: `README.md`.
+- N5 O login OIDC liga a conta existente pelo e-mail confirmado, inclusive de administração e de outra organização. Reason: decisão documentada; o provedor é confiável para identificar pessoas. Source: `docs/arquitetura.md`, ADR 58 e 62.
+- N6 Redefinir a senha não revoga as chaves de API. Reason: a tela avisa, e elas são revogadas à parte. Source: `docs/arquitetura.md`, ADR 66.
+- N7 O cadastro e o SCIM respondem que um e-mail já existe na instalação. Reason: o e-mail é único por desenho. Source: `docs/arquitetura.md`, ADR 62.
+
+## Validation
+- V1 O achado diz quem envia a requisição ou o arquivo, a rota ou o leitor que o recebe e o caminho até o dano, com arquivo e linha.
+- V2 Negação de serviço conta quando um pedido de P1, P2 ou P5, ou poucos pedidos de P3, atinge as outras pessoas apesar dos limites de memória, tempo e tamanho.
+- V3 Testes de segurança: `plataforma/testes/test_seguranca.py` e os `test_*` de cada módulo (pytest, sem Docker).
+
+## Surfaces
+### S1 API HTTP e sessão
+- paths: `plataforma/autospdf/app.py`, `plataforma/autospdf/autorizacao.py`, `plataforma/autospdf/seguranca.py`, `plataforma/autospdf/contas.py`, `plataforma/autospdf/celular.py`, `plataforma/autospdf/mcp.py`, `plataforma/autospdf/limites.py`
+- reached by: P1, P2, P3, P4, P7, P8
+- input: caminho, cabeçalhos, cookies, corpo JSON, multipart, tokens de link
+- invariants:
+  - I1 Toda rota de dados passa por `principal` (ou por token próprio de link, celular, SCIM ou SSO). Enforced: `plataforma/autospdf/app.py` `principal`.
+  - I2 Todo acesso a documento ou versão usa uma função `documento_para_*`, `documento_do_dono` ou `versao_para_leitura`, e a negação responde 404. Enforced: `plataforma/autospdf/autorizacao.py`.
+  - I3 Método que altera, com cookie de sessão, exige o token CSRF. Enforced: `plataforma/autospdf/app.py` `_principal`.
+  - I4 Rotas de conta, certificado e token A3 só aceitam sessão web, nunca chave de API. Enforced: `plataforma/autospdf/app.py` `so_sessao`.
+  - I5 Administração só alcança a própria organização. Enforced: `plataforma/autospdf/app.py` `_conta_da_organizacao`, `_equipe_da_organizacao`.
+  - I21 Sem credencial válida, só 1 MB do corpo é lido. Enforced: `plataforma/autospdf/limites.py` `LimiteDeCorpo`.
+- sinks: consultas SQL, leitura de objetos decifrados, criação de trabalhos
+
+### S2 Regras de negócio dos documentos
+- paths: `plataforma/autospdf/servicos.py`, `plataforma/autospdf/comentarios.py`, `plataforma/autospdf/pedidos_assinatura.py`, `plataforma/autospdf/politicas.py`, `plataforma/autospdf/automacoes.py`, `plataforma/autospdf/certificados.py`, `plataforma/autospdf/catalogo.py`, `plataforma/autospdf/auditoria.py`, `plataforma/autospdf/manutencao.py`
+- reached by: P3, P4, P7, P8
+- input: parâmetros de operações, nomes, automações, certificados A1
+- invariants:
+  - I6 Parâmetros passam pelo catálogo antes de chegar à fila, e os sigilosos são selados. Enforced: `plataforma/autospdf/catalogo.py`.
+  - I7 O original nunca é alterado; cada transformação cria uma versão nova. Enforced: `plataforma/autospdf/servicos.py` `nova_versao`.
+
+### S3 Identidade externa
+- paths: `plataforma/autospdf/sso.py`, `plataforma/autospdf/scim.py`, `plataforma/autospdf/adaptadores/oidc.py`, `plataforma/autospdf/adaptadores/saml.py`
+- reached by: P1, P6
+- input: respostas OIDC e SAML, corpo e filtros SCIM
+- invariants:
+  - I8 Fluxo, asserção e bilhete de SSO são de uso único e presos ao navegador que começou. Enforced: `plataforma/autospdf/sso.py` `consumir_fluxo`, `registrar_assercao`, `consumir_bilhete`.
+  - I9 O SCIM não vê, altera nem cria contas de administração. Enforced: `plataforma/autospdf/scim.py`.
+
+### S4 Armazenamento, cópia e servidores
+- paths: `plataforma/autospdf/armazenamento.py`, `plataforma/autospdf/backup.py`, `plataforma/autospdf/servidores.py`, `plataforma/autospdf/tls_interno.py`, `plataforma/autospdf/db.py`, `plataforma/autospdf/adaptadores/s3.py`, `plataforma/autospdf/migracoes/**`
+- reached by: P8, P9
+- input: objetos cifrados, manifesto de backup, respostas do S3
+- invariants:
+  - I10 Todo objeto é cifrado com autenticação e preso à organização e ao identificador. Enforced: `plataforma/autospdf/armazenamento.py` `Chaveiro`, `Armazenamento`.
+
+### S5 Leitura e conversão de arquivos
+- paths: `plataforma/autospdf/entradas.py`, `plataforma/autospdf/pdf_util.py`, `plataforma/autospdf/office.py`, `plataforma/autospdf/imagens.py`, `plataforma/autospdf/exportacao.py`, `plataforma/autospdf/inspecao.py`, `plataforma/autospdf/anexos.py`, `plataforma/autospdf/formularios.py`, `plataforma/autospdf/ferramentas_pdf.py`
+- reached by: P5 por meio de P2, P3 ou P4
+- input: bytes de PDF, Office, HTML, e-mail, SVG, EPUB, CBZ, imagens, ZIP
+- invariants:
+  - I11 O formato é conferido pelo conteúdo, e a expansão tem limite. Enforced: `plataforma/autospdf/entradas.py` `preparar`, `plataforma/autospdf/pdf_util.py` `validar_pdf`.
+  - I12 HTML, e-mail, SVG e EPUB são convertidos sem script e sem buscar nada fora do arquivo. Enforced: `plataforma/autospdf/entradas.py`.
+
+### S6 Fila, núcleo e verificador
+- paths: `plataforma/autospdf/trabalhos.py`, `plataforma/autospdf/verificador.py`, `plataforma/autospdf/adaptadores/stirling.py`, `plataforma/autospdf/adaptadores/pdfcraft.py`
+- reached by: P3, P4, P5
+- input: parâmetros e bytes autorizados; respostas do núcleo e do PdfCraft
+- invariants:
+  - I13 A autorização é conferida de novo na execução, com os escopos da chave que pediu o trabalho. Enforced: `plataforma/autospdf/trabalhos.py` `_quem_pediu`.
+  - I22 Todo trabalho tem duração máxima, e ninguém ocupa a fila sozinho. Enforced: `plataforma/autospdf/trabalhos.py` `prazo_total`, `conferir_fila`, `reivindicar`.
+  - I14 A verificação de tarjas falha fechada e vale só para o SHA-256 daquela versão. Enforced: `plataforma/autospdf/trabalhos.py`, `plataforma/autospdf/servicos.py` `verificacao_vigente`.
+
+### S7 Interface web
+- paths: `plataforma/autospdf/web/**`
+- reached by: P3, P5, P10
+- input: nomes de arquivos, texto de documentos, comentários, respostas da IA
+- invariants:
+  - I15 A política de conteúdo do navegador proíbe script embutido e de terceiros. Enforced: `plataforma/autospdf/app.py` (cabeçalho Content-Security-Policy).
+
+### S8 Token A3
+- paths: `plataforma/autospdf/assinador.py`, `plataforma/autospdf/token_a3.py`
+- reached by: P3, P8
+- input: resumo a assinar, certificado escolhido
+- invariants:
+  - I16 Só o titular autoriza pessoas, e a autorização é conferida de novo na execução. Enforced: `plataforma/autospdf/token_a3.py` `para_usar`, `do_titular`.
+  - I17 Um PIN recusado não é tentado de novo. Enforced: `plataforma/autospdf/assinador.py` `_pin_ja_recusado`.
+
+### S9 Serviços externos, IA e métricas
+- paths: `plataforma/autospdf/ia.py`, `plataforma/autospdf/nuvens.py`, `plataforma/autospdf/adaptadores/nuvem.py`, `plataforma/autospdf/adaptadores/nextcloud.py`, `plataforma/autospdf/adaptadores/modelo.py`, `plataforma/autospdf/observabilidade.py`
+- reached by: P3, P5, P8, P10
+- input: endereços configurados, arquivos remotos, respostas do modelo
+- invariants:
+  - I18 O envio para fora vem desligado e exige a confirmação de quem usa. Enforced: `plataforma/autospdf/nuvens.py` `exportar_ligado`, `plataforma/autospdf/app.py`.
+  - I19 Uma proposta da IA só roda depois de confirmada e revalidada. Enforced: `plataforma/autospdf/ia.py` `revalidar`, `abrir_passos`.
+
+### S10 Implantação e instalação
+- paths: `compose*.yaml`, `implantacao/**`, `nucleo/Dockerfile`, `plataforma/Dockerfile`, `scripts/gerar-segredos.sh`, `scripts/obter-upstream.sh`, `scripts/instalar-offline.sh`, `scripts/pacote_offline.py`, `plataforma/autospdf/config.py`, `plataforma/autospdf/__main__.py`
+- reached by: P1, P9
+- input: variáveis, imagens, fontes baixadas
+- invariants:
+  - I20 Só o proxy publica porta; núcleo, verificador e assinador ficam em redes internas. Enforced: `compose.yaml` `networks`.
+
+## Global invariants
+- G1 Nenhuma consulta SQL é montada com texto de quem usa. Enforced: `plataforma/autospdf/db.py` e parâmetros `%s` em todas as consultas.
+- G2 Senhas, tokens e chaves ficam no banco só como hash ou cifrados. Enforced: `plataforma/autospdf/seguranca.py`, `plataforma/autospdf/armazenamento.py` `Chaveiro`.

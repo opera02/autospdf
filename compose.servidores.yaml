@@ -1,0 +1,81 @@
+# Vários servidores em conjunto (CLU-02, ADR 60): sobreposição para o SERVIDOR PRINCIPAL, o que tem o banco e o proxy.
+# Os outros servidores usam compose.servidor-adicional.yaml e se ligam a este banco. Use junto do compose.yaml (e do
+# compose.s3-externo.yaml, porque os objetos precisam estar num S3 que todos alcancem):
+#
+#   docker compose -f compose.yaml -f compose.s3-externo.yaml -f compose.servidores.yaml up -d
+#
+# O que muda neste servidor:
+#   * o banco passa a exigir TLS em toda conexão pela rede (implantacao/pg_hba-conjunto.conf) e é publicado em
+#     AUTOSPDF_BANCO_PUBLICAR para os outros servidores; libere essa porta só para eles no firewall;
+#   * a plataforma atende por TLS mútuo: só quem tem certificado da autoridade interna conecta (o proxy);
+#   * o proxy distribui os pedidos entre a plataforma daqui e as de AUTOSPDF_PLATAFORMAS_ADICIONAIS, tirando do rodízio
+#     a que responder 503 no /pronto.
+# Certificados: autospdf gerar-tls-interno (ou scripts/gerar_tls_interno.py), em AUTOSPDF_DIR_TLS. Veja
+# docs/instalacao.md, seção "Vários servidores".
+
+x-db-tls: &db-tls
+  AUTOSPDF_DB_TLS: verificar                  # TLS com conferência do certificado e do nome do banco
+  AUTOSPDF_DB_CA: /run/secrets/conjunto_ca
+
+services:
+  banco:
+    # A chave privada precisa pertencer ao usuário do PostgreSQL com permissão 0600: é copiada para um tmpfs antes da
+    # partida, junto do certificado e das regras de acesso. Depois o entrypoint da imagem segue como sempre.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        install -d -m 0700 -o postgres -g postgres /run/banco-tls
+        install -m 0600 -o postgres -g postgres /run/secrets/banco_tls_chave /run/banco-tls/chave.pem
+        install -m 0644 -o postgres -g postgres /run/secrets/banco_tls_cert /run/banco-tls/cert.pem
+        install -m 0644 -o postgres -g postgres /etc/autospdf/pg_hba.conf /run/banco-tls/pg_hba.conf
+        exec docker-entrypoint.sh postgres -c ssl=on -c ssl_min_protocol_version=TLSv1.2 \
+          -c ssl_cert_file=/run/banco-tls/cert.pem -c ssl_key_file=/run/banco-tls/chave.pem \
+          -c hba_file=/run/banco-tls/pg_hba.conf
+    secrets: [db_senha, banco_tls_cert, banco_tls_chave]
+    volumes:
+      - ./implantacao/pg_hba-conjunto.conf:/etc/autospdf/pg_hba.conf:ro
+    tmpfs: ["/run/banco-tls:size=1m,mode=0700"]
+    ports:
+      - "${AUTOSPDF_BANCO_PUBLICAR:-127.0.0.1:55432}:5432"
+    networks: [interna, conjunto]
+
+  plataforma:
+    environment:
+      <<: *db-tls
+      AUTOSPDF_TLS_CERTIFICADO: /run/secrets/plataforma_tls_cert
+      AUTOSPDF_TLS_CHAVE: /run/secrets/plataforma_tls_chave
+      AUTOSPDF_TLS_CA: /run/secrets/conjunto_ca   # TLS mútuo: só o proxy (certificado da autoridade interna) conecta
+    secrets: [conjunto_ca, plataforma_tls_cert, plataforma_tls_chave]
+
+  trabalhador:
+    environment:
+      <<: *db-tls
+    secrets: [conjunto_ca]
+
+  proxy:
+    environment:
+      AUTOSPDF_PLATAFORMAS_ADICIONAIS: ${AUTOSPDF_PLATAFORMAS_ADICIONAIS:-}
+    volumes:
+      - ./implantacao/Caddyfile.conjunto:/etc/caddy/Caddyfile:ro
+    secrets: [conjunto_ca, proxy_tls_cert, proxy_tls_chave]
+
+networks:
+  conjunto: {}            # só para publicar a porta do banco aos outros servidores
+
+secrets:
+  conjunto_ca:
+    file: ${AUTOSPDF_DIR_TLS:-./segredos/tls}/ca.pem
+  banco_tls_cert:
+    file: ${AUTOSPDF_DIR_TLS:-./segredos/tls}/banco.pem
+  banco_tls_chave:
+    file: ${AUTOSPDF_DIR_TLS:-./segredos/tls}/banco-chave.pem
+  plataforma_tls_cert:
+    file: ${AUTOSPDF_DIR_TLS:-./segredos/tls}/${AUTOSPDF_TLS_NOME:-plataforma-1}.pem
+  plataforma_tls_chave:
+    file: ${AUTOSPDF_DIR_TLS:-./segredos/tls}/${AUTOSPDF_TLS_NOME:-plataforma-1}-chave.pem
+  proxy_tls_cert:
+    file: ${AUTOSPDF_DIR_TLS:-./segredos/tls}/proxy.pem
+  proxy_tls_chave:
+    file: ${AUTOSPDF_DIR_TLS:-./segredos/tls}/proxy-chave.pem

@@ -1,0 +1,97 @@
+{
+  "quando": "20261220T173627Z",
+  "url": "https://localhost:8443",
+  "etapas": [
+    {
+      "etapa": "prontidão (banco, núcleo, verificador)",
+      "ok": true,
+      "componentes": {
+        "banco": "ok",
+        "nucleo": "ok",
+        "verificador": "ok"
+      }
+    },
+    {
+      "etapa": "cabeçalhos de segurança e HSTS",
+      "ok": true
+    },
+    {
+      "etapa": "administrador inicial entra",
+      "ok": true
+    },
+    {
+      "etapa": "senha provisória exige troca no primeiro acesso",
+      "ok": true
+    },
+    {
+      "etapa": "união pelo núcleo Stirling",
+      "ok": true,
+      "conferencia": "conferida"
+    },
+    {
+      "etapa": "3 páginas na ordem Petição 1, Petição 2, Anexo 1 (pypdf)",
+      "ok": true,
+      "paginas": [
+        "Petição 1",
+        "Petição 2",
+        "Anexo 1"
+      ]
+    },
+    {
+      "etapa": "originais intactos (SHA-256)",
+      "ok": true
+    },
+    {
+      "etapa": "verificar tarjas: tarja falsa",
+      "ok": true,
+      "estado": "indicios"
+    },
+    {
+      "etapa": "verificar tarjas: marcação pendente",
+      "ok": true,
+      "estado": "indicios"
+    },
+    {
+      "etapa": "verificar tarjas: tarja aplicada",
+      "ok": true,
+      "estado": "sem_indicios"
+    },
+    {
+      "etapa": "verificar tarjas: arquivo ilegível",
+      "ok": true,
+      "estado": "inconclusiva"
+    },
+    {
+      "etapa": "união sem indícios",
+      "ok": true
+    },
+    {
+      "etapa": "Bruno sem acesso (conteúdo, miniatura, metadados)",
+      "ok": true,
+      "status": [
+        404,
+        404,
+        404
+      ]
+    },
+    {
+      "etapa": "compartilhar, ler e revogar (rodada 1)",
+      "ok": true
+    },
+    {
+      "etapa": "compartilhar, ler e revogar (rodada 2)",
+      "ok": true
+    },
+    {
+      "etapa": "arquivo inválido recusado com erro legível",
+      "ok": true,
+      "codigo": "formato_invalido"
+    },
+    {
+      "etapa": "cadeia de auditoria íntegra",
+      "ok": true,
+      "registros": 862
+    }
+  ],
+  "resultado": "ok"
+}

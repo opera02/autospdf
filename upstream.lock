@@ -1,0 +1,10 @@
+# Revisões fixadas dos projetos de origem (formato KEY=VALUE, lido por scripts/obter-upstream.sh).
+# Atualize só depois de rodar a suíte de testes contra a nova revisão e registrar em docs/progresso.md.
+STIRLING_URL=https://github.com/Stirling-Tools/Stirling-PDF.git
+STIRLING_REV=504c5dcb0b158356baaacbe57f36be1817730341
+STIRLING_VERSAO=3.6.2
+STIRLING_DATA=2026-12-17T22:45:34Z
+PDFCRAFT_URL=https://github.com/storytold/pdfcraft.git
+PDFCRAFT_REV=191fa21bd3d35fa2d14e20da9a86fcddbd205493
+PDFCRAFT_VERSAO=0.23.1
+PDFCRAFT_DATA=2026-12-18T01:08:00Z

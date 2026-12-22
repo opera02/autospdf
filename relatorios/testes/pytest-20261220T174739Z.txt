@@ -1,0 +1,38 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0
+rootdir: <projeto>\plataforma
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.16.0
+collected 309 items
+
+testes\test_a_fluxo_entrega1.py ..............                           [  4%]
+testes\test_b_ferramentas_etapa1.py .............                        [  8%]
+testes\test_c_nextcloud_auditoria.py ....                                [ 10%]
+testes\test_catalogo_nucleo.py ................                          [ 15%]
+testes\test_d_backup.py .                                                [ 15%]
+testes\test_e_assinatura.py .......                                      [ 17%]
+testes\test_f_contas_documentos.py .......                               [ 20%]
+testes\test_g_automacoes.py ....                                         [ 21%]
+testes\test_h_comentarios.py .                                           [ 21%]
+testes\test_i_office.py ..................                               [ 27%]
+testes\test_interface_estatica.py ...................................    [ 38%]
+testes\test_interpretacao_pdfcraft.py ..................                 [ 44%]
+testes\test_j_layout.py ....................x...                         [ 52%]
+testes\test_k_formularios.py .........................                   [ 60%]
+testes\test_l_anexos.py ..........................                       [ 68%]
+testes\test_m_bates.py ...................                               [ 75%]
+testes\test_n_listagem.py ..........................................     [ 88%]
+testes\test_procedencia.py ........                                      [ 91%]
+testes\test_seguranca.py ...................                             [ 97%]
+testes\test_verificador_http.py ........                                 [100%]
+
+============================== warnings summary ===============================
+..\.venv\Lib\site-packages\fastapi\testclient.py:1
+  <projeto>\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: <projeto>\relatorios\testes\pytest-20261220T174739Z.xml -
+=========================== short test summary info ===========================
+XFAIL testes/test_j_layout.py::test_girar_automatico - correção de orientação indisponível neste ambiente (núcleo sem Tesseract): falha_nucleo
+============ 308 passed, 1 xfailed, 1 warning in 83.33s (0:01:23) =============

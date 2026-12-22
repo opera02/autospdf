@@ -1,0 +1,13 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- <projeto>\.venv\Scripts\python.exe
+armazenamento dos objetos: disco local
+rootdir: <projeto>\plataforma
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.16.0
+collecting ... collected 2 items
+
+testes/test_y_franquia.py::test_nucleo_sem_conta_licenca_nem_vinculacao PASSED [ 50%]
+testes/test_y_franquia.py::test_franquia_do_fornecedor_nao_se_aplica PASSED [100%]
+
+- generated xml file: <projeto>\relatorios\testes\pytest-20261221T223154Z-parte1de6.xml -
+======================== 2 passed in 256.10s (0:04:16) ========================

@@ -1,0 +1,824 @@
+// Bancada (workbench): barra com troca de vistas, grade de arquivos, envio por arrastar e soltar,
+// seleção ordenada e o painel "Biblioteca" (pastas, donos, fontes).
+
+import { $, abrirMenu, acompanharTrabalho, api, app, avisar, baixarComo, botao, dialogo, el, estado, imagemPreguicosa, MAX_LOTE, plural, quando, seloAssinado, seloVerificacao, SITUACAO, tamanho, vazio } from "./base.js";
+import { icone } from "./icones.js";
+import { rotuloNuvem } from "./nuvens.js";
+
+const VISTAS = [
+  { id: "arquivos", rotulo: "Arquivos", icone: "arquivos" },
+  { id: "visualizador", rotulo: "Visualizador", icone: "olho" },
+  { id: "paginas", rotulo: "Páginas", icone: "paginas" },
+];
+
+// ------------------------------------------------------------------ dados
+// O servidor filtra, conta e pagina. Aqui ficam só as páginas já carregadas da consulta atual; a seleção, o arquivo
+// aberto e os resultados podem estar fora delas e são conferidos à parte, por id.
+const POR_PAGINA = 100;
+const MAX_POR_PEDIDO = 500; // limite do servidor por resposta
+let pedidoLista = 0;        // só a resposta do pedido mais recente altera a lista
+let carregandoDe = null;    // consulta que está a caminho
+let erroLista = null;       // { consulta, mensagem } da última consulta que falhou
+
+/** Filtros da lista à vista. Vão no corpo do pedido: nome e pasta são sigilosos e não podem aparecer em URLs. */
+function consultaAtual() {
+  const q = { escopo: estado.escopo };
+  const nome = estado.filtroNome.trim();
+  if (nome) q.nome = nome;
+  if (estado.escopo === "meus" && estado.pasta) q.pasta = estado.pasta;
+  if (estado.escopo === "compartilhados" && estado.dono) q.dono_id = estado.dono.id;
+  return q;
+}
+const chaveAtual = () => JSON.stringify(consultaAtual());
+
+/** Lê páginas da consulta, a partir do cursor, até juntar `quantos` itens ou a lista acabar. */
+async function buscarPaginas(q, quantos, cursor = null) {
+  const itens = [];
+  let r;
+  do {
+    r = await api("POST", "/api/v1/arquivos/listar", { ...q, cursor, limite: Math.min(MAX_POR_PEDIDO, quantos - itens.length) });
+    itens.push(...r.arquivos);
+    cursor = r.proximo;
+  } while (cursor && itens.length < quantos);
+  return { itens: itens.filter((a) => a.versao_atual), total: r.total, proximo: cursor };
+}
+
+async function buscarPorIds(campo, ids) {
+  const itens = [];
+  for (let i = 0; i < ids.length; i += MAX_POR_PEDIDO) itens.push(...(await buscarPaginas({ [campo]: ids.slice(i, i + MAX_POR_PEDIDO) }, MAX_POR_PEDIDO)).itens);
+  return itens;
+}
+
+function registrar(itens) {
+  for (const a of itens) { estado.disponiveis.set(a.id, a); estado.conhecidos.set(a.id, a); }
+}
+
+function guardarLista(q, r, { juntar = false } = {}) {
+  registrar(r.itens);
+  estado.arquivos = juntar ? [...estado.arquivos, ...r.itens] : r.itens;
+  estado.listaDe = JSON.stringify(q);
+  estado.total = r.total;
+  estado.proximo = r.proximo;
+  carregandoDe = null;
+  erroLista = null;
+}
+
+const itemSelecao = (a) => ({ versao_id: a.versao_atual.id, documento_id: a.id, nome: a.nome, assinado: a.versao_atual.assinado, paginas: a.versao_atual.paginas });
+
+/**
+ * Atualiza a lista (mantendo quantos itens já estavam carregados), as contagens e os arquivos em uso.
+ * `documentos`: outros ids que a tela vai precisar em seguida, como os resultados de uma operação.
+ */
+app.carregarArquivos = async (documentos = []) => {
+  const q = consultaAtual();
+  const meu = ++pedidoLista;
+  const quantos = JSON.stringify(q) === estado.listaDe ? Math.max(POR_PAGINA, estado.arquivos.length) : POR_PAGINA;
+  const antes = [...estado.disponiveis.keys()];
+  const emUso = [...new Set([...estado.selecao.map((s) => s.documento_id), estado.ativo, ...documentos].filter(Boolean))];
+  let lista, achados;
+  try {
+    [lista, achados, estado.resumo] = await Promise.all([buscarPaginas(q, quantos), buscarPorIds("documentos", emUso), api("GET", "/api/v1/arquivos/resumo")]);
+  } catch (e) {
+    // Uma troca de consulta que este pedido substituiu não pode ficar esperando para sempre.
+    if (meu === pedidoLista && carregandoDe) { carregandoDe = null; desenharGrade($("#conteudo")); }
+    throw e;
+  }
+  const confirmados = new Map([...lista.itens, ...achados].map((a) => [a.id, a]));
+  // A seleção é de documentos: acompanha a versão atual (uma operação pode ter criado versão nova) e perde só o que o
+  // servidor não devolveu, por exclusão ou fim do compartilhamento. Estar fora da página carregada não tira ninguém dela.
+  const perdido = (id) => emUso.includes(id) && !confirmados.has(id);
+  estado.selecao = estado.selecao.filter((s) => !perdido(s.documento_id))
+    .map((s) => (confirmados.has(s.documento_id) ? itemSelecao(confirmados.get(s.documento_id)) : s));
+  for (const id of antes) if (!confirmados.has(id) && app.posicaoSelecao(id) < 0) estado.disponiveis.delete(id);
+  registrar(achados);
+  if (meu === pedidoLista) guardarLista(q, lista); else registrar(lista.itens);
+  if (estado.ativo && perdido(estado.ativo)) estado.ativo = null;
+};
+
+/** Traz a primeira página da consulta atual (mudou a seção, a pasta, o dono ou o nome procurado) e redesenha a grade. */
+async function trocarLista() {
+  const q = consultaAtual();
+  const meu = ++pedidoLista;
+  carregandoDe = JSON.stringify(q);
+  try {
+    const r = await buscarPaginas(q, POR_PAGINA);
+    if (meu !== pedidoLista) return;
+    guardarLista(q, r);
+  } catch (e) {
+    if (meu !== pedidoLista) return;
+    carregandoDe = null;
+    esvaziarLista();
+    erroLista = { consulta: JSON.stringify(q), mensagem: e.message };
+  }
+  desenharGrade($("#conteudo"));
+}
+
+function esvaziarLista() {
+  estado.arquivos = []; estado.listaDe = null; estado.total = 0; estado.proximo = null;
+}
+
+let esperaBusca = null;
+/** Busca enquanto se digita: espera uma pausa e mantém a lista anterior à vista até a resposta chegar. */
+function agendarBusca() {
+  clearTimeout(esperaBusca);
+  esperaBusca = setTimeout(() => {
+    if (chaveAtual() === estado.listaDe) { pedidoLista++; carregandoDe = null; desenharGrade($("#conteudo")); return; } // voltou ao que já está carregado
+    if (chaveAtual() === carregandoDe) return;
+    const conta = $("#conta-arquivos"), grade = $("#grade-arquivos");
+    if (conta) conta.textContent = "Procurando…";
+    if (grade) grade.setAttribute("aria-busy", "true");
+    trocarLista();
+  }, 250);
+}
+
+/** Registro de um arquivo que a conta pode ler e que a tela já carregou (na lista ou à parte). */
+app.arquivo = (docId) => estado.disponiveis.get(docId) || null;
+app.arquivoDaVersao = (versaoId) => [...estado.disponiveis.values()].find((a) => a.versao_atual.id === versaoId) || null;
+
+/** Busca os que ainda não foram carregados. Quem não existe mais ou não é acessível continua ausente. */
+app.garantirArquivos = async (ids) => {
+  const faltam = [...new Set(ids)].filter((id) => id && !estado.disponiveis.has(id));
+  if (faltam.length) registrar(await buscarPorIds("documentos", faltam));
+};
+app.garantirVersoes = async (ids) => {
+  const faltam = [...new Set(ids)].filter((id) => id && !app.arquivoDaVersao(id));
+  if (faltam.length) registrar(await buscarPorIds("versoes", faltam));
+};
+
+/** Ids dos documentos gerados por trabalhos concluídos. */
+app.documentosGerados = (...trabalhos) => trabalhos.flatMap((t) => ((t && t.resultado && t.resultado.saidas) || []).map((s) => s.documento_id));
+
+// ------------------------------------------------------------------ seleção ordenada
+app.posicaoSelecao = (docId) => estado.selecao.findIndex((s) => s.documento_id === docId);
+
+app.alternarSelecao = (a) => {
+  const i = app.posicaoSelecao(a.id);
+  if (i >= 0) estado.selecao.splice(i, 1);
+  else {
+    estado.selecao.push(itemSelecao(a));
+    estado.ativo = a.id;
+  }
+  app.aoMudarSelecao();
+};
+
+app.moverSelecao = (i, j) => {
+  if (j < 0 || j >= estado.selecao.length || i === j) return;
+  const [x] = estado.selecao.splice(i, 1);
+  estado.selecao.splice(j, 0, x);
+  app.aoMudarSelecao();
+};
+
+app.removerDaSelecao = (i) => { estado.selecao.splice(i, 1); app.aoMudarSelecao(); };
+app.limparSelecao = () => { estado.selecao = []; app.aoMudarSelecao(); };
+
+let selecionandoTodos = false;
+/** Acrescenta à seleção todos os arquivos da consulta atual (seção, pasta, pessoa e busca), na ordem da lista, inclusive
+ * os que a grade ainda não carregou. A grade continua como está: só os registros deles são buscados. */
+app.selecionarTodos = async () => {
+  if (selecionandoTodos) return;
+  const q = consultaAtual();
+  const chave = JSON.stringify(q);
+  let itens = [];
+  let cursor = null;
+  const pronta = chave === estado.listaDe;
+  if (pronta) { itens = estado.arquivos; cursor = estado.proximo; }
+  if (!pronta || cursor) {
+    selecionandoTodos = true;
+    atualizarContadorBarra();
+    try {
+      const r = await buscarPaginas(q, Infinity, cursor);
+      if (chave !== chaveAtual()) return; // a pessoa já foi para outra lista: nada é marcado às escondidas
+      registrar(r.itens);
+      itens = [...itens, ...r.itens];
+    } catch (e) { avisar(`Não foi possível selecionar todos: ${e.message}`, "erro"); return; }
+    finally { selecionandoTodos = false; atualizarContadorBarra(); }
+  }
+  const ja = new Set(estado.selecao.map((s) => s.documento_id));
+  estado.selecao.push(...itens.filter((a) => !ja.has(a.id)).map(itemSelecao));
+  app.aoMudarSelecao();
+  const n = estado.selecao.length;
+  if (n > MAX_LOTE) avisar(`${plural(n, "arquivo selecionado", "arquivos selecionados")}. Cada execução aceita até ${MAX_LOTE}; para usar uma ferramenta, reduza a seleção.`);
+};
+
+app.aoMudarSelecao = () => {
+  atualizarCartoes();
+  if (estado.secao === "ferramentas") app.atualizarSelecaoFerramenta();
+  else if (estado.secao === "arquivos" || estado.secao === "compartilhados") desenharSelecaoBiblioteca();
+  atualizarContadorBarra();
+  if (estado.vista === "visualizador" || estado.vista === "paginas") app.aoMudarArquivoAtivo && app.aoMudarArquivoAtivo();
+};
+
+/** Lista ordenada e reordenável da seleção (usada no painel de ferramentas e na biblioteca). */
+app.listaSelecao = ({ compacta = false } = {}) => {
+  const ol = el("ol", { class: "lista-selecao" + (compacta ? " compacta" : ""), "aria-label": "Arquivos selecionados, na ordem de uso" });
+  // Nenhuma ferramenta aceita mais que MAX_LOTE arquivos: desenhar além disso só deixaria a página lenta.
+  estado.selecao.slice(0, MAX_LOTE).forEach((s, i) => {
+    const li = el("li", { class: "item-selecao", draggable: "true", dados: { indice: String(i) } });
+    li.append(
+      el("span", { class: "alca", title: "Arraste para reordenar", "aria-hidden": "true" }, icone("arrastar", 16)),
+      el("span", { class: "numero-ordem", texto: String(i + 1), "aria-hidden": "true" }),
+      el("span", { class: "nome-selecao", texto: s.nome, title: s.nome }),
+      s.assinado ? el("span", { class: "marca-assinado", title: "Parece assinado digitalmente" }, icone("assinatura", 14)) : "",
+      el("span", { class: "acoes-selecao" },
+        botao(`Mover “${s.nome}” para cima`, { icone: "cima", soIcone: true, classe: "fantasma mini", desativado: i === 0, onclick: () => { app.moverSelecao(i, i - 1); focarItem(i - 1, "cima"); } }),
+        botao(`Mover “${s.nome}” para baixo`, { icone: "baixo", soIcone: true, classe: "fantasma mini", desativado: i === estado.selecao.length - 1, onclick: () => { app.moverSelecao(i, i + 1); focarItem(i + 1, "baixo"); } }),
+        botao(`Tirar “${s.nome}” da seleção`, { icone: "fechar", soIcone: true, classe: "fantasma mini", onclick: () => app.removerDaSelecao(i) })));
+    li.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("application/x-autospdf-selecao", String(i)); ev.dataTransfer.effectAllowed = "move"; li.classList.add("arrastando"); });
+    li.addEventListener("dragend", () => li.classList.remove("arrastando"));
+    li.addEventListener("dragover", (ev) => { if (ev.dataTransfer.types.includes("application/x-autospdf-selecao")) { ev.preventDefault(); li.classList.add("alvo-soltar"); } });
+    li.addEventListener("dragleave", () => li.classList.remove("alvo-soltar"));
+    li.addEventListener("drop", (ev) => {
+      ev.preventDefault(); li.classList.remove("alvo-soltar");
+      const de = Number(ev.dataTransfer.getData("application/x-autospdf-selecao"));
+      if (!Number.isNaN(de)) app.moverSelecao(de, i);
+    });
+    ol.append(li);
+  });
+  const resto = estado.selecao.length - MAX_LOTE;
+  if (resto > 0) ol.append(el("li", { class: "selecao-resto", texto: `E mais ${plural(resto, "arquivo", "arquivos")}. Cada execução aceita até ${MAX_LOTE}.` }));
+  return ol;
+};
+
+function focarItem(i, direcao) {
+  setTimeout(() => {
+    const itens = document.querySelectorAll(".lista-selecao .item-selecao");
+    const alvo = itens[i];
+    if (!alvo) return;
+    const b = alvo.querySelector(`button[aria-label^="Mover"][aria-label$="${direcao === "cima" ? "para cima" : "para baixo"}"]`);
+    (b && !b.disabled ? b : alvo.querySelector("button:not([disabled])") || alvo).focus();
+  }, 0);
+}
+
+// ------------------------------------------------------------------ barra da bancada
+app.desenharBarra = (barra) => {
+  barra.replaceChildren();
+  const vistas = el("div", { class: "vistas", role: "tablist", "aria-label": "Vista da bancada" });
+  const lista = [...VISTAS];
+  if (estado.secao === "arquivos" && estado.nextcloud && estado.nextcloud.habilitado) lista.push({ id: "nextcloud", rotulo: "Nextcloud", icone: "nuvem" });
+  if (estado.secao === "arquivos") for (const n of estado.nuvens || []) lista.push({ id: "nuvem-" + n.id, rotulo: rotuloNuvem(n.id), icone: "nuvem" });
+  for (const v of lista) {
+    const ativo = estado.vista === v.id;
+    const b = el("button", { type: "button", role: "tab", class: "vista-botao" + (ativo ? " ativo" : ""), "aria-selected": ativo ? "true" : "false", title: v.rotulo,
+      onclick: () => {
+        const fonteMudou = app.vistaExterna(estado.vista) || app.vistaExterna(v.id); // o painel destaca a fonte aberta
+        estado.vista = v.id; app.desenharBarra(barra); app.desenharVista($("#conteudo"));
+        if (fonteMudou && estado.secao !== "ferramentas") app.painelBiblioteca($("#painel"));
+      } }, icone(v.icone, 16), el("span", { texto: v.rotulo }));
+    vistas.append(b);
+  }
+  const meio = el("div", { class: "barra-meio" });
+  if (estado.vista === "arquivos") {
+    const busca = el("input", { type: "search", class: "busca-arquivos", placeholder: "Buscar por nome", "aria-label": "Buscar arquivos por nome", maxlength: "200", value: estado.filtroNome });
+    busca.addEventListener("input", () => { estado.filtroNome = busca.value; agendarBusca(); });
+    meio.append(el("div", { class: "campo-busca" }, icone("busca", 16), busca));
+  }
+  const fim = el("div", { class: "barra-fim" });
+  fim.append(el("span", { class: "contador-selecao", id: "contador-selecao", "aria-live": "polite" }));
+  if (estado.vista === "arquivos") {
+    fim.append(botao("Selecionar todos os arquivos da lista", { icone: "selecionar-todos", soIcone: true, classe: "fantasma", onclick: app.selecionarTodos }),
+      botao("Limpar seleção", { icone: "limpar-selecao", soIcone: true, classe: "fantasma", onclick: app.limparSelecao }));
+  }
+  if (estado.escopo !== "compartilhados") {
+    fim.append(botao("Enviar do celular", { icone: "celular", soIcone: true, classe: "fantasma", onclick: () => app.enviarDoCelular() }),
+      botao("Enviar arquivos", { icone: "enviar", classe: "primario", onclick: () => $("#envio").click() }));
+  }
+  barra.append(vistas, meio, fim);
+  atualizarContadorBarra();
+  ajustarBarra(barra);
+  if (!observadorBarra && window.ResizeObserver) { observadorBarra = new ResizeObserver(() => ajustarBarra(barra)); observadorBarra.observe(barra); }
+};
+
+// Com Nextcloud, Google Drive e Microsoft as abas podem não caber ao lado da busca: os rótulos viram só ícones (com dica).
+let observadorBarra = null;
+function ajustarBarra(barra) {
+  barra.classList.remove("barra-compacta");
+  const meio = barra.querySelector(".barra-meio");
+  const campo = meio && meio.firstElementChild;
+  if (barra.scrollWidth > barra.clientWidth + 1 || (campo && campo.getBoundingClientRect().width > meio.clientWidth + 1)) barra.classList.add("barra-compacta");
+}
+
+function atualizarContadorBarra() {
+  const c = $("#contador-selecao");
+  if (c) c.textContent = selecionandoTodos ? "Selecionando…" : estado.selecao.length ? plural(estado.selecao.length, "selecionado", "selecionados") : "";
+}
+
+// ------------------------------------------------------------------ vistas
+app.desenharVista = (conteudo) => {
+  conteudo.dataset.vista = estado.vista;
+  if (estado.vista === "visualizador") return app.vistaVisualizador(conteudo);
+  if (estado.vista === "paginas") return app.vistaPaginas(conteudo);
+  if (estado.vista === "nextcloud") return app.vistaNextcloud(conteudo);
+  if (String(estado.vista).startsWith("nuvem-")) return app.vistaNuvem(conteudo, estado.vista.slice(6));
+  desenharGrade(conteudo);
+};
+
+const TITULO_ESCOPO = { todos: "Todos os arquivos", meus: "Meus arquivos", compartilhados: "Compartilhados comigo" };
+
+function desenharGrade(conteudo) {
+  if (conteudo.dataset.vista !== "arquivos") return;
+  conteudo.replaceChildren();
+  let titulo = TITULO_ESCOPO[estado.escopo];
+  if (estado.escopo === "meus" && estado.pasta) titulo += " · " + estado.pasta;
+  if (estado.escopo === "compartilhados" && estado.dono) titulo += " · de " + estado.dono.nome;
+  conteudo.append(el("div", { class: "cabecalho-vista" }, el("h1", { texto: titulo }), el("span", { class: "sutil", id: "conta-arquivos", role: "status" })));
+  const chave = chaveAtual();
+  if (chave !== estado.listaDe) { // a lista em memória é de outra seção, pasta, dono ou busca
+    if (erroLista && erroLista.consulta === chave) {
+      conteudo.append(el("div", { class: "vazio" }, icone("alerta", 28), el("p", { role: "alert", texto: erroLista.mensagem }),
+        botao("Tentar de novo", { icone: "atualizar", classe: "secundario", onclick: () => { erroLista = null; desenharGrade(conteudo); } })));
+      return;
+    }
+    esvaziarLista();
+    conteudo.append(el("div", { class: "carregando" }, el("span", { class: "girando", "aria-hidden": "true" }), el("span", { texto: "Carregando…" })));
+    if (carregandoDe !== chave) trocarLista();
+    return;
+  }
+  atualizarContagem();
+  const acervo = (estado.escopo !== "compartilhados" ? estado.resumo.meus : 0) + (estado.escopo !== "meus" ? estado.resumo.compartilhados : 0);
+  const procurando = !!estado.filtroNome.trim();
+  if (!estado.arquivos.length) {
+    if (estado.escopo === "compartilhados") conteudo.append(vazio(acervo ? procurando ? "Nenhum arquivo corresponde à busca." : "Esta pasta está vazia." : "Ninguém compartilhou arquivos com você ainda.", "compartilhado"));
+    else if (acervo && (procurando || estado.pasta)) conteudo.append(vazio(procurando ? "Nenhum arquivo corresponde à busca." : "Esta pasta está vazia.", "busca"), areaSoltar(true));
+    else conteudo.append(areaSoltar(false));
+    return;
+  }
+  const grade = el("div", { class: "grade-arquivos", id: "grade-arquivos", role: "list", "aria-label": titulo });
+  if (estado.escopo !== "compartilhados") grade.append(cartaoAdicionar());
+  for (const a of estado.arquivos) grade.append(cartaoArquivo(a));
+  conteudo.append(grade, el("div", { class: "rodape-grade", id: "rodape-grade" }));
+  desenharRodapeGrade();
+}
+
+function atualizarContagem() {
+  const n = estado.arquivos.length;
+  $("#conta-arquivos").textContent = estado.proximo ? `Mostrando ${n.toLocaleString("pt-BR")} de ${plural(estado.total, "arquivo", "arquivos")}` : plural(n, "arquivo", "arquivos");
+}
+
+function desenharRodapeGrade() {
+  const r = $("#rodape-grade");
+  r.hidden = !estado.proximo;
+  r.replaceChildren();
+  if (!estado.proximo) return;
+  r.append(el("p", { class: "sutil", texto: `Há mais ${(estado.total - estado.arquivos.length).toLocaleString("pt-BR")}. A busca por nome também procura neles.` }),
+    botao("Carregar mais", { icone: "baixo", classe: "secundario", id: "carregar-mais", onclick: carregarMais }));
+}
+
+/** Acrescenta a página seguinte no fim da grade, sem redesenhar o que já está na tela (rolagem, foco e miniaturas). */
+async function carregarMais(ev) {
+  const b = ev.currentTarget;
+  const q = JSON.parse(estado.listaDe);
+  const meu = ++pedidoLista;
+  b.disabled = true;
+  b.querySelector("span").textContent = "Carregando…";
+  let r;
+  try { r = await buscarPaginas(q, POR_PAGINA, estado.proximo); }
+  catch (e) {
+    avisar(e.message, "erro");
+    if (meu === pedidoLista && b.isConnected) desenharRodapeGrade();
+    return;
+  }
+  if (meu !== pedidoLista) return;
+  guardarLista(q, r, { juntar: true });
+  const grade = $("#grade-arquivos");
+  if (!grade || !b.isConnected) return; // saiu da vista: a grade se redesenha ao voltar
+  const novos = r.itens.map(cartaoArquivo);
+  grade.append(...novos);
+  atualizarContagem();
+  desenharRodapeGrade();
+  if (novos[0]) novos[0].querySelector(".caixa-cartao").focus({ preventScroll: true }); // a leitura continua do primeiro novo
+}
+
+function areaSoltar(pequena) {
+  return el("div", { class: "area-soltar" + (pequena ? " pequena" : "") },
+    el("span", { class: "area-soltar-icone" }, icone("enviar", 28)),
+    el("p", { class: "area-soltar-titulo", texto: "Arraste PDFs, imagens ou documentos do Office para cá" }),
+    el("p", { class: "sutil", texto: estado.escopo === "meus" && estado.pasta ? `Eles serão salvos em Meus arquivos, na pasta ${estado.pasta}.` : "Eles serão salvos em Meus arquivos." }),
+    monitorada(pastaDeEnvio()) ? el("p", { class: "nota-op nota-neutra" }, icone("automacao", 14),
+      el("span", { texto: `Esta pasta é monitorada pela automação “${monitorada(pastaDeEnvio()).nome}”: cada PDF enviado passa por ela.` })) : null,
+    botao("Escolher arquivos", { icone: "enviar", classe: "primario", onclick: () => $("#envio").click() }));
+}
+
+function cartaoAdicionar() {
+  const c = el("div", { class: "cartao-arquivo cartao-adicionar", role: "listitem" });
+  c.append(el("button", { type: "button", class: "adicionar-botao", onclick: () => $("#envio").click() },
+    el("span", { class: "area-soltar-icone" }, icone("mais", 26)), el("span", { class: "adicionar-titulo", texto: "Adicionar arquivos" }),
+    el("span", { class: "sutil", texto: "ou arraste para esta área" })));
+  return c;
+}
+
+function cartaoArquivo(a) {
+  const v = a.versao_atual;
+  const pos = app.posicaoSelecao(a.id);
+  const c = el("div", { class: "cartao-arquivo" + (pos >= 0 ? " selecionado" : "") + (estado.gaveta === a.id ? " aberto" : ""), role: "listitem",
+    dados: { doc: a.id } });
+  const caixa = el("input", { type: "checkbox", class: "caixa-cartao", "aria-label": `Selecionar “${a.nome}”` });
+  caixa.checked = pos >= 0;
+  caixa.addEventListener("change", () => app.alternarSelecao(a));
+  const ordem = el("span", { class: "ordem-cartao", "aria-hidden": "true", texto: pos >= 0 ? String(pos + 1) : "" });
+  const mais = botao(`Ações de “${a.nome}”`, { icone: "mais-opcoes", soIcone: true, classe: "fantasma mini cartao-mais", "aria-haspopup": "menu", "aria-expanded": "false",
+    onclick: (ev) => menuArquivo(a, ev.currentTarget) });
+  const mini = el("div", { class: "cartao-miniatura", title: "Clique para selecionar; clique duplo para visualizar" });
+  const img = imagemPreguicosa(`/api/v1/versoes/${v.id}/miniatura`, "", "cartao-img");
+  const reserva = el("span", { class: "cartao-reserva" }, icone("pdf", 40));
+  img.addEventListener("carregou", () => mini.classList.add("com-imagem"));
+  mini.append(reserva, img);
+  mini.addEventListener("click", () => app.alternarSelecao(a));
+  mini.addEventListener("dblclick", (ev) => { ev.preventDefault(); estado.ativo = a.id; estado.vista = "visualizador"; app.atualizarTudo(); });
+  const meta = [`v${v.numero}`, v.paginas != null ? plural(v.paginas, "pág.", "pág.") : null, a.sou_dono ? (a.pasta && a.pasta !== "/" ? a.pasta : null) : "de " + a.dono]
+    .filter(Boolean).join(" · ");
+  c.append(
+    el("div", { class: "cartao-cabeca" }, el("label", { class: "marcar-cartao" }, caixa, ordem), mais),
+    mini,
+    el("div", { class: "cartao-texto" },
+      el("button", { type: "button", class: "cartao-nome", title: a.nome, onclick: () => app.abrirDetalhes(a.id) }, el("span", { texto: a.nome })),
+      el("span", { class: "cartao-meta", texto: meta, title: `Criado em ${quando(a.criado_em)}` })),
+    el("div", { class: "cartao-selos" }, seloVerificacao(v.verificacao, true), v.assinado ? seloAssinado() : null));
+  return c;
+}
+
+/** Menu "⋮" do cartão: ações rápidas sobre o arquivo. Renomear, mover e excluir só para o dono. */
+function menuArquivo(a, ancora) {
+  const v = a.versao_atual;
+  abrirMenu(ancora, [
+    { rotulo: "Visualizar", icone: "olho", acao: () => { estado.ativo = a.id; estado.vista = "visualizador"; app.atualizarTudo(); } },
+    { rotulo: "Detalhes", icone: "info", acao: () => app.abrirDetalhes(a.id) },
+    { rotulo: "Baixar", icone: "baixar", acao: () => baixarComo(`/api/v1/versoes/${v.id}/conteudo`, a.nome).catch((e) => avisar(e.message, "erro")) },
+    { rotulo: app.posicaoSelecao(a.id) >= 0 ? "Tirar da seleção" : "Selecionar", icone: "selecionar-todos", acao: () => app.alternarSelecao(a) },
+    ...(a.sou_dono ? ["-",
+      { rotulo: "Renomear…", icone: "renomear", acao: () => app.renomearArquivo(a) },
+      { rotulo: "Mover para pasta…", icone: "mover", acao: () => app.moverArquivo(a) },
+      "-",
+      { rotulo: "Excluir…", icone: "lixeira", perigo: true, acao: () => app.excluirArquivo(a) }] : []),
+  ], { rotulo: `Ações de “${a.nome}”` });
+}
+
+function atualizarCartoes() {
+  for (const c of document.querySelectorAll(".cartao-arquivo[data-doc]")) {
+    const pos = app.posicaoSelecao(c.dataset.doc);
+    c.classList.toggle("selecionado", pos >= 0);
+    c.classList.toggle("aberto", estado.gaveta === c.dataset.doc);
+    const cx = c.querySelector(".caixa-cartao"); if (cx) cx.checked = pos >= 0;
+    const o = c.querySelector(".ordem-cartao"); if (o) o.textContent = pos >= 0 ? String(pos + 1) : "";
+  }
+}
+app.atualizarCartoes = atualizarCartoes;
+
+// ------------------------------------------------------------------ envio de arquivos
+/** Pasta que recebe os envios: a pasta aberta em Meus arquivos (ou a raiz). */
+const pastaDeEnvio = () => (estado.escopo === "meus" && estado.pasta ? estado.pasta : "/");
+/** Automação que monitora a pasta (cache de GET /automacoes; vazio se o recurso não existir). */
+const monitorada = (pasta) => (estado.pastasMonitoradas && estado.pastasMonitoradas.get(pasta)) || null;
+
+/** Envios para uma pasta monitorada disparam a automação dela: avisa e acompanha os trabalhos em segundo plano. */
+/** Também usado pela importação do Nextcloud (nextcloud.js), que não importa este módulo. */
+app.avisarAutomacoes = avisarAutomacoes;
+function avisarAutomacoes(iniciadas, naoExecutadas) {
+  const porNome = new Map();
+  for (const j of iniciadas) porNome.set(j.nome, (porNome.get(j.nome) || 0) + 1);
+  for (const [nome, qtd] of porNome) avisar(qtd > 1 ? `Automação “${nome}” iniciada para ${qtd} arquivos.` : `Automação “${nome}” iniciada.`, "info");
+  for (const j of naoExecutadas) avisar(`Automação “${j.nome}” não executada para “${j.arquivo}”: ${j.motivo || "motivo não informado"}.`, "erro", { duracao: 12000 });
+  const seguir = iniciadas.filter((j) => j.trabalho_id).slice(0, 20);
+  if (!seguir.length) return;
+  Promise.allSettled(seguir.map((j) => acompanharTrabalho(j.trabalho_id))).then(async (rs) => {
+    const concluidos = rs.filter((r) => r.status === "fulfilled" && r.value.estado === "concluido").length;
+    await app.carregarArquivos();
+    app.atualizarTudo();
+    if (seguir.length === 1) {
+      const t = rs[0].status === "fulfilled" ? rs[0].value : null;
+      avisar(t && t.estado === "concluido" ? `Automação “${seguir[0].nome}” concluída para “${seguir[0].arquivo}”.`
+        : `Automação “${seguir[0].nome}” para “${seguir[0].arquivo}”: ${t ? (SITUACAO[t.estado] || t.estado) + (t.erro ? ` — ${t.erro.mensagem}` : "") : "acompanhe em Atividade"}.`,
+      t && t.estado === "concluido" ? "ok" : "erro", { duracao: 10000 });
+    } else avisar(`Automações concluídas: ${concluidos} de ${seguir.length}.${concluidos < seguir.length ? " Veja os detalhes em Atividade." : ""}`, concluidos === seguir.length ? "ok" : "erro", { duracao: 10000 });
+  });
+}
+
+const MAX_IMAGENS = 50;
+const FORMATOS_OFFICE = ["docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "csv", "txt"];
+// Os formatos antigos e com macro também vão ao servidor, que explica como convertê-los.
+const ehOffice = (f) => FORMATOS_OFFICE.some((x) => f.name.toLowerCase().endsWith("." + x)) || /\.(doc|xls|ppt|docm|xlsm|pptm)$/i.test(f.name);
+// Convertidos pela plataforma, que nunca busca nada fora do arquivo (imagens externas, scripts e folhas de estilo ficam de fora).
+const FORMATOS_DOCUMENTO = ["html", "htm", "md", "markdown", "eml", "svg", "epub", "cbz"];
+const ehDocumento = (f) => FORMATOS_DOCUMENTO.some((x) => f.name.toLowerCase().endsWith("." + x));
+const ehPdf = (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+const ehImagem = (f) => ["image/png", "image/jpeg"].includes(f.type) || /\.(png|jpe?g)$/i.test(f.name);
+
+/** Imagens (fotos, digitalizações) → um PDF novo, na ordem escolhida no diálogo (POST /arquivos/de-imagens). */
+async function converterImagens(imagens) {
+  const pasta = pastaDeEnvio();
+  const r = await dialogo(`Converter ${plural(imagens.length, "imagem", "imagens")} em um PDF`, (corpo, fechar) => {
+    const ordem = [...imagens];
+    const lista = el("ol", { class: "lista-imagens", "aria-label": "Ordem das páginas" });
+    const mover = (i, delta) => {
+      const [x] = ordem.splice(i, 1); ordem.splice(i + delta, 0, x); desenhar();
+      const alvo = lista.children[i + delta].querySelector(`button[data-dir="${delta}"]`);
+      (alvo.disabled ? lista.children[i + delta].querySelector("button:not(:disabled)") : alvo)?.focus();
+    };
+    const desenhar = () => lista.replaceChildren(...ordem.map((f, i) => el("li", {}, icone("imagem", 16),
+      el("span", { class: "imagem-nome", texto: f.name, title: f.name }), el("span", { class: "sutil", texto: tamanho(f.size) }),
+      botao(`Subir ${f.name}`, { icone: "cima", soIcone: true, classe: "fantasma mini", desativado: i === 0, "data-dir": "-1", onclick: () => mover(i, -1) }),
+      botao(`Descer ${f.name}`, { icone: "baixo", soIcone: true, classe: "fantasma mini", desativado: i === ordem.length - 1, "data-dir": "1", onclick: () => mover(i, 1) }))));
+    desenhar();
+    const nome = el("input", { type: "text", value: imagens.length === 1 ? imagens[0].name.replace(/\.[^.]+$/, "") + ".pdf" : "Imagens.pdf", autocomplete: "off", maxlength: "200" });
+    const escolha = (opcoes) => el("select", {}, ...opcoes.map(([v, t]) => el("option", { value: v, texto: t })));
+    const ajuste = escolha([["maintainAspectRatio", "Página A4, sem distorcer a imagem"], ["fitDocumentToImage", "Página do tamanho da imagem"], ["fillPage", "Preencher a página A4 (pode distorcer)"]]);
+    const cores = escolha([["color", "Coloridas"], ["greyscale", "Tons de cinza"], ["blackwhite", "Preto e branco"]]);
+    const erro = el("p", { class: "erro", role: "alert" });
+    const ok = botao("Converter", { classe: "primario", tipo: "submit" });
+    const campo = (rotulo, c) => el("label", { class: "campo" }, el("span", { class: "rotulo", texto: rotulo }), c);
+    const form = el("form", { class: "formulario", novalidate: true }, lista, campo("Nome do PDF", nome), campo("Tamanho da página", ajuste), campo("Cores", cores),
+      el("p", { class: "ajuda", texto: `O PDF será salvo em Meus arquivos${pasta !== "/" ? `, na pasta ${pasta}` : ""}.` }), erro,
+      el("div", { class: "dialogo-acoes" }, botao("Cancelar", { classe: "secundario", onclick: () => fechar(null) }), ok));
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault(); erro.textContent = ""; ok.disabled = true;
+      const f = new FormData();
+      for (const x of ordem) f.append("arquivos", x);
+      f.append("nome", nome.value.trim() || "Imagens.pdf"); f.append("pasta", pasta); f.append("ajuste", ajuste.value); f.append("cores", cores.value);
+      try { fechar(await api("POST", "/api/v1/arquivos/de-imagens", f)); }
+      catch (e) { erro.textContent = e.message; ok.disabled = false; }
+    });
+    corpo.append(form);
+  });
+  if (!r) return;
+  avisar(`“${r.nome}” criado em Meus arquivos${r.pasta !== "/" ? ` (pasta ${r.pasta})` : ""}.`, "ok");
+  const au = r.automacao;
+  avisarAutomacoes(au && au.estado === "enfileirada" ? [{ nome: au.nome, trabalho_id: au.trabalho_id, arquivo: r.nome }] : [],
+    au && au.estado === "nao_executada" ? [{ nome: au.nome, motivo: au.motivo, arquivo: r.nome }] : []);
+  estado.pastasExtras.delete(pasta);
+  await app.carregarArquivos();
+  app.atualizarTudo();
+}
+
+app.enviarArquivos = async (arquivos) => {
+  const todos = [...arquivos];
+  const pdfs = todos.filter(ehPdf);
+  const imagens = todos.filter((f) => !ehPdf(f) && ehImagem(f));
+  const office = todos.filter((f) => !ehPdf(f) && !ehImagem(f) && ehOffice(f));
+  const documentos = todos.filter((f) => !ehPdf(f) && !ehImagem(f) && !ehOffice(f) && ehDocumento(f));
+  const ignorados = todos.length - pdfs.length - imagens.length - office.length - documentos.length;
+  if (ignorados) avisar(`${plural(ignorados, "arquivo ignorado", "arquivos ignorados")}: envie PDF, imagem PNG ou JPEG, documento do Office (${FORMATOS_OFFICE.join(", ")}) ou ${FORMATOS_DOCUMENTO.join(", ")}.`, "erro");
+  if (pdfs.length) await enviarUmAUm(pdfs, "/api/v1/arquivos", { gerundio: "Enviando", um: "arquivo enviado", varios: "arquivos enviados" });
+  const conversao = { gerundio: "Convertendo em PDF:", um: "documento convertido em PDF", varios: "documentos convertidos em PDF" };
+  if (office.length) await enviarUmAUm(office, "/api/v1/arquivos/de-office", conversao);
+  if (documentos.length) await enviarUmAUm(documentos, "/api/v1/arquivos/de-documento", conversao);
+  if (imagens.length > MAX_IMAGENS) avisar(`Converta até ${MAX_IMAGENS} imagens por vez (foram escolhidas ${imagens.length}).`, "erro");
+  else if (imagens.length) await converterImagens(imagens);
+};
+
+async function enviarUmAUm(arquivos, rota, rotulos) {
+  const pasta = pastaDeEnvio();
+  let ok = 0;
+  const iniciadas = [], naoExecutadas = [];
+  const progresso = el("div", { class: "aviso-flutuante aviso-info" }, icone("enviar", 16), el("p", { texto: `${rotulos.gerundio}…` }));
+  $("#avisos").append(progresso);
+  for (const [i, arq] of arquivos.entries()) {
+    progresso.querySelector("p").textContent = `${rotulos.gerundio} ${i + 1} de ${arquivos.length}…`;
+    const f = new FormData(); f.append("arquivo", arq); f.append("pasta", pasta);
+    try {
+      const r = await api("POST", rota, f); ok++;
+      if (r && r.avisos && r.avisos.length) avisar(`“${arq.name}”: ${r.avisos.join(" ")}`, "info", { duracao: 15000 });
+      const au = r && r.automacao;
+      if (au && au.estado === "enfileirada") iniciadas.push({ nome: au.nome, trabalho_id: au.trabalho_id, arquivo: arq.name });
+      else if (au && au.estado === "nao_executada") naoExecutadas.push({ nome: au.nome, motivo: au.motivo, arquivo: arq.name });
+    }
+    catch (e) { avisar(`“${arq.name}”: ${e.message}`, "erro", { duracao: 10000 }); }
+  }
+  progresso.remove();
+  if (ok) avisar(`${plural(ok, rotulos.um, rotulos.varios)} em Meus arquivos${pasta !== "/" ? ` (pasta ${pasta})` : ""}.`, "ok");
+  estado.pastasExtras.delete(pasta);
+  avisarAutomacoes(iniciadas, naoExecutadas);
+  await app.carregarArquivos();
+  app.atualizarTudo();
+}
+
+$("#envio").addEventListener("change", (ev) => { const l = [...ev.target.files]; ev.target.value = ""; app.enviarArquivos(l); });
+
+// Arrastar arquivos do computador para a bancada (somente na vista Arquivos).
+(() => {
+  const alvo = $("#conteudo");
+  let profundidade = 0;
+  const temArquivos = (ev) => ev.dataTransfer && [...ev.dataTransfer.types].includes("Files");
+  const podeSoltar = () => alvo.dataset.vista === "arquivos" && estado.escopo !== "compartilhados";
+  const sobrepor = (on) => {
+    let s = $("#sobreposicao-soltar");
+    if (on && !s) {
+      s = el("div", { id: "sobreposicao-soltar", class: "sobreposicao-soltar" }, el("span", { class: "area-soltar-icone" }, icone("enviar", 30)),
+        el("span", { texto: "Solte para enviar a Meus arquivos" }));
+      alvo.append(s);
+    } else if (!on && s) s.remove();
+  };
+  alvo.addEventListener("dragenter", (ev) => { if (!temArquivos(ev) || !podeSoltar()) return; ev.preventDefault(); profundidade++; sobrepor(true); });
+  alvo.addEventListener("dragover", (ev) => { if (!temArquivos(ev) || !podeSoltar()) return; ev.preventDefault(); ev.dataTransfer.dropEffect = "copy"; });
+  alvo.addEventListener("dragleave", (ev) => { if (!temArquivos(ev)) return; profundidade = Math.max(0, profundidade - 1); if (!profundidade) sobrepor(false); });
+  alvo.addEventListener("drop", (ev) => {
+    if (!temArquivos(ev) || !podeSoltar()) return;
+    ev.preventDefault(); profundidade = 0; sobrepor(false);
+    app.enviarArquivos(ev.dataTransfer.files);
+  });
+})();
+
+// ------------------------------------------------------------------ painel "Biblioteca" (seções Arquivos e Compartilhados)
+function arvorePastas() {
+  const contagem = new Map();
+  for (const x of estado.resumo.pastas) {
+    let cam = "";
+    for (const p of x.pasta.split("/").filter(Boolean)) { cam += "/" + p; contagem.set(cam, (contagem.get(cam) || 0) + x.arquivos); }
+  }
+  // Pastas sem arquivos: as criadas agora nesta página e as monitoradas por automações (é para elas que se envia).
+  const monitoradas = estado.pastasMonitoradas ? [...estado.pastasMonitoradas.keys()].filter((p) => p !== "/") : [];
+  for (const p of [...estado.pastasExtras, ...monitoradas]) if (!contagem.has(p)) contagem.set(p, 0);
+  return [...contagem.entries()].sort((x, y) => x[0].localeCompare(y[0], "pt-BR"));
+}
+
+app.listarPastas = () => arvorePastas().map(([c]) => c);
+
+app.painelBiblioteca = (painel) => {
+  painel.replaceChildren();
+  // Pastas monitoradas por automações: carrega uma vez e redesenha o painel para mostrar as marcas.
+  if (!estado.pastasMonitoradas && app.carregarAutomacoes && !estado.carregandoMonitoradas) {
+    estado.carregandoMonitoradas = true;
+    app.carregarAutomacoes().then(() => { if (["arquivos", "compartilhados"].includes(estado.secao) && painel.isConnected) app.painelBiblioteca(painel); });
+  }
+  const { meus, compartilhados: deOutros, donos } = estado.resumo;
+  const cab = el("div", { class: "painel-cabecalho" }, el("h2", { class: "painel-titulo", texto: estado.secao === "arquivos" ? "Meus arquivos" : "Compartilhados comigo" }));
+  const corpo = el("div", { class: "painel-rolagem" });
+
+  const fontes = el("nav", { class: "lista-nav", "aria-label": "Fontes de arquivos" });
+  const itemFonte = (rotulo, ic, ativo, n, onclick) => el("button", { type: "button", class: "nav-item" + (ativo ? " ativo" : ""), "aria-current": ativo ? "true" : null, onclick },
+    icone(ic, 16), el("span", { class: "nav-rotulo", texto: rotulo }), n != null ? el("span", { class: "nav-contagem", texto: String(n) }) : null);
+  fontes.append(
+    itemFonte("Meus arquivos", "pasta", estado.secao === "arquivos" && !app.vistaExterna(), meus, () => { app.ir("arquivos"); if (app.vistaExterna()) { estado.vista = "arquivos"; app.atualizarTudo(); } }),
+    itemFonte("Compartilhados comigo", "compartilhado", estado.secao === "compartilhados", deOutros, () => app.ir("compartilhados")));
+  if (estado.nextcloud && estado.nextcloud.habilitado)
+    fontes.append(itemFonte("Nextcloud", "nuvem", estado.vista === "nextcloud", null, () => { app.ir("arquivos", { vista: "nextcloud" }); }));
+  for (const n of estado.nuvens || [])
+    fontes.append(itemFonte(n.nome, "nuvem", estado.vista === "nuvem-" + n.id, null, () => { app.ir("arquivos", { vista: "nuvem-" + n.id }); }));
+  corpo.append(el("h3", { class: "secao-painel", texto: "Fontes" }), fontes);
+
+  if (estado.secao === "arquivos") {
+    const pastas = el("nav", { class: "lista-nav", "aria-label": "Pastas" });
+    pastas.append(itemFonte("Todas as pastas", "pasta", !estado.pasta, meus, () => { estado.pasta = null; app.atualizarTudo(); }));
+    for (const [cam, n] of arvorePastas()) {
+      const nivel = cam.split("/").length - 2;
+      const b = itemFonte(cam.split("/").pop(), "pasta", estado.pasta === cam, n, () => { estado.pasta = cam; if (app.vistaExterna()) estado.vista = "arquivos"; app.atualizarTudo(); });
+      b.classList.add("recuo-" + Math.min(nivel, 4));
+      b.title = cam;
+      const au = monitorada(cam);
+      if (au) {
+        b.title = `${cam} — monitorada pela automação “${au.nome}”${au.ativa === false ? " (inativa)" : ""}`;
+        b.querySelector(".nav-rotulo").after(el("span", { class: "marca-monitorada" + (au.ativa === false ? " inativa" : ""), "aria-label": "monitorada por automação" }, icone("automacao", 12)));
+      }
+      pastas.append(b);
+    }
+    const novaPasta = botao("Nova pasta", { icone: "mais", classe: "fantasma pequeno", onclick: () => pedirNovaPasta() });
+    corpo.append(el("div", { class: "secao-painel-linha" }, el("h3", { class: "secao-painel", texto: "Pastas" }), novaPasta), pastas,
+      el("p", { class: "ajuda", texto: "Os envios vão para a pasta escolhida acima." }));
+  } else {
+    const nav = el("nav", { class: "lista-nav", "aria-label": "Quem compartilhou" });
+    nav.append(itemFonte("Todas as pessoas", "equipe", !estado.dono, deOutros, () => { estado.dono = null; app.atualizarTudo(); }));
+    for (const d of [...donos].sort((x, y) => x.nome.localeCompare(y.nome, "pt-BR")))
+      nav.append(itemFonte(d.nome, "usuario", !!estado.dono && estado.dono.id === d.id, d.arquivos, () => { estado.dono = { id: d.id, nome: d.nome }; app.atualizarTudo(); }));
+    corpo.append(el("h3", { class: "secao-painel", texto: "Compartilhado por" }), nav);
+  }
+
+  corpo.append(el("div", { class: "secao-painel-linha" }, el("h3", { class: "secao-painel", texto: "Seleção" }),
+    el("span", { class: "sutil", id: "conta-selecao-biblioteca" })), el("div", { id: "selecao-biblioteca" }));
+  painel.append(cab, corpo);
+  desenharSelecaoBiblioteca();
+};
+
+function desenharSelecaoBiblioteca() {
+  const alvo = $("#selecao-biblioteca");
+  if (!alvo) return;
+  alvo.replaceChildren();
+  const conta = $("#conta-selecao-biblioteca");
+  if (conta) conta.textContent = estado.selecao.length ? String(estado.selecao.length) : "";
+  if (!estado.selecao.length) { alvo.append(el("p", { class: "ajuda", texto: "Marque arquivos na grade. A ordem da seleção é a ordem usada pelas ferramentas." })); return; }
+  alvo.append(app.listaSelecao({ compacta: true }),
+    botao("Usar em uma ferramenta", { icone: "ferramentas", classe: "secundario largo", onclick: () => app.ir("ferramentas") }));
+}
+
+async function pedirNovaPasta() {
+  const nome = await dialogo("Nova pasta", (corpo, fechar) => {
+    const entrada = el("input", { type: "text", maxlength: "120", required: true, autocomplete: "off" });
+    const erro = el("p", { class: "erro", role: "alert" });
+    const form = el("form", { class: "formulario" },
+      el("label", { class: "campo" }, el("span", { class: "rotulo", texto: "Nome da pasta" }), entrada),
+      el("p", { class: "ajuda", texto: estado.pasta ? `Será criada dentro de ${estado.pasta}. A pasta passa a existir quando receber o primeiro arquivo.` : "A pasta passa a existir quando receber o primeiro arquivo." }),
+      erro, el("div", { class: "dialogo-acoes" }, botao("Cancelar", { classe: "secundario", onclick: () => fechar(null) }), botao("Criar", { classe: "primario", tipo: "submit" })));
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const n = entrada.value.trim().replace(/[\\/]+/g, "-");
+      if (!n || n === "." || n === "..") { erro.textContent = "Informe um nome válido."; return; }
+      fechar(n);
+    });
+    corpo.append(form);
+    setTimeout(() => entrada.focus(), 0);
+  });
+  if (!nome) return;
+  const caminho = (estado.pasta || "") + "/" + nome;
+  estado.pastasExtras.add(caminho);
+  estado.pasta = caminho;
+  app.atualizarTudo();
+}
+
+// ------------------------------------------------------------------ renomear e mover (PATCH /api/v1/arquivos/{id})
+/** Normaliza um caminho de pasta digitado ("Processos / 2026/") para "/Processos/2026". */
+function normalizarPasta(texto) {
+  if (/\\/.test(texto)) throw new Error("Use “/” para separar pastas.");
+  const partes = String(texto).split("/").map((x) => x.trim()).filter(Boolean);
+  for (const x of partes) {
+    if (x === "." || x === "..") throw new Error("Nome de pasta inválido.");
+    if (x.length > 120) throw new Error("Nome de pasta longo demais.");
+  }
+  return "/" + partes.join("/");
+}
+app.normalizarPasta = normalizarPasta;
+
+async function aposAlterar(docId) {
+  await app.carregarArquivos();
+  app.atualizarTudo();
+  if (estado.gaveta === docId && app.recarregarDetalhes) app.recarregarDetalhes();
+}
+
+app.renomearArquivo = async (a) => {
+  const r = await dialogo("Renomear arquivo", (corpo, fechar) => {
+    const id = "renomear-" + a.id;
+    const entrada = el("input", { type: "text", id, maxlength: "255", required: true, autocomplete: "off", spellcheck: "false" });
+    entrada.value = a.nome;
+    const erro = el("p", { class: "erro", role: "alert" });
+    const salvar = botao("Renomear", { classe: "primario", tipo: "submit" });
+    const form = el("form", { class: "formulario", novalidate: true },
+      el("label", { class: "campo", for: id }, el("span", { class: "rotulo", texto: "Novo nome" }), entrada),
+      el("p", { class: "ajuda", texto: "Só o nome muda: versões, verificações e compartilhamentos continuam os mesmos." }),
+      erro, el("div", { class: "dialogo-acoes" }, botao("Cancelar", { classe: "secundario", onclick: () => fechar(null) }), salvar));
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      erro.textContent = "";
+      const nome = entrada.value.trim();
+      if (!nome) { erro.textContent = "Informe o novo nome."; entrada.focus(); return; }
+      if (/[\\/]/.test(nome)) { erro.textContent = "O nome não pode conter barras. Para mudar de pasta, use “Mover para pasta”."; entrada.focus(); return; }
+      if (nome === a.nome) { fechar(null); return; }
+      salvar.disabled = true;
+      try { fechar(await api("PATCH", `/api/v1/arquivos/${a.id}`, { nome })); }
+      catch (e) { erro.textContent = e.message; salvar.disabled = false; entrada.focus(); }
+    });
+    corpo.append(form);
+    setTimeout(() => {
+      entrada.focus();
+      const fim = /\.pdf$/i.test(a.nome) ? a.nome.length - 4 : a.nome.length; // seleciona o nome sem a extensão
+      entrada.setSelectionRange(0, fim);
+    }, 0);
+  });
+  if (!r) return;
+  avisar(`Arquivo renomeado para “${r.nome}”.`, "ok");
+  await aposAlterar(a.id);
+};
+
+app.moverArquivo = async (a) => {
+  const r = await dialogo("Mover para pasta", (corpo, fechar) => {
+    const idSel = "mover-pasta-" + a.id, idNova = "mover-nova-" + a.id;
+    const atual = a.pasta || "/";
+    const pastas = new Set(["/", ...arvorePastas().map(([c]) => c)]);
+    if (estado.pasta) pastas.add(estado.pasta);
+    const sel = el("select", { id: idSel });
+    for (const c of [...pastas].sort((x, y) => x.localeCompare(y, "pt-BR"))) {
+      const nivel = c === "/" ? 0 : c.split("/").length - 1;
+      sel.append(el("option", { value: c, texto: (c === "/" ? "Meus arquivos (raiz)" : "\u2003".repeat(nivel - 1) + c.split("/").pop()) + (c === atual ? " (atual)" : "") }));
+    }
+    sel.value = atual;
+    const nova = el("input", { type: "text", id: idNova, maxlength: "200", autocomplete: "off", placeholder: "opcional — ex.: 2026/Recursos" });
+    const previa = el("p", { class: "ajuda previa-destino", "aria-live": "polite" });
+    const erro = el("p", { class: "erro", role: "alert" });
+    const mover = botao("Mover", { classe: "primario", tipo: "submit" });
+    const destino = () => normalizarPasta(`${sel.value}/${nova.value}`);
+    const atualizar = () => {
+      erro.textContent = "";
+      try { const d = destino(); previa.textContent = `Destino: ${d === "/" ? "raiz de Meus arquivos" : d}`; mover.disabled = d === atual; }
+      catch (e) { previa.textContent = ""; erro.textContent = e.message; mover.disabled = true; }
+    };
+    sel.addEventListener("change", atualizar);
+    nova.addEventListener("input", atualizar);
+    const form = el("form", { class: "formulario", novalidate: true },
+      el("p", { class: "texto-dialogo", texto: `“${a.nome}” está em ${atual === "/" ? "Meus arquivos (raiz)" : atual}.` }),
+      el("label", { class: "campo", for: idSel }, el("span", { class: "rotulo", texto: "Pasta de destino" }), sel),
+      el("label", { class: "campo", for: idNova }, el("span", { class: "rotulo", texto: "Nova subpasta dentro dela" }), nova),
+      previa, erro,
+      el("div", { class: "dialogo-acoes" }, botao("Cancelar", { classe: "secundario", onclick: () => fechar(null) }), mover));
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      let pasta;
+      try { pasta = destino(); } catch (e) { erro.textContent = e.message; return; }
+      if (pasta === atual) { erro.textContent = "O arquivo já está nessa pasta."; return; }
+      mover.disabled = true;
+      try { fechar(await api("PATCH", `/api/v1/arquivos/${a.id}`, { pasta })); }
+      catch (e) { erro.textContent = e.message; mover.disabled = false; }
+    });
+    corpo.append(form);
+    atualizar();
+    setTimeout(() => sel.focus(), 0);
+  });
+  if (!r) return;
+  estado.pastasExtras.delete(r.pasta);
+  avisar(`“${r.nome}” movido para ${r.pasta === "/" ? "a raiz de Meus arquivos" : r.pasta}.`, "ok");
+  await aposAlterar(a.id);
+};

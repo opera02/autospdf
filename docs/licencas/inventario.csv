@@ -1,0 +1,762 @@
+componente,ecossistema,nome,versao,licenca,fonte,purl
+nucleo,github,Stirling-PDF (somente código MIT),3.6.2,MIT,LICENSE na revisão 504c5dc; diretórios restritos excluídos e conferidos no build,pkg:github/Stirling-Tools/Stirling-PDF@504c5dcb0b158356baaacbe57f36be1817730341
+verificador,github,PdfCraft (pdfcraft-cli sem MCP),0.23.1,MIT OR Apache-2.0,"LICENSE-MIT, LICENSE-APACHE e NOTICE na revisão 191fa21",pkg:github/storytold/pdfcraft@191fa21bd3d35fa2d14e20da9a86fcddbd205493
+plataforma,local,autospdf,0.1.0,AGPL-3.0-only,plataforma/pyproject.toml,pkg:generic/autospdf@0.1.0
+plataforma,pypi,aiohappyeyeballs,2.7.1,PSF-2.0,metadados do pacote instalado,pkg:pypi/aiohappyeyeballs@2.7.1
+plataforma,pypi,aiohttp,3.14.5,Apache-2.0 AND MIT,metadados do pacote instalado,pkg:pypi/aiohttp@3.14.5
+plataforma,pypi,aiosignal,1.4.0,Apache 2.0,metadados do pacote instalado,pkg:pypi/aiosignal@1.4.0
+plataforma,pypi,annotated-doc,0.0.7,MIT,metadados do pacote instalado,pkg:pypi/annotated-doc@0.0.7
+plataforma,pypi,annotated-types,0.8.0,MIT,metadados do pacote instalado,pkg:pypi/annotated-types@0.8.0
+plataforma,pypi,anthropic,2.23.0,Apache-2.0,metadados do pacote instalado,pkg:pypi/anthropic@2.23.0
+plataforma,pypi,anyio,4.16.0,MIT,metadados do pacote instalado,pkg:pypi/anyio@4.16.0
+plataforma,pypi,argon2-cffi,25.1.0,MIT,metadados do pacote instalado,pkg:pypi/argon2-cffi@25.1.0
+plataforma,pypi,argon2-cffi-bindings,26.2.0,MIT,metadados do pacote instalado,pkg:pypi/argon2-cffi-bindings@26.2.0
+plataforma,pypi,asn1crypto,1.5.1,MIT,metadados do pacote instalado,pkg:pypi/asn1crypto@1.5.1
+plataforma,pypi,attrs,26.1.0,MIT,metadados do pacote instalado,pkg:pypi/attrs@26.1.0
+plataforma,pypi,certifi,2026.11.20,MPL-2.0,metadados do pacote instalado,pkg:pypi/certifi@2026.11.20
+plataforma,pypi,cffi,2.1.1,MIT-0,metadados do pacote instalado,pkg:pypi/cffi@2.1.1
+plataforma,pypi,charset-normalizer,3.5.3,MIT,metadados do pacote instalado,pkg:pypi/charset-normalizer@3.5.3
+plataforma,pypi,click,8.5.1,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/click@8.5.1
+plataforma,pypi,cryptography,51.0.1,Apache-2.0 OR BSD-3-Clause,metadados do pacote instalado,pkg:pypi/cryptography@51.0.1
+plataforma,pypi,docstring-parser,0.18.0,MIT,metadados do pacote instalado,pkg:pypi/docstring-parser@0.18.0
+plataforma,pypi,fastapi,0.168.3,MIT,metadados do pacote instalado,pkg:pypi/fastapi@0.168.3
+plataforma,pypi,frozenlist,1.8.0,Apache-2.0,metadados do pacote instalado,pkg:pypi/frozenlist@1.8.0
+plataforma,pypi,h11,0.16.0,MIT,metadados do pacote instalado,pkg:pypi/h11@0.16.0
+plataforma,pypi,httpcore,1.0.9,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/httpcore@1.0.9
+plataforma,pypi,httpcore2,2.18.1,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/httpcore2@2.18.1
+plataforma,pypi,httptools,0.9.0,MIT,metadados do pacote instalado,pkg:pypi/httptools@0.9.0
+plataforma,pypi,httpx,0.29.0,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/httpx@0.29.0
+plataforma,pypi,httpx2,2.18.1,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/httpx2@2.18.1
+plataforma,pypi,idna,3.22,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/idna@3.22
+plataforma,pypi,jiter,0.21.0,MIT,metadados do pacote instalado,pkg:pypi/jiter@0.21.0
+plataforma,pypi,lxml,6.2.1,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/lxml@6.2.1
+plataforma,pypi,multidict,7.3.0,Apache-2.0,metadados do pacote instalado,pkg:pypi/multidict@7.3.0
+plataforma,pypi,opentelemetry-api,1.46.2,Apache-2.0,metadados do pacote instalado,pkg:pypi/opentelemetry-api@1.46.2
+plataforma,pypi,oscrypto,1.3.0,MIT,metadados do pacote instalado,pkg:pypi/oscrypto@1.3.0
+plataforma,pypi,propcache,0.5.4,Apache-2.0,metadados do pacote instalado,pkg:pypi/propcache@0.5.4
+plataforma,pypi,psycopg,3.3.10,LGPL-3.0-only,metadados do pacote instalado,pkg:pypi/psycopg@3.3.10
+plataforma,pypi,psycopg-binary,3.3.10,LGPL-3.0-only,metadados do pacote instalado,pkg:pypi/psycopg-binary@3.3.10
+plataforma,pypi,psycopg-pool,3.3.4,LGPL-3.0-only,metadados do pacote instalado,pkg:pypi/psycopg-pool@3.3.4
+plataforma,pypi,pycparser,3.12,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/pycparser@3.12
+plataforma,pypi,pydantic,2.14.4,MIT,metadados do pacote instalado,pkg:pypi/pydantic@2.14.4
+plataforma,pypi,pydantic-core,2.50.5,MIT,metadados do pacote instalado,pkg:pypi/pydantic-core@2.50.5
+plataforma,pypi,pyHanko,0.38.2,MIT,metadados do pacote instalado,pkg:pypi/pyHanko@0.38.2
+plataforma,pypi,pyhanko-certvalidator,0.33.1,MIT,metadados do pacote instalado,pkg:pypi/pyhanko-certvalidator@0.33.1
+plataforma,pypi,pyjwt,2.15.1,MIT,metadados do pacote instalado,pkg:pypi/pyjwt@2.15.1
+plataforma,pypi,pypdf,7.4.1,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/pypdf@7.4.1
+plataforma,pypi,python-dotenv,1.2.4,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/python-dotenv@1.2.4
+plataforma,pypi,python-multipart,0.0.36,Apache-2.0,metadados do pacote instalado,pkg:pypi/python-multipart@0.0.36
+plataforma,pypi,python-pkcs11,0.10.1,MIT,metadados do pacote instalado,pkg:pypi/python-pkcs11@0.10.1
+plataforma,pypi,pyyaml,6.0.5,MIT,metadados do pacote instalado,pkg:pypi/pyyaml@6.0.5
+plataforma,pypi,requests,2.34.2,Apache-2.0,metadados do pacote instalado,pkg:pypi/requests@2.34.2
+plataforma,pypi,segno,1.6.6,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/segno@1.6.6
+plataforma,pypi,signxml,5.6.1,Apache Software License,metadados do pacote instalado,pkg:pypi/signxml@5.6.1
+plataforma,pypi,sniffio,1.3.1,MIT OR Apache-2.0,metadados do pacote instalado,pkg:pypi/sniffio@1.3.1
+plataforma,pypi,starlette,1.10.0,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/starlette@1.10.0
+plataforma,pypi,truststore,0.10.5,MIT,metadados do pacote instalado,pkg:pypi/truststore@0.10.5
+plataforma,pypi,tsp-client,1.3.0,Apache-2.0,metadados do pacote instalado,pkg:pypi/tsp-client@1.3.0
+plataforma,pypi,typing-extensions,4.16.0,PSF-2.0,metadados do pacote instalado,pkg:pypi/typing-extensions@4.16.0
+plataforma,pypi,typing-inspection,0.4.5,MIT,metadados do pacote instalado,pkg:pypi/typing-inspection@0.4.5
+plataforma,pypi,tzlocal,5.4.5,MIT,metadados do pacote instalado,pkg:pypi/tzlocal@5.4.5
+plataforma,pypi,uritools,7.0.3,MIT,metadados do pacote instalado,pkg:pypi/uritools@7.0.3
+plataforma,pypi,urllib3,2.8.1,MIT,metadados do pacote instalado,pkg:pypi/urllib3@2.8.1
+plataforma,pypi,uvicorn,0.58.0,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/uvicorn@0.58.0
+plataforma,pypi,watchfiles,1.3.0,MIT,metadados do pacote instalado,pkg:pypi/watchfiles@1.3.0
+plataforma,pypi,websockets,17.4,BSD-3-Clause,metadados do pacote instalado,pkg:pypi/websockets@17.4
+plataforma,pypi,yarl,1.25.1,Apache-2.0,metadados do pacote instalado,pkg:pypi/yarl@1.25.1
+verificador,cargo,pdfcraft-cli,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-cli@0.23.1
+verificador,cargo,base64,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/base64@0.23.1
+verificador,cargo,craft,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft@0.1.0
+verificador,cargo,craft-atomic,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-atomic@0.1.0
+verificador,cargo,winapi-util,0.1.11,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/winapi-util@0.1.11
+verificador,cargo,windows-sys,0.61.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows-sys@0.61.2
+verificador,cargo,windows-link,0.2.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows-link@0.2.1
+verificador,cargo,craft-automation,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-automation@0.1.0
+verificador,cargo,craft-control,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-control@0.1.0
+verificador,cargo,craft-ai-agents,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-ai-agents@0.1.0
+verificador,cargo,dirs,7.0.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/dirs@7.0.0
+verificador,cargo,dirs-sys,0.5.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/dirs-sys@0.5.0
+verificador,cargo,option-ext,0.2.0,MPL-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/option-ext@0.2.0
+verificador,cargo,serde,1.0.230,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/serde@1.0.230
+verificador,cargo,serde_core,1.0.230,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/serde_core@1.0.230
+verificador,cargo,serde_derive,1.0.230,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/serde_derive@1.0.230
+verificador,cargo,proc-macro2,1.0.107,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/proc-macro2@1.0.107
+verificador,cargo,unicode-ident,1.0.26,(MIT OR Apache-2.0) AND Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/unicode-ident@1.0.26
+verificador,cargo,quote,1.0.47,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/quote@1.0.47
+verificador,cargo,syn,3.0.6,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/syn@3.0.6
+verificador,cargo,serde_json,1.0.157,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/serde_json@1.0.157
+verificador,cargo,itoa,1.0.18,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/itoa@1.0.18
+verificador,cargo,memchr,2.8.3,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/memchr@2.8.3
+verificador,cargo,zmij,1.0.23,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/zmij@1.0.23
+verificador,cargo,craft-control-protocol,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-control-protocol@0.1.0
+verificador,cargo,getrandom,0.3.4,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/getrandom@0.3.4
+verificador,cargo,cfg-if,1.0.5,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/cfg-if@1.0.5
+verificador,cargo,subtle,2.6.1,BSD-3-Clause,cargo tree (Cargo.toml do pacote),pkg:cargo/subtle@2.6.1
+verificador,cargo,craft-flags,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-flags@0.1.0
+verificador,cargo,toml_edit,0.25.15+spec-1.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/toml_edit@0.25.15+spec-1.1.0
+verificador,cargo,indexmap,2.14.2,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/indexmap@2.14.2
+verificador,cargo,equivalent,1.0.2,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/equivalent@1.0.2
+verificador,cargo,hashbrown,0.17.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/hashbrown@0.17.1
+verificador,cargo,allocator-api2,0.2.21,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/allocator-api2@0.2.21
+verificador,cargo,foldhash,0.2.0,Zlib,cargo tree (Cargo.toml do pacote),pkg:cargo/foldhash@0.2.0
+verificador,cargo,serde_spanned,1.1.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/serde_spanned@1.1.3
+verificador,cargo,toml_datetime,1.1.3+spec-1.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/toml_datetime@1.1.3+spec-1.1.0
+verificador,cargo,toml_parser,1.1.7+spec-1.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/toml_parser@1.1.7+spec-1.1.0
+verificador,cargo,winnow,1.0.4,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/winnow@1.0.4
+verificador,cargo,toml_writer,1.2.0+spec-1.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/toml_writer@1.2.0+spec-1.1.0
+verificador,cargo,craft-platform,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-platform@0.1.0
+verificador,cargo,craft-docpath,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-docpath@0.1.0
+verificador,cargo,craft-host,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-host@0.1.0
+verificador,cargo,bitflags,2.13.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/bitflags@2.13.2
+verificador,cargo,craft-i18n,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-i18n@0.1.0
+verificador,cargo,chrono,0.4.45,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/chrono@0.4.45
+verificador,cargo,num-traits,0.2.19,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/num-traits@0.2.19
+verificador,cargo,fixed_decimal,0.7.3,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/fixed_decimal@0.7.3
+verificador,cargo,displaydoc,0.2.7,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/displaydoc@0.2.7
+verificador,cargo,smallvec,1.16.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/smallvec@1.16.2
+verificador,cargo,writeable,0.6.4,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/writeable@0.6.4
+verificador,cargo,either,1.18.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/either@1.18.0
+verificador,cargo,icu_calendar,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_calendar@2.3.0
+verificador,cargo,calendrical_calculations,0.2.4,Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/calendrical_calculations@0.2.4
+verificador,cargo,core_maths,0.1.1,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/core_maths@0.1.1
+verificador,cargo,libm,0.2.16,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/libm@0.2.16
+verificador,cargo,icu_locale_core,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_locale_core@2.3.0
+verificador,cargo,litemap,0.8.3,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/litemap@0.8.3
+verificador,cargo,tinystr,0.8.4,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/tinystr@0.8.4
+verificador,cargo,zerovec,0.11.8,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/zerovec@0.11.8
+verificador,cargo,yoke,0.8.3,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/yoke@0.8.3
+verificador,cargo,stable_deref_trait,1.2.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/stable_deref_trait@1.2.1
+verificador,cargo,yoke-derive,0.8.4,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/yoke-derive@0.8.4
+verificador,cargo,synstructure,0.14.0,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/synstructure@0.14.0
+verificador,cargo,zerofrom,0.1.8,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/zerofrom@0.1.8
+verificador,cargo,zerofrom-derive,0.1.8,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/zerofrom-derive@0.1.8
+verificador,cargo,zerovec-derive,0.11.6,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/zerovec-derive@0.11.6
+verificador,cargo,icu_provider,2.3.1,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_provider@2.3.1
+verificador,cargo,postcard,1.1.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/postcard@1.1.3
+verificador,cargo,cobs,0.3.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/cobs@0.3.0
+verificador,cargo,thiserror,2.0.21,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/thiserror@2.0.21
+verificador,cargo,thiserror-impl,2.0.21,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/thiserror-impl@2.0.21
+verificador,cargo,zerotrie,0.2.5,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/zerotrie@0.2.5
+verificador,cargo,icu_datetime,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_datetime@2.3.0
+verificador,cargo,icu_decimal,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_decimal@2.3.0
+verificador,cargo,icu_pattern,0.5.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_pattern@0.5.0
+verificador,cargo,icu_plurals,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_plurals@2.3.0
+verificador,cargo,icu_time,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_time@2.3.0
+verificador,cargo,potential_utf,0.1.6,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/potential_utf@0.1.6
+verificador,cargo,icu_locale_fallback,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_locale_fallback@2.3.0
+verificador,cargo,icu_locale_fallback_data,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_locale_fallback_data@2.3.0
+verificador,cargo,icu_normalizer,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_normalizer@2.3.0
+verificador,cargo,icu_collections,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_collections@2.3.0
+verificador,cargo,utf8_iter,1.0.4,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/utf8_iter@1.0.4
+verificador,cargo,icu_normalizer_data,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_normalizer_data@2.3.0
+verificador,cargo,utf16_iter,1.0.5,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/utf16_iter@1.0.5
+verificador,cargo,write16,1.0.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/write16@1.0.0
+verificador,cargo,icu_properties,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_properties@2.3.0
+verificador,cargo,icu_properties_data,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_properties_data@2.3.0
+verificador,cargo,icu_provider_adapters,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_provider_adapters@2.3.0
+verificador,cargo,icu_provider_blob,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_provider_blob@2.3.0
+verificador,cargo,log,0.4.34,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/log@0.4.34
+verificador,cargo,sys-locale,0.3.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/sys-locale@0.3.2
+verificador,cargo,unicode-bidi,0.3.18,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/unicode-bidi@0.3.18
+verificador,cargo,windows-registry,0.6.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows-registry@0.6.1
+verificador,cargo,windows-result,0.4.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows-result@0.4.1
+verificador,cargo,windows-strings,0.5.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows-strings@0.5.1
+verificador,cargo,toml,1.1.8+spec-1.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/toml@1.1.8+spec-1.1.0
+verificador,cargo,web-time,1.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/web-time@1.1.0
+verificador,cargo,notify,9.0.0,CC0-1.0,cargo tree (Cargo.toml do pacote),pkg:cargo/notify@9.0.0
+verificador,cargo,libc,0.2.189,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/libc@0.2.189
+verificador,cargo,notify-types,2.3.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/notify-types@2.3.1
+verificador,cargo,walkdir,2.5.0,Unlicense/MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/walkdir@2.5.0
+verificador,cargo,same-file,1.0.6,Unlicense/MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/same-file@1.0.6
+verificador,cargo,xxhash-rust,0.8.21,BSL-1.0,cargo tree (Cargo.toml do pacote),pkg:cargo/xxhash-rust@0.8.21
+verificador,cargo,sha2,0.10.9,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/sha2@0.10.9
+verificador,cargo,cpufeatures,0.2.17,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/cpufeatures@0.2.17
+verificador,cargo,digest,0.10.7,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/digest@0.10.7
+verificador,cargo,block-buffer,0.10.4,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/block-buffer@0.10.4
+verificador,cargo,generic-array,0.14.7,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/generic-array@0.14.7
+verificador,cargo,typenum,1.20.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/typenum@1.20.1
+verificador,cargo,crypto-common,0.1.7,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/crypto-common@0.1.7
+verificador,cargo,craft-theme,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-theme@0.1.0
+verificador,cargo,craft-tracked,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-tracked@0.1.0
+verificador,cargo,craft-ui-macros,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-ui-macros@0.1.0
+verificador,cargo,proc-macro-crate,3.5.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/proc-macro-crate@3.5.0
+verificador,cargo,syn,2.0.119,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/syn@2.0.119
+verificador,cargo,ecolor,0.37.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/ecolor@0.37.0
+verificador,cargo,emath,0.37.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/emath@0.37.0
+verificador,cargo,hmac,0.12.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/hmac@0.12.1
+verificador,cargo,png,0.17.16,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/png@0.17.16
+verificador,cargo,bitflags,1.3.2,MIT/Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/bitflags@1.3.2
+verificador,cargo,crc32fast,1.5.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/crc32fast@1.5.2
+verificador,cargo,fdeflate,0.3.7,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/fdeflate@0.3.7
+verificador,cargo,simd-adler32,0.3.10,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/simd-adler32@0.3.10
+verificador,cargo,flate2,1.1.10,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/flate2@1.1.10
+verificador,cargo,miniz_oxide,0.9.1,MIT OR Zlib OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/miniz_oxide@0.9.1
+verificador,cargo,adler2,2.0.1,0BSD OR MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/adler2@2.0.1
+verificador,cargo,zlib-rs,0.6.8,Zlib,cargo tree (Cargo.toml do pacote),pkg:cargo/zlib-rs@0.6.8
+verificador,cargo,miniz_oxide,0.8.9,MIT OR Zlib OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/miniz_oxide@0.8.9
+verificador,cargo,craft-behavior,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-behavior@0.1.0
+verificador,cargo,accesskit,0.25.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/accesskit@0.25.1
+verificador,cargo,uuid,1.26.1,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/uuid@1.26.1
+verificador,cargo,craft-keymap,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-keymap@0.1.0
+verificador,cargo,craft-xml,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-xml@0.1.0
+verificador,cargo,quick-xml,0.41.0,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/quick-xml@0.41.0
+verificador,cargo,kurbo,0.13.1,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/kurbo@0.13.1
+verificador,cargo,arrayvec,0.7.8,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/arrayvec@0.7.8
+verificador,cargo,polycool,0.4.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/polycool@0.4.0
+verificador,cargo,craft-settings,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-settings@0.1.0
+verificador,cargo,pdfcraft-audit,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-audit@0.23.1
+verificador,cargo,pdfcraft-content,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-content@0.23.1
+verificador,cargo,craft-pdf,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-pdf@0.1.0
+verificador,cargo,aes,0.9.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/aes@0.9.3
+verificador,cargo,cipher,0.5.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/cipher@0.5.2
+verificador,cargo,crypto-common,0.2.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/crypto-common@0.2.2
+verificador,cargo,getrandom,0.4.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/getrandom@0.4.3
+verificador,cargo,rand_core,0.10.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rand_core@0.10.1
+verificador,cargo,hybrid-array,0.4.15,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/hybrid-array@0.4.15
+verificador,cargo,zeroize,1.9.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/zeroize@1.9.0
+verificador,cargo,inout,0.2.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/inout@0.2.2
+verificador,cargo,block-padding,0.4.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/block-padding@0.4.2
+verificador,cargo,cpubits,0.1.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/cpubits@0.1.1
+verificador,cargo,cpufeatures,0.3.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/cpufeatures@0.3.1
+verificador,cargo,bytemuck,1.25.2,Zlib OR Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/bytemuck@1.25.2
+verificador,cargo,bytemuck_derive,1.12.1,Zlib OR Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/bytemuck_derive@1.12.1
+verificador,cargo,craft-stream-codecs,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-stream-codecs@0.1.0
+verificador,cargo,fax,0.2.7,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/fax@0.2.7
+verificador,cargo,hayro-ccitt,0.3.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/hayro-ccitt@0.3.0
+verificador,cargo,hayro-jbig2,0.3.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/hayro-jbig2@0.3.0
+verificador,cargo,fearless_simd,0.4.1,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/fearless_simd@0.4.1
+verificador,cargo,hayro,0.7.1,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/hayro@0.7.1
+verificador,cargo,hayro-interpret,0.7.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/hayro-interpret@0.7.0
+verificador,cargo,hayro-cmap,0.1.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/hayro-cmap@0.1.0
+verificador,cargo,brotli,8.0.4,BSD-3-Clause AND MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/brotli@8.0.4
+verificador,cargo,alloc-no-stdlib,2.0.4,BSD-3-Clause,cargo tree (Cargo.toml do pacote),pkg:cargo/alloc-no-stdlib@2.0.4
+verificador,cargo,alloc-stdlib,0.2.4,BSD-3-Clause,cargo tree (Cargo.toml do pacote),pkg:cargo/alloc-stdlib@0.2.4
+verificador,cargo,brotli-decompressor,5.0.3,BSD-3-Clause/MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/brotli-decompressor@5.0.3
+verificador,cargo,hayro-postscript,0.1.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/hayro-postscript@0.1.0
+verificador,cargo,hayro-syntax,0.7.2,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/hayro-syntax@0.7.2
+verificador,cargo,hayro-jpeg2000,0.3.5,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/hayro-jpeg2000@0.3.5
+verificador,cargo,rustc-hash,2.1.3,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/rustc-hash@2.1.3
+verificador,cargo,stringprep,0.1.5,MIT/Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/stringprep@0.1.5
+verificador,cargo,unicode-normalization,0.1.25,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/unicode-normalization@0.1.25
+verificador,cargo,tinyvec,1.13.3,Zlib OR Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/tinyvec@1.13.3
+verificador,cargo,unicode-properties,0.1.4,MIT/Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/unicode-properties@0.1.4
+verificador,cargo,zune-jpeg,0.5.15,MIT OR Apache-2.0 OR Zlib,cargo tree (Cargo.toml do pacote),pkg:cargo/zune-jpeg@0.5.15
+verificador,cargo,zune-core,0.5.3,MIT OR Apache-2.0 OR Zlib,cargo tree (Cargo.toml do pacote),pkg:cargo/zune-core@0.5.3
+verificador,cargo,moxcms,0.8.1,BSD-3-Clause OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/moxcms@0.8.1
+verificador,cargo,pxfm,0.1.30,BSD-3-Clause OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/pxfm@0.1.30
+verificador,cargo,phf,0.13.1,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/phf@0.13.1
+verificador,cargo,phf_macros,0.13.1,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/phf_macros@0.13.1
+verificador,cargo,phf_generator,0.13.1,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/phf_generator@0.13.1
+verificador,cargo,fastrand,2.5.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/fastrand@2.5.0
+verificador,cargo,phf_shared,0.13.1,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/phf_shared@0.13.1
+verificador,cargo,siphasher,1.0.4,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/siphasher@1.0.4
+verificador,cargo,skrifa,0.47.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/skrifa@0.47.0
+verificador,cargo,read-fonts,0.44.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/read-fonts@0.44.0
+verificador,cargo,font-types,0.12.5,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/font-types@0.12.5
+verificador,cargo,once_cell,1.21.4,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/once_cell@1.21.4
+verificador,cargo,image,0.25.10,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/image@0.25.10
+verificador,cargo,byteorder-lite,0.1.0,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/byteorder-lite@0.1.0
+verificador,cargo,color_quant,1.1.0,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/color_quant@1.1.0
+verificador,cargo,gif,0.14.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/gif@0.14.2
+verificador,cargo,weezl,0.1.12,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/weezl@0.1.12
+verificador,cargo,image-webp,0.2.4,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/image-webp@0.2.4
+verificador,cargo,quick-error,2.0.1,MIT/Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/quick-error@2.0.1
+verificador,cargo,png,0.18.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/png@0.18.1
+verificador,cargo,qoi,0.4.1,MIT/Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/qoi@0.4.1
+verificador,cargo,tiff,0.11.3,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/tiff@0.11.3
+verificador,cargo,half,2.7.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/half@2.7.1
+verificador,cargo,zerocopy,0.8.59,BSD-2-Clause OR Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/zerocopy@0.8.59
+verificador,cargo,zerocopy-derive,0.8.59,BSD-2-Clause OR Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/zerocopy-derive@0.8.59
+verificador,cargo,pic-scale,0.7.12,BSD-3-Clause OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/pic-scale@0.7.12
+verificador,cargo,vello_cpu,0.0.8,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/vello_cpu@0.0.8
+verificador,cargo,vello_common,0.0.8,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/vello_common@0.0.8
+verificador,cargo,guillotiere,0.7.0,MIT/Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/guillotiere@0.7.0
+verificador,cargo,euclid,0.22.14,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/euclid@0.22.14
+verificador,cargo,peniko,0.6.1,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/peniko@0.6.1
+verificador,cargo,color,0.3.3,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/color@0.3.3
+verificador,cargo,linebender_resource_handle,0.1.1,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/linebender_resource_handle@0.1.1
+verificador,cargo,md-5,0.11.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/md-5@0.11.0
+verificador,cargo,digest,0.11.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/digest@0.11.3
+verificador,cargo,block-buffer,0.12.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/block-buffer@0.12.1
+verificador,cargo,const-oid,0.10.2,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/const-oid@0.10.2
+verificador,cargo,ctutils,0.4.8,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/ctutils@0.4.8
+verificador,cargo,cmov,0.5.4,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/cmov@0.5.4
+verificador,cargo,sha2,0.11.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/sha2@0.11.1
+verificador,cargo,pdfcraft-cos,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-cos@0.23.1
+verificador,cargo,pdfcraft-edit,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-edit@0.23.1
+verificador,cargo,icu_segmenter,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_segmenter@2.3.0
+verificador,cargo,icu_segmenter_data,2.3.0,Unicode-3.0,cargo tree (Cargo.toml do pacote),pkg:cargo/icu_segmenter_data@2.3.0
+verificador,cargo,pdfcraft-annot,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-annot@0.23.1
+verificador,cargo,pdfcraft-fonts,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-fonts@0.23.1
+verificador,cargo,craft-fonts-build,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-fonts-build@0.1.0
+verificador,cargo,harfrust,0.12.0,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/harfrust@0.12.0
+verificador,cargo,read-fonts,0.41.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/read-fonts@0.41.0
+verificador,cargo,skrifa,0.44.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/skrifa@0.44.0
+verificador,cargo,pdfcraft-geom,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-geom@0.23.1
+verificador,cargo,pdfcraft-model,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-model@0.23.1
+verificador,cargo,pdfcraft-automation,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-automation@0.23.1
+verificador,cargo,craft-prc,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-prc@0.1.0
+verificador,cargo,pdfcraft-engine,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-engine@0.23.1
+verificador,cargo,craft-font-catalog,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-font-catalog@0.1.0
+verificador,cargo,harfrust,0.13.3,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/harfrust@0.13.3
+verificador,cargo,read-fonts,0.43.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/read-fonts@0.43.3
+verificador,cargo,unicode-segmentation,1.13.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/unicode-segmentation@1.13.3
+verificador,cargo,craft-image-codecs,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-image-codecs@0.1.0
+verificador,cargo,craft-dds,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-dds@0.1.0
+verificador,cargo,rayon,1.12.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rayon@1.12.0
+verificador,cargo,rayon-core,1.13.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rayon-core@1.13.0
+verificador,cargo,crossbeam-deque,0.8.8,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/crossbeam-deque@0.8.8
+verificador,cargo,crossbeam-epoch,0.9.21,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/crossbeam-epoch@0.9.21
+verificador,cargo,crossbeam-utils,0.8.23,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/crossbeam-utils@0.8.23
+verificador,cargo,craft-jpeg,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-jpeg@0.1.0
+verificador,cargo,craft-metadata,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-metadata@0.1.0
+verificador,cargo,brotli-decompressor,6.3.2,BSD-3-Clause/MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/brotli-decompressor@6.3.2
+verificador,cargo,alloc-no-stdlib,3.0.0,BSD-3-Clause,cargo tree (Cargo.toml do pacote),pkg:cargo/alloc-no-stdlib@3.0.0
+verificador,cargo,alloc-stdlib,0.3.0,BSD-3-Clause,cargo tree (Cargo.toml do pacote),pkg:cargo/alloc-stdlib@0.3.0
+verificador,cargo,craft-tiff,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-tiff@0.1.0
+verificador,cargo,exr,1.74.3,BSD-3-Clause,cargo tree (Cargo.toml do pacote),pkg:cargo/exr@1.74.3
+verificador,cargo,bit_field,0.10.4,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/bit_field@0.10.4
+verificador,cargo,lebe,0.5.3,BSD-3-Clause,cargo tree (Cargo.toml do pacote),pkg:cargo/lebe@0.5.3
+verificador,cargo,multiversion,0.8.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/multiversion@0.8.1
+verificador,cargo,multiversion-macros,0.8.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/multiversion-macros@0.8.1
+verificador,cargo,target-features,0.1.6,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/target-features@0.1.6
+verificador,cargo,zune-inflate,0.2.54,MIT OR Apache-2.0 OR Zlib,cargo tree (Cargo.toml do pacote),pkg:cargo/zune-inflate@0.2.54
+verificador,cargo,jpeg-encoder,0.7.1,(MIT OR Apache-2.0) AND IJG,cargo tree (Cargo.toml do pacote),pkg:cargo/jpeg-encoder@0.7.1
+verificador,cargo,zune-jpegxl,0.5.2,MIT OR Apache-2.0 OR Zlib,cargo tree (Cargo.toml do pacote),pkg:cargo/zune-jpegxl@0.5.2
+verificador,cargo,idna,1.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/idna@1.1.0
+verificador,cargo,idna_adapter,1.2.2,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/idna_adapter@1.2.2
+verificador,cargo,pdfcraft-a11y,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-a11y@0.23.1
+verificador,cargo,pdfcraft-compare,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-compare@0.23.1
+verificador,cargo,pdfcraft-create,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-create@0.23.1
+verificador,cargo,encoding_rs,0.8.42,(Apache-2.0 OR MIT) AND BSD-3-Clause,cargo tree (Cargo.toml do pacote),pkg:cargo/encoding_rs@0.8.42
+verificador,cargo,core_detect,1.0.0,MIT/Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/core_detect@1.0.0
+verificador,cargo,multiversion_no_op,1.0.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/multiversion_no_op@1.0.0
+verificador,cargo,scopeguard,1.2.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/scopeguard@1.2.0
+verificador,cargo,simdutf8,0.1.5,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/simdutf8@0.1.5
+verificador,cargo,pdfcraft-filters,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-filters@0.23.1
+verificador,cargo,pdfcraft-xfa,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-xfa@0.23.1
+verificador,cargo,craft-xfa,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-xfa@0.1.0
+verificador,cargo,pdfcraft-export,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-export@0.23.1
+verificador,cargo,craft-docx,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-docx@0.1.0
+verificador,cargo,craft-drawingml,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-drawingml@0.1.0
+verificador,cargo,craft-math,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-math@0.1.0
+verificador,cargo,roxmltree,0.21.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/roxmltree@0.21.2
+verificador,cargo,craft-offcrypto,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-offcrypto@0.1.0
+verificador,cargo,craft-cfb,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-cfb@0.1.0
+verificador,cargo,hmac,0.13.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/hmac@0.13.0
+verificador,cargo,sha1,0.11.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/sha1@0.11.0
+verificador,cargo,craft-opc,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-opc@0.1.0
+verificador,cargo,craft-zip,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-zip@0.1.0
+verificador,cargo,zip,9.1.3,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/zip@9.1.3
+verificador,cargo,typed-path,0.13.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/typed-path@0.13.0
+verificador,cargo,craft-wordmodel,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-wordmodel@0.1.0
+verificador,cargo,craft-html,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-html@0.1.0
+verificador,cargo,craft-mime,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-mime@0.1.0
+verificador,cargo,chardetng,1.0.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/chardetng@1.0.0
+verificador,cargo,craft-codepage,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-codepage@0.1.0
+verificador,cargo,craft-markdown,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-markdown@0.1.0
+verificador,cargo,craft-flow,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-flow@0.1.0
+verificador,cargo,craft-pptx,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-pptx@0.1.0
+verificador,cargo,craft-rtf,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-rtf@0.1.0
+verificador,cargo,craft-metafile,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-metafile@0.1.0
+verificador,cargo,pdfcraft-forms,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-forms@0.23.1
+verificador,cargo,pdfcraft-js,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-js@0.23.1
+verificador,cargo,boa_engine,0.22.0,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/boa_engine@0.22.0
+verificador,cargo,aligned-vec,0.6.4,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/aligned-vec@0.6.4
+verificador,cargo,equator,0.4.2,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/equator@0.4.2
+verificador,cargo,equator-macro,0.4.2,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/equator-macro@0.4.2
+verificador,cargo,async-channel,2.5.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/async-channel@2.5.0
+verificador,cargo,concurrent-queue,2.5.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/concurrent-queue@2.5.0
+verificador,cargo,event-listener-strategy,0.5.4,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/event-listener-strategy@0.5.4
+verificador,cargo,event-listener,5.4.2,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/event-listener@5.4.2
+verificador,cargo,parking,2.2.1,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/parking@2.2.1
+verificador,cargo,pin-project-lite,0.2.19,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/pin-project-lite@0.2.19
+verificador,cargo,futures-core,0.3.34,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/futures-core@0.3.34
+verificador,cargo,boa_ast,0.22.0,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/boa_ast@0.22.0
+verificador,cargo,boa_interner,0.22.0,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/boa_interner@0.22.0
+verificador,cargo,boa_gc,0.22.0,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/boa_gc@0.22.0
+verificador,cargo,boa_macros,0.22.0,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/boa_macros@0.22.0
+verificador,cargo,cow-utils,0.1.3,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/cow-utils@0.1.3
+verificador,cargo,boa_string,0.22.0,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/boa_string@0.22.0
+verificador,cargo,fast-float2,0.2.4,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/fast-float2@0.2.4
+verificador,cargo,pastey,0.2.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/pastey@0.2.3
+verificador,cargo,ryu-js,1.0.3,Apache-2.0 OR BSL-1.0,cargo tree (Cargo.toml do pacote),pkg:cargo/ryu-js@1.0.3
+verificador,cargo,static_assertions,1.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/static_assertions@1.1.0
+verificador,cargo,thin-vec,0.2.20,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/thin-vec@0.2.20
+verificador,cargo,phf,0.14.0,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/phf@0.14.0
+verificador,cargo,phf_macros,0.14.0,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/phf_macros@0.14.0
+verificador,cargo,phf_generator,0.14.0,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/phf_generator@0.14.0
+verificador,cargo,phf_shared,0.14.0,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/phf_shared@0.14.0
+verificador,cargo,num-bigint,0.5.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/num-bigint@0.5.1
+verificador,cargo,num-integer,0.1.47,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/num-integer@0.1.47
+verificador,cargo,strum,0.28.0,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/strum@0.28.0
+verificador,cargo,strum_macros,0.28.0,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/strum_macros@0.28.0
+verificador,cargo,heck,0.5.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/heck@0.5.0
+verificador,cargo,boa_parser,0.22.0,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/boa_parser@0.22.0
+verificador,cargo,regress,0.12.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/regress@0.12.0
+verificador,cargo,dashmap,6.2.1,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/dashmap@6.2.1
+verificador,cargo,hashbrown,0.14.5,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/hashbrown@0.14.5
+verificador,cargo,lock_api,0.4.14,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/lock_api@0.4.14
+verificador,cargo,parking_lot_core,0.9.12,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/parking_lot_core@0.9.12
+verificador,cargo,dynify,0.1.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/dynify@0.1.2
+verificador,cargo,dynify-macros,0.1.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/dynify-macros@0.1.2
+verificador,cargo,futures-concurrency,7.7.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/futures-concurrency@7.7.1
+verificador,cargo,fixedbitset,0.5.7,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/fixedbitset@0.5.7
+verificador,cargo,futures-lite,2.6.1,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/futures-lite@2.6.1
+verificador,cargo,futures-io,0.3.34,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/futures-io@0.3.34
+verificador,cargo,pin-project,1.1.13,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/pin-project@1.1.13
+verificador,cargo,pin-project-internal,1.1.13,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/pin-project-internal@1.1.13
+verificador,cargo,intrusive-collections,0.10.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/intrusive-collections@0.10.3
+verificador,cargo,itertools,0.15.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/itertools@0.15.0
+verificador,cargo,num_enum,0.7.6,BSD-3-Clause OR MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/num_enum@0.7.6
+verificador,cargo,num_enum_derive,0.7.6,BSD-3-Clause OR MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/num_enum_derive@0.7.6
+verificador,cargo,rustversion,1.0.23,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rustversion@1.0.23
+verificador,cargo,oneshot,0.2.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/oneshot@0.2.1
+verificador,cargo,portable-atomic,1.15.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/portable-atomic@1.15.0
+verificador,cargo,rand,0.10.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rand@0.10.3
+verificador,cargo,chacha20,0.10.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/chacha20@0.10.2
+verificador,cargo,small_btree,0.1.0,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/small_btree@0.1.0
+verificador,cargo,tag_ptr,0.1.0,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/tag_ptr@0.1.0
+verificador,cargo,tap,1.0.1,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/tap@1.0.1
+verificador,cargo,time,0.3.55,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/time@0.3.55
+verificador,cargo,deranged,0.5.8,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/deranged@0.5.8
+verificador,cargo,num-conv,0.2.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/num-conv@0.2.2
+verificador,cargo,powerfmt,0.2.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/powerfmt@0.2.0
+verificador,cargo,time-core,0.1.9,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/time-core@0.1.9
+verificador,cargo,time-macros,0.2.32,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/time-macros@0.2.32
+verificador,cargo,pdfcraft-measure,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-measure@0.23.1
+verificador,cargo,pdfcraft-ocr,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-ocr@0.23.1
+verificador,cargo,ocrs,0.13.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/ocrs@0.13.1
+verificador,cargo,anyhow,1.0.104,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/anyhow@1.0.104
+verificador,cargo,rten,0.26.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rten@0.26.0
+verificador,cargo,flatbuffers,24.12.23,Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/flatbuffers@24.12.23
+verificador,cargo,num_cpus,1.17.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/num_cpus@1.17.0
+verificador,cargo,rten-base,0.26.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rten-base@0.26.0
+verificador,cargo,rten-gemm,0.26.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rten-gemm@0.26.0
+verificador,cargo,rten-parallel,0.26.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rten-parallel@0.26.0
+verificador,cargo,rten-simd,0.26.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rten-simd@0.26.0
+verificador,cargo,rten-tensor,0.26.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rten-tensor@0.26.0
+verificador,cargo,typeid,1.0.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/typeid@1.0.3
+verificador,cargo,rten-model-file,0.26.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rten-model-file@0.26.0
+verificador,cargo,rten-onnx,0.26.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rten-onnx@0.26.0
+verificador,cargo,rten-shape-inference,0.26.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rten-shape-inference@0.26.0
+verificador,cargo,rten-vecmath,0.26.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rten-vecmath@0.26.0
+verificador,cargo,rten-imageproc,0.26.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rten-imageproc@0.26.0
+verificador,cargo,pdfcraft-optimize,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-optimize@0.23.1
+verificador,cargo,thread-priority,3.1.1,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/thread-priority@3.1.1
+verificador,cargo,windows,0.62.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows@0.62.2
+verificador,cargo,windows-collections,0.3.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows-collections@0.3.2
+verificador,cargo,windows-core,0.62.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows-core@0.62.2
+verificador,cargo,windows-implement,0.60.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows-implement@0.60.2
+verificador,cargo,windows-interface,0.59.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows-interface@0.59.3
+verificador,cargo,windows-future,0.3.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows-future@0.3.2
+verificador,cargo,windows-threading,0.2.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows-threading@0.2.1
+verificador,cargo,windows-numerics,0.3.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/windows-numerics@0.3.1
+verificador,cargo,pdfcraft-organize,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-organize@0.23.1
+verificador,cargo,pdfcraft-preflight,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-preflight@0.23.1
+verificador,cargo,craft-cms,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-cms@0.1.0
+verificador,cargo,md-5,0.10.6,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/md-5@0.10.6
+verificador,cargo,pdfcraft-print,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-print@0.23.1
+verificador,cargo,craft-print,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-print@0.1.0
+verificador,cargo,craft-winprint-gdi,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-winprint-gdi@0.1.0
+verificador,cargo,tempfile,3.27.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/tempfile@3.27.0
+verificador,cargo,winprint,0.2.1,BSD-3-Clause,cargo tree (Cargo.toml do pacote),pkg:cargo/winprint@0.2.1
+verificador,cargo,fmt-derive,0.1.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/fmt-derive@0.1.2
+verificador,cargo,fmt-derive-proc,0.1.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/fmt-derive-proc@0.1.2
+verificador,cargo,proc-macro-error,1.0.4,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/proc-macro-error@1.0.4
+verificador,cargo,proc-macro-error-attr,1.0.4,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/proc-macro-error-attr@1.0.4
+verificador,cargo,syn,1.0.109,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/syn@1.0.109
+verificador,cargo,xml,1.4.0,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/xml@1.4.0
+verificador,cargo,winsafe,0.0.29,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/winsafe@0.0.29
+verificador,cargo,pdfcraft-redact,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-redact@0.23.1
+verificador,cargo,aho-corasick,1.1.5,Unlicense OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/aho-corasick@1.1.5
+verificador,cargo,regex,1.13.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/regex@1.13.1
+verificador,cargo,regex-automata,0.4.18,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/regex-automata@0.4.18
+verificador,cargo,regex-syntax,0.8.11,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/regex-syntax@0.8.11
+verificador,cargo,pdfcraft-render,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-render@0.23.1
+verificador,cargo,lopdf,0.45.0,MIT,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/lopdf@0.45.0
+verificador,cargo,cbc,0.2.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/cbc@0.2.1
+verificador,cargo,ecb,0.2.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/ecb@0.2.1
+verificador,cargo,nom,8.0.0,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/nom@8.0.0
+verificador,cargo,rangemap,1.8.0,MIT/Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rangemap@1.8.0
+verificador,cargo,weezl,0.2.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/weezl@0.2.1
+verificador,cargo,url,2.5.9,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/url@2.5.9
+verificador,cargo,form_urlencoded,1.2.3,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/form_urlencoded@1.2.3
+verificador,cargo,percent-encoding,2.3.2,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/percent-encoding@2.3.2
+verificador,cargo,pdfcraft-sign,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-sign@0.23.1
+verificador,cargo,aws-lc-rs,1.18.2,ISC AND (Apache-2.0 OR ISC),cargo tree (Cargo.toml do pacote),pkg:cargo/aws-lc-rs@1.18.2
+verificador,cargo,aws-lc-sys,0.46.0,ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0),cargo tree (Cargo.toml do pacote),pkg:cargo/aws-lc-sys@0.46.0
+verificador,cargo,bp256,0.14.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/bp256@0.14.0
+verificador,cargo,ecdsa,0.17.1,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/ecdsa@0.17.1
+verificador,cargo,der,0.8.2,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/der@0.8.2
+verificador,cargo,elliptic-curve,0.14.3,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/elliptic-curve@0.14.3
+verificador,cargo,base16ct,1.0.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/base16ct@1.0.0
+verificador,cargo,crypto-bigint,0.7.11,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/crypto-bigint@0.7.11
+verificador,cargo,ff,0.14.0,MIT/Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/ff@0.14.0
+verificador,cargo,group,0.14.0,MIT/Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/group@0.14.0
+verificador,cargo,sec1,0.8.1,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/sec1@0.8.1
+verificador,cargo,rfc6979,0.6.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/rfc6979@0.6.0
+verificador,cargo,signature,3.0.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/signature@3.0.0
+verificador,cargo,spki,0.8.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/spki@0.8.0
+verificador,cargo,primefield,0.14.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/primefield@0.14.0
+verificador,cargo,primeorder,0.14.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/primeorder@0.14.0
+verificador,cargo,wnaf,0.14.1,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/wnaf@0.14.1
+verificador,cargo,bp384,0.14.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/bp384@0.14.0
+verificador,cargo,craft-pkcs7,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-pkcs7@0.1.0
+verificador,cargo,des,0.9.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/des@0.9.0
+verificador,cargo,ed25519-dalek,3.0.0,BSD-3-Clause,cargo tree (Cargo.toml do pacote),pkg:cargo/ed25519-dalek@3.0.0
+verificador,cargo,curve25519-dalek,5.1.0,BSD-3-Clause,cargo tree (Cargo.toml do pacote),pkg:cargo/curve25519-dalek@5.1.0
+verificador,cargo,curve25519-dalek-derive,0.1.1,MIT/Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/curve25519-dalek-derive@0.1.1
+verificador,cargo,ed25519,3.0.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/ed25519@3.0.0
+verificador,cargo,p256,0.14.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/p256@0.14.0
+verificador,cargo,p384,0.14.0,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/p384@0.14.0
+verificador,cargo,p521,0.14.1,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/p521@0.14.1
+verificador,cargo,pbkdf2,0.13.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/pbkdf2@0.13.0
+verificador,cargo,rc2,0.9.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rc2@0.9.0
+verificador,cargo,ripemd,0.2.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/ripemd@0.2.0
+verificador,cargo,rsa,0.10.0-rc.18,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rsa@0.10.0-rc.18
+verificador,cargo,crypto-primes,0.7.2,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/crypto-primes@0.7.2
+verificador,cargo,sha3,0.12.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/sha3@0.12.0
+verificador,cargo,keccak,0.2.2,Apache-2.0 OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/keccak@0.2.2
+verificador,cargo,sponge-cursor,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/sponge-cursor@0.1.0
+verificador,cargo,rustls-cng,0.7.1,MIT/Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rustls-cng@0.7.1
+verificador,cargo,rustls,0.23.46,Apache-2.0 OR ISC OR MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/rustls@0.23.46
+verificador,cargo,rustls-pki-types,1.15.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/rustls-pki-types@1.15.1
+verificador,cargo,rustls-webpki,0.103.16,ISC,cargo tree (Cargo.toml do pacote),pkg:cargo/rustls-webpki@0.103.16
+verificador,cargo,untrusted,0.9.0,ISC,cargo tree (Cargo.toml do pacote),pkg:cargo/untrusted@0.9.0
+verificador,cargo,schannel,0.1.29,MIT,cargo tree (Cargo.toml do pacote),pkg:cargo/schannel@0.1.29
+verificador,cargo,pdfcraft-xfdf,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-xfdf@0.23.1
+verificador,cargo,craft-csv,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-csv@0.1.0
+verificador,cargo,craft-xfdf,0.1.0,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote),pkg:cargo/craft-xfdf@0.1.0
+verificador,cargo,pdfcraft-platform,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-platform@0.23.1
+verificador,cargo,pdfcraft-prc-render,0.23.1,MIT OR Apache-2.0,cargo tree (Cargo.toml do pacote); código no repositório PdfCraft,pkg:cargo/pdfcraft-prc-render@0.23.1
+nucleo,maven,org.hdrhistogram:HdrHistogram,2.2.2,"Public Domain, per Creative Commons CC0 / BSD-2-Clause",pom.xml embutido no JAR,pkg:maven/org.hdrhistogram/HdrHistogram@2.2.2
+nucleo,maven,net.sf.saxon:Saxon-HE,12.8,Mozilla Public License Version 2.0,POM publicado (cache do Gradle do build),pkg:maven/net.sf.saxon/Saxon-HE@12.8
+nucleo,maven,com.zaxxer:SparseBitSet,1.3,"The Apache Software License, Version 2.0",pom.xml embutido no JAR,pkg:maven/com.zaxxer/SparseBitSet@1.3
+nucleo,maven,org.eclipse.angus:angus-activation,2.0.3,http://www.eclipse.org/org/documents/edl-v10.php,pom.xml embutido no JAR,pkg:maven/org.eclipse.angus/angus-activation@2.0.3
+nucleo,maven,org.eclipse.angus:angus-core,2.0.5,"http://www.eclipse.org/legal/epl-2.0, https://www.gnu.or",pom.xml embutido no JAR,pkg:maven/org.eclipse.angus/angus-core@2.0.5
+nucleo,maven,org.jetbrains:annotations,26.1.0,"The Apache Software License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.jetbrains/annotations@26.1.0
+nucleo,maven,asm,9.10.1,BSD-3-Clause;link=https://asm.ow2.io/LICENSE.txt,pom.xml embutido no JAR,
+nucleo,maven,asm-commons,9.10.1,BSD-3-Clause;link=https://asm.ow2.io/LICENSE.txt,pom.xml embutido no JAR,
+nucleo,maven,asm-tree,9.10.1,BSD-3-Clause;link=https://asm.ow2.io/LICENSE.txt,pom.xml embutido no JAR,
+nucleo,maven,org.aspectj:aspectjweaver,1.9.25.1,Eclipse Public License - v 2.0,POM publicado (cache do Gradle do build),pkg:maven/org.aspectj/aspectjweaver@1.9.25.1
+nucleo,maven,org.apache.xmlgraphics:batik-anim,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-anim@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-awt-util,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-awt-util@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-bridge,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-bridge@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-constants,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-constants@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-css,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-css@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-dom,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-dom@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-ext,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-ext@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-gvt,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-gvt@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-i18n,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-i18n@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-parser,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-parser@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-script,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-script@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-shared-resources,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-shared-resources@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-svg-dom,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-svg-dom@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-svggen,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-svggen@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-transcoder,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-transcoder@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-util,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-util@1.20
+nucleo,maven,org.apache.xmlgraphics:batik-xml,1.20,"The Apache Software License, Version 2.0 (herdada de batik)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlgraphics/batik-xml@1.20
+nucleo,maven,org.bouncycastle:bcpkix-jdk18on,1.85,Bouncy Castle Licence,POM publicado (cache do Gradle do build),pkg:maven/org.bouncycastle/bcpkix-jdk18on@1.85
+nucleo,maven,org.bouncycastle:bcprov-jdk18on,1.85,Bouncy Castle Licence,POM publicado (cache do Gradle do build),pkg:maven/org.bouncycastle/bcprov-jdk18on@1.85
+nucleo,maven,org.bouncycastle:bcutil-jdk18on,1.85,Bouncy Castle Licence,POM publicado (cache do Gradle do build),pkg:maven/org.bouncycastle/bcutil-jdk18on@1.85
+nucleo,maven,com.bucket4j:bucket4j_jdk17-core,8.20.0,"The Apache Software License, Version 2.0",pom.xml embutido no JAR,pkg:maven/com.bucket4j/bucket4j_jdk17-core@8.20.0
+nucleo,maven,com.fasterxml:classmate,1.7.3,"Apache License, Version 2.0",pom.xml embutido no JAR,pkg:maven/com.fasterxml/classmate@1.7.3
+nucleo,maven,common,3.6.2-plain,NOASSERTION,sem declaração de licença no JAR nem no POM publicado,
+nucleo,maven,com.twelvemonkeys.common:common-image,3.15.3,https://github.com/haraldk/TwelveMonkeys#license,pom.xml embutido no JAR,pkg:maven/com.twelvemonkeys.common/common-image@3.15.3
+nucleo,maven,com.twelvemonkeys.common:common-io,3.15.3,https://github.com/haraldk/TwelveMonkeys#license,pom.xml embutido no JAR,pkg:maven/com.twelvemonkeys.common/common-io@3.15.3
+nucleo,maven,com.twelvemonkeys.common:common-lang,3.15.3,https://github.com/haraldk/TwelveMonkeys#license,pom.xml embutido no JAR,pkg:maven/com.twelvemonkeys.common/common-lang@3.15.3
+nucleo,maven,org.commonmark:commonmark,0.33.0,BSD-2-Clause,pom.xml embutido no JAR,pkg:maven/org.commonmark/commonmark@0.33.0
+nucleo,maven,org.commonmark:commonmark-ext-footnotes,0.33.0,https://opensource.org/licenses/BSD-2-Clause,pom.xml embutido no JAR,pkg:maven/org.commonmark/commonmark-ext-footnotes@0.33.0
+nucleo,maven,org.commonmark:commonmark-ext-gfm-strikethrough,0.33.0,https://opensource.org/licenses/BSD-2-Clause,pom.xml embutido no JAR,pkg:maven/org.commonmark/commonmark-ext-gfm-strikethrough@0.33.0
+nucleo,maven,org.commonmark:commonmark-ext-gfm-tables,0.33.0,https://opensource.org/licenses/BSD-2-Clause,pom.xml embutido no JAR,pkg:maven/org.commonmark/commonmark-ext-gfm-tables@0.33.0
+nucleo,maven,org.commonmark:commonmark-ext-task-list-items,0.33.0,https://opensource.org/licenses/BSD-2-Clause,pom.xml embutido no JAR,pkg:maven/org.commonmark/commonmark-ext-task-list-items@0.33.0
+nucleo,maven,commons-codec:commons-codec,1.21.0,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/commons-codec/commons-codec@1.21.0
+nucleo,maven,org.apache.commons:commons-collections4,4.5.0,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.apache.commons/commons-collections4@4.5.0
+nucleo,maven,org.apache.commons:commons-compress,1.28.0,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.apache.commons/commons-compress@1.28.0
+nucleo,maven,commons-io:commons-io,2.22.0,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/commons-io/commons-io@2.22.0
+nucleo,maven,org.apache.commons:commons-lang3,3.20.0,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.apache.commons/commons-lang3@3.20.0
+nucleo,maven,commons-logging:commons-logging,1.3.6,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/commons-logging/commons-logging@1.3.6
+nucleo,maven,org.apache.commons:commons-math3,3.6.1,http://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.apache.commons/commons-math3@3.6.1
+nucleo,maven,org.apache.commons:commons-text,1.13.1,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.apache.commons/commons-text@1.13.1
+nucleo,maven,org.verapdf:core,1.30.2,"GNU General Public License, version 3 (GPL-3.0) (herdada de verapdf-parent) / Mozilla Public License 2.0 (MPL-2.0) (herdada de verapdf-parent)",POM publicado (cache do Gradle do build),pkg:maven/org.verapdf/core@1.30.2
+nucleo,maven,com.google.zxing:core,3.5.4,"""The Apache Software License, Version 2.0"";link=""https:/",pom.xml embutido no JAR,pkg:maven/com.google.zxing/core@3.5.4
+nucleo,maven,org.simplejavamail:core-module,9.3.10,http://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.simplejavamail/core-module@9.3.10
+nucleo,maven,com.github.virtuald:curvesapi,1.08,BSD License,pom.xml embutido no JAR,pkg:maven/com.github.virtuald/curvesapi@1.08
+nucleo,maven,org.brotli:dec,0.1.2,http://www.opensource.org/licenses/mit-license.php,pom.xml embutido no JAR,pkg:maven/org.brotli/dec@0.1.2
+nucleo,maven,com.google.errorprone:error_prone_annotations,2.50.0,Apache 2.0,pom.xml embutido no JAR,pkg:maven/com.google.errorprone/error_prone_annotations@2.50.0
+nucleo,maven,com.google.guava:failureaccess,1.0.3,http://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/com.google.guava/failureaccess@1.0.3
+nucleo,maven,org.verapdf:feature-reporting,1.30.2,"GNU General Public License, version 3 (GPL-3.0) (herdada de verapdf-parent) / Mozilla Public License 2.0 (MPL-2.0) (herdada de verapdf-parent)",POM publicado (cache do Gradle do build),pkg:maven/org.verapdf/feature-reporting@1.30.2
+nucleo,maven,org.apache.pdfbox:fontbox,3.0.8,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.apache.pdfbox/fontbox@3.0.8
+nucleo,maven,de.rototor.pdfbox:graphics2d,3.0.5,http://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/de.rototor.pdfbox/graphics2d@3.0.5
+nucleo,maven,com.google.guava:guava,33.7.2-jre,http://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/com.google.guava/guava@33.7.2-jre
+nucleo,maven,org.hibernate.validator:hibernate-validator,9.1.5.Final,Apache License 2.0,pom.xml embutido no JAR,pkg:maven/org.hibernate.validator/hibernate-validator@9.1.5.Final
+nucleo,maven,org.apache.httpcomponents:httpclient,4.5.14,"Apache License, Version 2.0 (herdada de httpcomponents-client)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.httpcomponents/httpclient@4.5.14
+nucleo,maven,org.apache.httpcomponents:httpcore,4.4.16,"Apache License, Version 2.0 (herdada de httpcomponents-core)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.httpcomponents/httpcore@4.4.16
+nucleo,maven,org.apache.httpcomponents:httpmime,4.5.14,"Apache License, Version 2.0 (herdada de httpcomponents-client)",POM publicado (cache do Gradle do build),pkg:maven/org.apache.httpcomponents/httpmime@4.5.14
+nucleo,maven,com.twelvemonkeys.imageio:imageio-batik,3.15.3,https://github.com/haraldk/TwelveMonkeys#license,pom.xml embutido no JAR,pkg:maven/com.twelvemonkeys.imageio/imageio-batik@3.15.3
+nucleo,maven,com.twelvemonkeys.imageio:imageio-bmp,3.15.3,https://github.com/haraldk/TwelveMonkeys#license,pom.xml embutido no JAR,pkg:maven/com.twelvemonkeys.imageio/imageio-bmp@3.15.3
+nucleo,maven,com.twelvemonkeys.imageio:imageio-core,3.15.3,https://github.com/haraldk/TwelveMonkeys#license,pom.xml embutido no JAR,pkg:maven/com.twelvemonkeys.imageio/imageio-core@3.15.3
+nucleo,maven,com.twelvemonkeys.imageio:imageio-jpeg,3.15.3,https://github.com/haraldk/TwelveMonkeys#license,pom.xml embutido no JAR,pkg:maven/com.twelvemonkeys.imageio/imageio-jpeg@3.15.3
+nucleo,maven,com.twelvemonkeys.imageio:imageio-metadata,3.15.3,https://github.com/haraldk/TwelveMonkeys#license,pom.xml embutido no JAR,pkg:maven/com.twelvemonkeys.imageio/imageio-metadata@3.15.3
+nucleo,maven,com.twelvemonkeys.imageio:imageio-pnm,3.15.3,https://github.com/haraldk/TwelveMonkeys#license,pom.xml embutido no JAR,pkg:maven/com.twelvemonkeys.imageio/imageio-pnm@3.15.3
+nucleo,maven,com.twelvemonkeys.imageio:imageio-psd,3.15.3,https://github.com/haraldk/TwelveMonkeys#license,pom.xml embutido no JAR,pkg:maven/com.twelvemonkeys.imageio/imageio-psd@3.15.3
+nucleo,maven,com.twelvemonkeys.imageio:imageio-tiff,3.15.3,https://github.com/haraldk/TwelveMonkeys#license,pom.xml embutido no JAR,pkg:maven/com.twelvemonkeys.imageio/imageio-tiff@3.15.3
+nucleo,maven,com.twelvemonkeys.imageio:imageio-webp,3.15.3,https://github.com/haraldk/TwelveMonkeys#license,pom.xml embutido no JAR,pkg:maven/com.twelvemonkeys.imageio/imageio-webp@3.15.3
+nucleo,maven,com.google.j2objc:j2objc-annotations,3.1,"Apache License, Version 2.0",pom.xml embutido no JAR,pkg:maven/com.google.j2objc/j2objc-annotations@3.1
+nucleo,maven,com.fasterxml.jackson.core:jackson-annotations,2.22,"The Apache Software License, Version 2.0",pom.xml embutido no JAR,pkg:maven/com.fasterxml.jackson.core/jackson-annotations@2.22
+nucleo,maven,com.fasterxml.jackson.core:jackson-core,2.22.4,"The Apache Software License, Version 2.0",pom.xml embutido no JAR,pkg:maven/com.fasterxml.jackson.core/jackson-core@2.22.4
+nucleo,maven,tools.jackson.core:jackson-core,3.1.7,"The Apache Software License, Version 2.0",pom.xml embutido no JAR,pkg:maven/tools.jackson.core/jackson-core@3.1.7
+nucleo,maven,com.fasterxml.jackson.core:jackson-databind,2.22.4,"The Apache Software License, Version 2.0",pom.xml embutido no JAR,pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.22.4
+nucleo,maven,tools.jackson.core:jackson-databind,3.1.7,"The Apache Software License, Version 2.0",pom.xml embutido no JAR,pkg:maven/tools.jackson.core/jackson-databind@3.1.7
+nucleo,maven,com.fasterxml.jackson.dataformat:jackson-dataformat-yaml,2.22.4,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/com.fasterxml.jackson.dataformat/jackson-dataformat-yaml@2.22.4
+nucleo,maven,com.fasterxml.jackson.datatype:jackson-datatype-jsr310,2.22.4,http://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jsr310@2.22.4
+nucleo,maven,com.github.jai-imageio:jai-imageio-core,1.4.0,BSD 3-clause License w/nuclear disclaimer,pom.xml embutido no JAR,pkg:maven/com.github.jai-imageio/jai-imageio-core@1.4.0
+nucleo,maven,com.github.jai-imageio:jai-imageio-jpeg2000,1.4.0,JJ2000 / BSD 3-clause License w/nuclear disclaimer,pom.xml embutido no JAR,pkg:maven/com.github.jai-imageio/jai-imageio-jpeg2000@1.4.0
+nucleo,maven,com.sun.activation:jakarta.activation,1.2.2,http://www.eclipse.org/org/documents/edl-v10.php,pom.xml embutido no JAR,pkg:maven/com.sun.activation/jakarta.activation@1.2.2
+nucleo,maven,jakarta.activation:jakarta.activation-api,2.1.4,EDL 1.0,pom.xml embutido no JAR,pkg:maven/jakarta.activation/jakarta.activation-api@2.1.4
+nucleo,maven,jakarta.annotation:jakarta.annotation-api,3.0.0,EPL 2.0 / GPL2 w/ CPE,pom.xml embutido no JAR,pkg:maven/jakarta.annotation/jakarta.annotation-api@3.0.0
+nucleo,maven,jakarta.enterprise:jakarta.enterprise.cdi-api,4.1.0,Apache License 2.0,pom.xml embutido no JAR,pkg:maven/jakarta.enterprise/jakarta.enterprise.cdi-api@4.1.0
+nucleo,maven,jakarta.enterprise:jakarta.enterprise.lang-model,4.1.0,Apache License 2.0,pom.xml embutido no JAR,pkg:maven/jakarta.enterprise/jakarta.enterprise.lang-model@4.1.0
+nucleo,maven,jakarta.inject:jakarta.inject-api,2.0.1,"The Apache Software License, Version 2.0",pom.xml embutido no JAR,pkg:maven/jakarta.inject/jakarta.inject-api@2.0.1
+nucleo,maven,jakarta.interceptor:jakarta.interceptor-api,2.2.0,EPL 2.0 / GPL2 w/ CPE,pom.xml embutido no JAR,pkg:maven/jakarta.interceptor/jakarta.interceptor-api@2.2.0
+nucleo,maven,jakarta.mail:jakarta.mail-api,2.1.5,EPL 2.0 / GPL2 w/ CPE / EDL 1.0,pom.xml embutido no JAR,pkg:maven/jakarta.mail/jakarta.mail-api@2.1.5
+nucleo,maven,jakarta.servlet:jakarta.servlet-api,6.1.0,EPL 2.0 / GPL2 w/ CPE,pom.xml embutido no JAR,pkg:maven/jakarta.servlet/jakarta.servlet-api@6.1.0
+nucleo,maven,jakarta.transaction:jakarta.transaction-api,2.0.1,EPL 2.0 / GPL2 w/ CPE,pom.xml embutido no JAR,pkg:maven/jakarta.transaction/jakarta.transaction-api@2.0.1
+nucleo,maven,jakarta.validation:jakarta.validation-api,3.1.1,Apache License 2.0,pom.xml embutido no JAR,pkg:maven/jakarta.validation/jakarta.validation-api@3.1.1
+nucleo,maven,jakarta.websocket:jakarta.websocket-api,2.2.0,https://www.eclipse.org/org/documents/epl-2.0/EPL-2.0.tx,pom.xml embutido no JAR,pkg:maven/jakarta.websocket/jakarta.websocket-api@2.2.0
+nucleo,maven,jakarta.websocket:jakarta.websocket-client-api,2.2.0,https://www.eclipse.org/org/documents/epl-2.0/EPL-2.0.tx,pom.xml embutido no JAR,pkg:maven/jakarta.websocket/jakarta.websocket-client-api@2.2.0
+nucleo,maven,jakarta.xml.bind:jakarta.xml.bind-api,4.0.5,http://www.eclipse.org/org/documents/edl-v10.php,pom.xml embutido no JAR,pkg:maven/jakarta.xml.bind/jakarta.xml.bind-api@4.0.5
+nucleo,maven,io.github.pixee:java-security-toolkit,1.2.3,MIT License,POM publicado (cache do Gradle do build),pkg:maven/io.github.pixee/java-security-toolkit@1.2.3
+nucleo,maven,com.fathzer:javaluator,3.0.6,"Apache License, Version 2.0 (herdada de parent-pom)",POM publicado (cache do Gradle do build),pkg:maven/com.fathzer/javaluator@3.0.6
+nucleo,maven,javax.activation:javax.activation-api,1.2.0,https://github.com/javaee/activation/blob/master/LICEN,pom.xml embutido no JAR,pkg:maven/javax.activation/javax.activation-api@1.2.0
+nucleo,maven,javax.xml.bind:jaxb-api,2.3.1,"https://oss.oracle.com/licenses/CDDL+GPL-1.1, https://",pom.xml embutido no JAR,pkg:maven/javax.xml.bind/jaxb-api@2.3.1
+nucleo,maven,com.sun.istack:istack-commons-runtime,4.1.2,http://www.eclipse.org/org/documents/edl-v10.php,pom.xml embutido no JAR,pkg:maven/com.sun.istack/istack-commons-runtime@4.1.2
+nucleo,maven,com.sun.istack:istack-commons-runtime,3.0.12,http://www.eclipse.org/org/documents/edl-v10.php,pom.xml embutido no JAR,pkg:maven/com.sun.istack/istack-commons-runtime@3.0.12
+nucleo,maven,org.apache.pdfbox:jbig2-imageio,3.0.5,Apache-2.0 (herdada de apache),POM publicado (cache do Gradle do build),pkg:maven/org.apache.pdfbox/jbig2-imageio@3.0.5
+nucleo,maven,org.jboss.logging:jboss-logging,3.6.3.Final,Apache License 2.0,pom.xml embutido no JAR,pkg:maven/org.jboss.logging/jboss-logging@3.6.3.Final
+nucleo,maven,org.eclipse.jetty:jetty-alpn-client,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-alpn-client@12.1.14
+nucleo,maven,org.eclipse.jetty:jetty-alpn-java-server,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-alpn-java-server@12.1.14
+nucleo,maven,org.eclipse.jetty:jetty-alpn-server,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-alpn-server@12.1.14
+nucleo,maven,org.eclipse.jetty:jetty-annotations,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-annotations@12.1.14
+nucleo,maven,org.eclipse.jetty:jetty-client,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-client@12.1.14
+nucleo,maven,org.eclipse.jetty.compression:jetty-compression-common,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.compression/jetty-compression-common@12.1.14
+nucleo,maven,org.eclipse.jetty.compression:jetty-compression-gzip,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.compression/jetty-compression-gzip@12.1.14
+nucleo,maven,org.eclipse.jetty.compression:jetty-compression-server,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.compression/jetty-compression-server@12.1.14
+nucleo,maven,org.eclipse.jetty.ee:jetty-ee-webapp,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.ee/jetty-ee-webapp@12.1.14
+nucleo,maven,org.eclipse.jetty.ee11:jetty-ee11-annotations,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.ee11/jetty-ee11-annotations@12.1.14
+nucleo,maven,org.eclipse.jetty.ee11:jetty-ee11-plus,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.ee11/jetty-ee11-plus@12.1.14
+nucleo,maven,org.eclipse.jetty.ee11:jetty-ee11-servlet,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.ee11/jetty-ee11-servlet@12.1.14
+nucleo,maven,org.eclipse.jetty.ee11:jetty-ee11-webapp,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.ee11/jetty-ee11-webapp@12.1.14
+nucleo,maven,org.eclipse.jetty.ee11.websocket:jetty-ee11-websocket-jakarta-client,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.ee11.websocket/jetty-ee11-websocket-jakarta-client@12.1.14
+nucleo,maven,org.eclipse.jetty.ee11.websocket:jetty-ee11-websocket-jakarta-common,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.ee11.websocket/jetty-ee11-websocket-jakarta-common@12.1.14
+nucleo,maven,org.eclipse.jetty.ee11.websocket:jetty-ee11-websocket-jakarta-server,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.ee11.websocket/jetty-ee11-websocket-jakarta-server@12.1.14
+nucleo,maven,org.eclipse.jetty.ee11.websocket:jetty-ee11-websocket-jetty-server,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.ee11.websocket/jetty-ee11-websocket-jetty-server@12.1.14
+nucleo,maven,org.eclipse.jetty.ee11.websocket:jetty-ee11-websocket-servlet,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.ee11.websocket/jetty-ee11-websocket-servlet@12.1.14
+nucleo,maven,org.eclipse.jetty:jetty-http,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-http@12.1.14
+nucleo,maven,org.eclipse.jetty.http2:jetty-http2-common,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.http2/jetty-http2-common@12.1.14
+nucleo,maven,org.eclipse.jetty.http2:jetty-http2-hpack,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.http2/jetty-http2-hpack@12.1.14
+nucleo,maven,org.eclipse.jetty.http2:jetty-http2-server,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.http2/jetty-http2-server@12.1.14
+nucleo,maven,org.eclipse.jetty:jetty-io,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-io@12.1.14
+nucleo,maven,org.eclipse.jetty:jetty-plus,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-plus@12.1.14
+nucleo,maven,org.eclipse.jetty:jetty-security,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-security@12.1.14
+nucleo,maven,org.eclipse.jetty:jetty-server,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-server@12.1.14
+nucleo,maven,org.eclipse.jetty:jetty-session,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-session@12.1.14
+nucleo,maven,org.eclipse.jetty:jetty-util,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-util@12.1.14
+nucleo,maven,org.eclipse.jetty.websocket:jetty-websocket-core-client,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.websocket/jetty-websocket-core-client@12.1.14
+nucleo,maven,org.eclipse.jetty.websocket:jetty-websocket-core-common,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.websocket/jetty-websocket-core-common@12.1.14
+nucleo,maven,org.eclipse.jetty.websocket:jetty-websocket-core-server,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.websocket/jetty-websocket-core-server@12.1.14
+nucleo,maven,org.eclipse.jetty.websocket:jetty-websocket-jetty-api,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.websocket/jetty-websocket-jetty-api@12.1.14
+nucleo,maven,org.eclipse.jetty.websocket:jetty-websocket-jetty-common,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.websocket/jetty-websocket-jetty-common@12.1.14
+nucleo,maven,org.eclipse.jetty.websocket:jetty-websocket-jetty-server,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty.websocket/jetty-websocket-jetty-server@12.1.14
+nucleo,maven,org.eclipse.jetty:jetty-xml,12.1.14,"https://www.eclipse.org/legal/epl-2.0/, https://www.apac",pom.xml embutido no JAR,pkg:maven/org.eclipse.jetty/jetty-xml@12.1.14
+nucleo,maven,com.sanctionco.jmail:jmail,2.2.2,MIT License,pom.xml embutido no JAR,pkg:maven/com.sanctionco.jmail/jmail@2.2.2
+nucleo,maven,com.stirling:jpdfium,1.3.3,MIT License,POM publicado (cache do Gradle do build),pkg:maven/com.stirling/jpdfium@1.3.3
+nucleo,maven,com.stirling:jpdfium-natives-linux-x64,1.3.3,MIT License (JPDFium bridge) AND the licenses of the bundled third-party libraries in licenses/NOTICE.txt,POM publicado (cache do Gradle do build),pkg:maven/com.stirling/jpdfium-natives-linux-x64@1.3.3
+nucleo,maven,com.stirling:jpdfium-natives-windows-x64,1.3.3,MIT License (JPDFium bridge) AND the licenses of the bundled third-party libraries in licenses/NOTICE.txt,POM publicado (cache do Gradle do build),pkg:maven/com.stirling/jpdfium-natives-windows-x64@1.3.3
+nucleo,maven,org.jsoup:jsoup,1.23.2,The MIT License,pom.xml embutido no JAR,pkg:maven/org.jsoup/jsoup@1.23.2
+nucleo,maven,jspecify,1.0.1,https://www.apache.org/licenses/LICENSE-2.0,pom.xml embutido no JAR,
+nucleo,maven,org.slf4j:jul-to-slf4j,2.0.20,https://opensource.org/license/mit,pom.xml embutido no JAR,pkg:maven/org.slf4j/jul-to-slf4j@2.0.20
+nucleo,maven,com.github.junrar:junrar,8.0.0,UnRar License,POM publicado (cache do Gradle do build),pkg:maven/com.github.junrar/junrar@8.0.0
+nucleo,maven,com.google.guava:listenablefuture,9999.0-empty-to-avoid-conflict-with-guava,"The Apache Software License, Version 2.0 (herdada de guava-parent)",POM publicado (cache do Gradle do build),pkg:maven/com.google.guava/listenablefuture@9999.0-empty-to-avoid-conflict-with-guava
+nucleo,maven,org.apache.logging.log4j:log4j-api,2.25.5,Apache-2.0,pom.xml embutido no JAR,pkg:maven/org.apache.logging.log4j/log4j-api@2.25.5
+nucleo,maven,org.apache.logging.log4j:log4j-to-slf4j,2.25.5,Apache-2.0,pom.xml embutido no JAR,pkg:maven/org.apache.logging.log4j/log4j-to-slf4j@2.25.5
+nucleo,maven,ch.qos.logback:logback-classic,1.6.5,"https://www.eclipse.org/legal/epl-v20.html, https://www.",pom.xml embutido no JAR,pkg:maven/ch.qos.logback/logback-classic@1.6.5
+nucleo,maven,ch.qos.logback:logback-core,1.6.5,"https://www.eclipse.org/legal/epl-v20.html, https://www.",pom.xml embutido no JAR,pkg:maven/ch.qos.logback/logback-core@1.6.5
+nucleo,maven,com.drewnoakes:metadata-extractor,2.21.0,"The Apache Software License, Version 2.0",pom.xml embutido no JAR,pkg:maven/com.drewnoakes/metadata-extractor@2.21.0
+nucleo,maven,org.verapdf:metadata-fixer,1.30.2,"GNU General Public License, version 3 (GPL-3.0) (herdada de verapdf-parent) / Mozilla Public License 2.0 (MPL-2.0) (herdada de verapdf-parent)",POM publicado (cache do Gradle do build),pkg:maven/org.verapdf/metadata-fixer@1.30.2
+nucleo,maven,io.micrometer:micrometer-commons,1.17.2,"The Apache Software License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/io.micrometer/micrometer-commons@1.17.2
+nucleo,maven,io.micrometer:micrometer-core,1.17.2,"The Apache Software License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/io.micrometer/micrometer-core@1.17.2
+nucleo,maven,io.micrometer:micrometer-jakarta9,1.17.2,"The Apache Software License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/io.micrometer/micrometer-jakarta9@1.17.2
+nucleo,maven,io.micrometer:micrometer-observation,1.17.2,"The Apache Software License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/io.micrometer/micrometer-observation@1.17.2
+nucleo,maven,com.opencsv:opencsv,5.12.0,Apache 2,pom.xml embutido no JAR,pkg:maven/com.opencsv/opencsv@5.12.0
+nucleo,maven,org.simplejavamail:outlook-message-parser,1.16.2,http://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.simplejavamail/outlook-message-parser@1.16.2
+nucleo,maven,org.simplejavamail:outlook-module,9.3.10,http://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.simplejavamail/outlook-module@9.3.10
+nucleo,maven,com.googlecode.owasp-java-html-sanitizer:owasp-java-html-sanitizer,20260924.2,"https://www.apache.org/licenses/LICENSE-2.0.txt, https",pom.xml embutido no JAR,pkg:maven/com.googlecode.owasp-java-html-sanitizer/owasp-java-html-sanitizer@20260924.2
+nucleo,maven,org.verapdf:parser,1.30.2,"GNU General Public License, version 3 (GPL-3.0) (herdada de verapdf-parent) / Mozilla Public License 2.0 (MPL-2.0) (herdada de verapdf-parent)",POM publicado (cache do Gradle do build),pkg:maven/org.verapdf/parser@1.30.2
+nucleo,maven,org.verapdf:pdf-model,1.30.2,"GNU General Public License, version 3 (GPL-3.0) (herdada de verapdf-parent) / Mozilla Public License 2.0 (MPL-2.0) (herdada de verapdf-parent)",POM publicado (cache do Gradle do build),pkg:maven/org.verapdf/pdf-model@1.30.2
+nucleo,maven,org.apache.pdfbox:pdfbox,3.0.8,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.apache.pdfbox/pdfbox@3.0.8
+nucleo,maven,org.apache.pdfbox:pdfbox-io,3.0.8,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.apache.pdfbox/pdfbox-io@3.0.8
+nucleo,maven,org.apache.poi:poi,5.5.1,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.apache.poi/poi@5.5.1
+nucleo,maven,org.apache.poi:poi-ooxml,5.5.1,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.apache.poi/poi-ooxml@5.5.1
+nucleo,maven,org.apache.poi:poi-ooxml-lite,5.5.1,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.apache.poi/poi-ooxml-lite@5.5.1
+nucleo,maven,org.apache.poi:poi-scratchpad,5.5.1,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.apache.poi/poi-scratchpad@5.5.1
+nucleo,maven,com.posthog.java:posthog,1.2.0,MIT License,pom.xml embutido no JAR,pkg:maven/com.posthog.java/posthog@1.2.0
+nucleo,maven,org.apache.pdfbox:preflight,3.0.8,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.apache.pdfbox/preflight@3.0.8
+nucleo,maven,org.mozilla:rhino,1.9.1,"Mozilla Public License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.mozilla/rhino@1.9.1
+nucleo,maven,com.github.bbottema:rtf-to-html,2.0.2,http://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/com.github.bbottema/rtf-to-html@2.0.2
+nucleo,maven,org.simplejavamail:simple-java-mail,9.3.10,http://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.simplejavamail/simple-java-mail@9.3.10
+nucleo,maven,org.slf4j:slf4j-api,2.0.20,https://opensource.org/license/mit,pom.xml embutido no JAR,pkg:maven/org.slf4j/slf4j-api@2.0.20
+nucleo,maven,org.yaml:snakeyaml,2.6,"Apache License, Version 2.0",pom.xml embutido no JAR,pkg:maven/org.yaml/snakeyaml@2.6
+nucleo,maven,org.snakeyaml:snakeyaml-engine,3.1.1,"Apache License, Version 2.0",pom.xml embutido no JAR,pkg:maven/org.snakeyaml/snakeyaml-engine@3.1.1
+nucleo,maven,org.springframework:spring-aop,7.0.10,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework/spring-aop@7.0.10
+nucleo,maven,org.springframework:spring-beans,7.0.10,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework/spring-beans@7.0.10
+nucleo,maven,org.springframework.boot:spring-boot,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot@4.1.2
+nucleo,maven,org.springframework.boot:spring-boot-actuator,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-actuator@4.1.2
+nucleo,maven,org.springframework.boot:spring-boot-actuator-autoconfigure,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-actuator-autoconfigure@4.1.2
+nucleo,maven,org.springframework.boot:spring-boot-autoconfigure,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-autoconfigure@4.1.2
+nucleo,maven,org.springframework.boot:spring-boot-health,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-health@4.1.2
+nucleo,maven,org.springframework.boot:spring-boot-http-converter,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-http-converter@4.1.2
+nucleo,maven,org.springframework.boot:spring-boot-jackson,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-jackson@4.1.2
+nucleo,maven,spring-boot-jarmode-tools,4.1.2,NOASSERTION,sem declaração de licença no JAR nem no POM publicado,
+nucleo,maven,org.springframework.boot:spring-boot-jetty,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-jetty@4.1.2
+nucleo,maven,org.springframework.boot:spring-boot-micrometer-metrics,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-micrometer-metrics@4.1.2
+nucleo,maven,org.springframework.boot:spring-boot-micrometer-observation,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-micrometer-observation@4.1.2
+nucleo,maven,org.springframework.boot:spring-boot-servlet,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-servlet@4.1.2
+nucleo,maven,org.springframework.boot:spring-boot-validation,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-validation@4.1.2
+nucleo,maven,org.springframework.boot:spring-boot-web-server,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-web-server@4.1.2
+nucleo,maven,org.springframework.boot:spring-boot-webmvc,4.1.2,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework.boot/spring-boot-webmvc@4.1.2
+nucleo,maven,org.springframework:spring-context,7.0.10,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework/spring-context@7.0.10
+nucleo,maven,org.springframework:spring-core,7.0.10,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework/spring-core@7.0.10
+nucleo,maven,org.springframework:spring-expression,7.0.10,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework/spring-expression@7.0.10
+nucleo,maven,org.springframework:spring-web,7.0.10,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework/spring-web@7.0.10
+nucleo,maven,org.springframework:spring-webmvc,7.0.10,"Apache License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.springframework/spring-webmvc@7.0.10
+nucleo,maven,org.springdoc:springdoc-openapi-starter-common,3.2.0,"The Apache License, Version 2.0 (herdada de springdoc-openapi)",POM publicado (cache do Gradle do build),pkg:maven/org.springdoc/springdoc-openapi-starter-common@3.2.0
+nucleo,maven,org.springdoc:springdoc-openapi-starter-webmvc-api,3.2.0,"The Apache License, Version 2.0 (herdada de springdoc-openapi)",POM publicado (cache do Gradle do build),pkg:maven/org.springdoc/springdoc-openapi-starter-webmvc-api@3.2.0
+nucleo,maven,org.springdoc:springdoc-openapi-starter-webmvc-ui,3.2.0,"The Apache License, Version 2.0 (herdada de springdoc-openapi)",POM publicado (cache do Gradle do build),pkg:maven/org.springdoc/springdoc-openapi-starter-webmvc-ui@3.2.0
+nucleo,maven,net.java.dev.stax-utils:stax-utils,20070216,BSD,POM publicado (cache do Gradle do build),pkg:maven/net.java.dev.stax-utils/stax-utils@20070216
+nucleo,maven,com.stirling:stirling-office-convert,0.6.1,MIT License,POM publicado (cache do Gradle do build),pkg:maven/com.stirling/stirling-office-convert@0.6.1
+nucleo,maven,com.stirling:stirling-office-convert-legacy,0.6.1,MIT License,POM publicado (cache do Gradle do build),pkg:maven/com.stirling/stirling-office-convert-legacy@0.6.1
+nucleo,maven,com.stirling:stirling-office-convert-optimize,0.6.1,MIT License,POM publicado (cache do Gradle do build),pkg:maven/com.stirling/stirling-office-convert-optimize@0.6.1
+nucleo,maven,com.stirling:stirling-office-convert-pdfa,0.6.1,MIT License,POM publicado (cache do Gradle do build),pkg:maven/com.stirling/stirling-office-convert-pdfa@0.6.1
+nucleo,maven,com.stirling:stirling-office-convert-topdf,0.6.1,MIT License,POM publicado (cache do Gradle do build),pkg:maven/com.stirling/stirling-office-convert-topdf@0.6.1
+nucleo,maven,io.swagger.core.v3:swagger-annotations-jakarta,2.2.55,"""Apache License 2.0"";link=""http://www.apache.org/licen",pom.xml embutido no JAR,pkg:maven/io.swagger.core.v3/swagger-annotations-jakarta@2.2.55
+nucleo,maven,io.swagger.core.v3:swagger-core-jakarta,2.2.55,"""Apache License 2.0"";link=""http://www.apache.org/licen",pom.xml embutido no JAR,pkg:maven/io.swagger.core.v3/swagger-core-jakarta@2.2.55
+nucleo,maven,io.swagger.core.v3:swagger-models-jakarta,2.2.55,"""Apache License 2.0"";link=""http://www.apache.org/licen",pom.xml embutido no JAR,pkg:maven/io.swagger.core.v3/swagger-models-jakarta@2.2.55
+nucleo,maven,org.webjars:swagger-ui,5.34.0,Apache-2.0,pom.xml embutido no JAR,pkg:maven/org.webjars/swagger-ui@5.34.0
+nucleo,maven,org.telegram:telegrambots,6.9.7.1,MIT License,pom.xml embutido no JAR,pkg:maven/org.telegram/telegrambots@6.9.7.1
+nucleo,maven,org.telegram:telegrambots-meta,6.9.7.1,MIT License,pom.xml embutido no JAR,pkg:maven/org.telegram/telegrambots-meta@6.9.7.1
+nucleo,maven,com.pivovarit:throwing-function,1.6.1,"The Apache License, Version 2.0",pom.xml embutido no JAR,pkg:maven/com.pivovarit/throwing-function@1.6.1
+nucleo,maven,tomcat-embed-el,11.0.27,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,
+nucleo,maven,org.verapdf:validation-model,1.30.2,"GNU General Public License, version 3 (GPL-3.0) (herdada de verapdf-parent) / Mozilla Public License 2.0 (MPL-2.0) (herdada de verapdf-parent)",POM publicado (cache do Gradle do build),pkg:maven/org.verapdf/validation-model@1.30.2
+nucleo,maven,org.verapdf:verapdf-xmp-core,1.30.2,BSD 3-Clause License,pom.xml embutido no JAR,pkg:maven/org.verapdf/verapdf-xmp-core@1.30.2
+nucleo,maven,org.webjars:webjars-locator-lite,1.1.5,MIT,pom.xml embutido no JAR,pkg:maven/org.webjars/webjars-locator-lite@1.1.5
+nucleo,maven,xml-apis:xml-apis,1.4.01,"The Apache Software License, Version 2.0 / The SAX License / The W3C License",POM publicado (cache do Gradle do build),pkg:maven/xml-apis/xml-apis@1.4.01
+nucleo,maven,xml-apis:xml-apis-ext,1.3.04,"The Apache Software License, Version 2.0 (herdada de apache)",POM publicado (cache do Gradle do build),pkg:maven/xml-apis/xml-apis-ext@1.3.04
+nucleo,maven,org.apache.xmlbeans:xmlbeans,5.3.0,"The Apache Software License, Version 2.0",POM publicado (cache do Gradle do build),pkg:maven/org.apache.xmlbeans/xmlbeans@5.3.0
+nucleo,maven,org.apache.xmlgraphics:xmlgraphics-commons,2.12,"The Apache Software License, Version 2.0",pom.xml embutido no JAR,pkg:maven/org.apache.xmlgraphics/xmlgraphics-commons@2.12
+nucleo,maven,xmlresolver,5.3.3-data,NOASSERTION,sem declaração de licença no JAR nem no POM publicado,
+nucleo,maven,org.xmlresolver:xmlresolver,5.3.3,Apache License version 2.0,POM publicado (cache do Gradle do build),pkg:maven/org.xmlresolver/xmlresolver@5.3.3
+nucleo,maven,org.apache.pdfbox:xmpbox,3.0.8,https://www.apache.org/licenses/LICENSE-2.0.txt,pom.xml embutido no JAR,pkg:maven/org.apache.pdfbox/xmpbox@3.0.8
+nucleo,maven,xmpcore,6.1.11,https://opensource.org/licenses/BSD-3-Clause,pom.xml embutido no JAR,
+nucleo,maven,xz,1.12,0BSD,pom.xml embutido no JAR,

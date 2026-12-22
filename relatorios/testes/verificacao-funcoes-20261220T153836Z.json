@@ -1,0 +1,83 @@
+{
+  "quando": "20261220T153836Z",
+  "url": "https://localhost:8443",
+  "etapas": [
+    {
+      "etapa": "exportar para Word (DOCX baixado como anexo)",
+      "ok": true
+    },
+    {
+      "etapa": "certificado de teste cadastrado (PKCS#12 selado)",
+      "ok": true,
+      "status": 201
+    },
+    {
+      "etapa": "assinatura digital conferida pelo validador do núcleo",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "alterar PDF assinado exige confirmação",
+      "ok": true,
+      "status": 409
+    },
+    {
+      "etapa": "assinatura visual na última página, conferida",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "duas imagens viram um PDF de 2 páginas",
+      "ok": true,
+      "status": 201,
+      "paginas": 2
+    },
+    {
+      "etapa": "automação tarja e numera (termo some do texto)",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "pasta monitorada dispara a automação no envio",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "lote de 3 arquivos concluído",
+      "ok": true,
+      "por_estado": {
+        "concluido": 3
+      }
+    },
+    {
+      "etapa": "comentário criado e lido",
+      "ok": true
+    },
+    {
+      "etapa": "painel de uso registra a conta de teste",
+      "ok": true,
+      "trabalhos": 8
+    },
+    {
+      "etapa": "métricas só para a administração, sem nomes",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "etapa": "interface servida é a desta versão do código",
+      "ok": true,
+      "diferentes": []
+    },
+    {
+      "etapa": "senha redefinida: sessão antiga cai e a nova senha é provisória",
+      "ok": true,
+      "sessao_antiga": 401,
+      "troca_exigida": true
+    }
+  ],
+  "resultado": "ok"
+}

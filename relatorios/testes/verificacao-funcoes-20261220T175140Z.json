@@ -1,0 +1,199 @@
+{
+  "quando": "20261220T175140Z",
+  "url": "https://localhost:8443",
+  "etapas": [
+    {
+      "etapa": "exportar para Word (DOCX baixado como anexo)",
+      "ok": true
+    },
+    {
+      "etapa": "certificado de teste cadastrado (PKCS#12 selado)",
+      "ok": true,
+      "status": 201
+    },
+    {
+      "etapa": "assinatura digital conferida pelo validador do núcleo",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "alterar PDF assinado exige confirmação",
+      "ok": true,
+      "status": 409
+    },
+    {
+      "etapa": "assinatura visual na última página, conferida",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "duas imagens viram um PDF de 2 páginas",
+      "ok": true,
+      "status": 201,
+      "paginas": 2
+    },
+    {
+      "etapa": "automação tarja e numera (termo some do texto)",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "pasta monitorada dispara a automação no envio",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "lote de 3 arquivos concluído",
+      "ok": true,
+      "por_estado": {
+        "concluido": 3
+      }
+    },
+    {
+      "etapa": "comentário criado e lido",
+      "ok": true
+    },
+    {
+      "etapa": "Word, Excel, PowerPoint e OpenDocument viram PDF com o texto",
+      "ok": true,
+      "formatos": {
+        "docx": true,
+        "xlsx": true,
+        "pptx": true,
+        "odt": true,
+        "ods": true,
+        "odp": true
+      }
+    },
+    {
+      "etapa": "formato antigo do Office recusado com explicação",
+      "ok": true,
+      "status": 422
+    },
+    {
+      "etapa": "recortar, margens, tamanho, N por folha, livreto, página única e pôster",
+      "ok": true,
+      "paginas": {
+        "recortar": 5,
+        "remover_margens": 5,
+        "redimensionar_paginas": 5,
+        "varias_por_folha": 2,
+        "livreto": 4,
+        "pagina_unica": 1,
+        "poster": 20
+      }
+    },
+    {
+      "etapa": "sobrepor timbre em todas as páginas",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "endireitar páginas (reconhecimento de orientação no núcleo)",
+      "ok": true,
+      "giros": [
+        0,
+        0
+      ],
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "criar campos de formulário",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "preencher formulário, com valores conferidos",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "editar campos (exclusão de um campo)",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "exportar os dados do formulário em CSV",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "anexar arquivo e baixar o mesmo conteúdo",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "criar portfólio com dois documentos",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "desfazer portfólio (os documentos continuam como anexos)",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "numeração Bates contínua em dois documentos, conferida",
+      "ok": true,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "lista em páginas traz todos os arquivos, sem repetir",
+      "ok": true,
+      "paginas": 6,
+      "vistos": 39,
+      "total": 39
+    },
+    {
+      "etapa": "busca por nome no servidor, sem diferenciar maiúsculas nem acentos",
+      "ok": true,
+      "totais": [
+        3,
+        3,
+        3
+      ]
+    },
+    {
+      "etapa": "registros dos contêineres sem nomes de arquivos, campos, anexos ou valores",
+      "ok": true,
+      "linhas": 384,
+      "servicos": []
+    },
+    {
+      "etapa": "painel de uso registra a conta de teste",
+      "ok": true,
+      "trabalhos": 25
+    },
+    {
+      "etapa": "métricas só para a administração, sem nomes",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "etapa": "interface servida é a desta versão do código",
+      "ok": true,
+      "diferentes": []
+    },
+    {
+      "etapa": "senha redefinida: sessão antiga cai e a nova senha é provisória",
+      "ok": true,
+      "sessao_antiga": 401,
+      "troca_exigida": true
+    }
+  ],
+  "resultado": "ok"
+}

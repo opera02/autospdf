@@ -1,0 +1,1415 @@
+"""Catálogo único de operações: a mesma definição serve à interface, à API, às automações e ao MCP.
+
+Cada operação declara componente, entradas aceitas, esquema de parâmetros (validado no servidor),
+permissão exigida, possibilidade de automação, tempo limite e o tratamento de falhas. Os
+campos do núcleo Stirling foram conferidos no OpenAPI do núcleo compilado (3.6.2, revisão
+504c5dc; cópia em build/openapi/nucleo-openapi.json).
+
+Parâmetros "sigilosos" (senhas, termos a tarjar) são cifrados na fila com a chave mestra e
+apagados do registro do trabalho ao final; nunca vão para auditoria nem para logs.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import uuid
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Any
+
+from . import acessibilidade, anexos, cabecalhos, divisao, formularios, imagens, oculto, paragrafos, revisao_ocr
+
+
+class ParametroInvalido(Exception):
+    def __init__(self, mensagem: str) -> None:
+        super().__init__(mensagem)
+        self.mensagem = mensagem
+
+
+@dataclass(frozen=True)
+class Param:
+    nome: str
+    rotulo: str
+    tipo: str  # texto | texto_longo | inteiro | numero | booleano | opcao | cor | multiplas | paginas | marcadores | regioes | plano_paginas | certificado | certificado_token | imagem | automacao
+    #       | campos_valores | campos_novos | campos_alteracoes | arquivos | anexos | nome_arquivo | leitura_ocr | correcoes_ocr
+    #       | leitura_paragrafos | edicoes_paragrafos
+    campo: str | None = None  # campo multipart do núcleo
+    padrao: Any = None
+    opcoes: tuple = ()
+    obrigatorio: bool = False
+    minimo: float | None = None
+    maximo: float | None = None
+    sigiloso: bool = False
+    ajuda: str = ""
+
+    def esquema(self) -> dict:
+        d: dict[str, Any] = {"nome": self.nome, "rotulo": self.rotulo, "tipo": self.tipo, "obrigatorio": self.obrigatorio}
+        if self.padrao is not None:
+            d["padrao"] = self.padrao
+        if self.opcoes:
+            d["opcoes"] = [{"valor": v, "rotulo": r} for v, r in self.opcoes]
+        if self.minimo is not None:
+            d["minimo"] = self.minimo
+        if self.maximo is not None:
+            d["maximo"] = self.maximo
+        if self.sigiloso:
+            d["sigiloso"] = True
+        if self.ajuda:
+            d["ajuda"] = self.ajuda
+        return d
+
+
+@dataclass(frozen=True)
+class Operacao:
+    id: str
+    nome: str
+    descricao: str
+    componente: str  # nucleo-stirling | pdfcraft | plataforma
+    endpoint: str | None
+    entradas_min: int = 1
+    entradas_max: int = 1
+    parametros: tuple[Param, ...] = ()
+    fixos: tuple[tuple[str, str], ...] = ()  # campos enviados sempre ao núcleo
+    saida: str = "pdf"  # pdf | verificacao | comparacao | relatorio | arquivo (derivado que não é PDF)
+    sufixo: str = ""
+    permissao: str = "operacoes:executar"
+    automatizavel: bool = True
+    altera_conteudo: bool = True
+    timeout_s: int = 300
+    tentativas: int = 2
+    grupo: str = "Organizar"
+    descartar_no_zip: tuple[str, ...] = ()  # sufixos de membros do ZIP do núcleo que não são o resultado principal
+    estado: str = "validado"  # estado do teste reproduzível; ver docs/paridade.csv
+    observacao: str = ""
+    verificar_apos: bool = False  # roda a verificação de tarjas (PdfCraft) sobre cada resultado
+    fixar_paginas: bool = False  # o núcleo redesenha as páginas: rotação, recorte e anotações entram no conteúdo antes
+    gera_varios: str = ""  # "sempre", ou o nome do parâmetro que faz a operação devolver vários arquivos
+    canais: tuple[str, ...] = ("web", "api", "mcp")  # canais que podem pedir a operação (assinatura: nunca pelo MCP/IA)
+
+    def esquema(self) -> dict:
+        return {
+            "id": self.id, "nome": self.nome, "descricao": self.descricao, "grupo": self.grupo,
+            "componente": self.componente, "entradas": {"minimo": self.entradas_min, "maximo": self.entradas_max, "formatos": ["application/pdf"]},
+            "parametros": [p.esquema() for p in self.parametros], "saida": self.saida,
+            "permissao": self.permissao, "automatizavel": self.automatizavel, "altera_conteudo": self.altera_conteudo,
+            "timeout_s": self.timeout_s, "falha": "repete uma vez em falha transitória; erro do arquivo não repete; temporários sempre removidos",
+            "estado": self.estado, "observacao": self.observacao, "verificar_apos": self.verificar_apos,
+            "gera_varios": self.gera_varios, "canais": list(self.canais),
+        }
+
+
+_PAGINAS = re.compile(r"^\s*(all|\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*)\s*$", re.I)
+
+P_CONFIRMA_ASSINATURA = Param(
+    "confirmar_alteracao_assinado", "Estou ciente de que a alteração invalida assinaturas digitais existentes", "booleano", padrao=False,
+    ajuda="Obrigatório quando alguma entrada parece assinada digitalmente. O original é preservado.",
+)
+P_DESTINO = Param("destino", "Onde salvar o resultado", "opcao", padrao="nova_versao",
+                  opcoes=(("nova_versao", "Nova versão do mesmo arquivo"), ("novo_documento", "Novo arquivo em Meus arquivos")))
+
+OPERACOES: dict[str, Operacao] = {}
+
+
+def _op(o: Operacao) -> None:
+    OPERACOES[o.id] = o
+
+
+_op(Operacao(
+    "unir", "Unir PDFs", "Une os arquivos na ordem escolhida, em um novo arquivo. Os originais não são alterados.",
+    "nucleo-stirling", "/api/v1/general/merge-pdfs", 2, 50,
+    (Param("nome_saida", "Nome do arquivo resultante", "texto", padrao="", maximo=200),
+     Param("marcadores", "Criar marcadores com o nome de cada arquivo", "booleano", padrao=False),
+     Param("remover_assinaturas", "Remover campos de assinatura digital", "booleano", padrao=False),
+     P_CONFIRMA_ASSINATURA),
+    sufixo="", grupo="Organizar",
+))
+_op(Operacao(
+    "verificar_tarjas", "Verificar tarjas", "Procura tarjas falsas (texto ainda extraível sob retângulo), marcações de remoção não aplicadas e texto oculto sob branco. Não altera o arquivo.",
+    "pdfcraft", None, 1, 1, (), saida="verificacao", altera_conteudo=False, timeout_s=60, grupo="Segurança",
+))
+_op(Operacao(
+    "comprimir", "Comprimir", "Reduz o tamanho do PDF.", "nucleo-stirling", "/api/v1/misc/compress-pdf", 1, 1,
+    (Param("nivel", "Nível de compressão (1 leve a 9 forte)", "inteiro", "optimizeLevel", 5, minimo=1, maximo=9),
+     Param("escala_cinza", "Converter para tons de cinza", "booleano", "grayscale", False), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("linearize", "false"), ("normalize", "false")), sufixo=" (comprimido)", grupo="Otimizar",
+))
+_op(Operacao(
+    "girar", "Girar páginas", "Gira todas as páginas no sentido horário.", "nucleo-stirling", "/api/v1/general/rotate-pdf", 1, 1,
+    (Param("angulo", "Ângulo", "opcao", "angle", "90", (("90", "90°"), ("180", "180°"), ("270", "270°"))), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (girado)",
+))
+_op(Operacao(
+    "remover_paginas", "Remover páginas", "Remove as páginas indicadas (ex.: 1,3-5).", "nucleo-stirling", "/api/v1/general/remove-pages", 1, 1,
+    (Param("paginas", "Páginas a remover", "paginas", "pageNumbers", obrigatorio=True), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (páginas removidas)",
+))
+_op(Operacao(
+    "reorganizar_paginas", "Extrair ou reordenar páginas", "Mantém só as páginas indicadas, na ordem indicada, ou aplica um modo pronto.",
+    "nucleo-stirling", "/api/v1/general/rearrange-pages", 1, 1,
+    (Param("paginas", "Páginas, na nova ordem (ex.: 3,1,2)", "paginas", "pageNumbers", "all"),
+     Param("modo", "Modo", "opcao", "customMode", "CUSTOM",
+           (("CUSTOM", "Usar a lista de páginas"), ("REVERSE_ORDER", "Inverter a ordem"), ("ODD_EVEN_SPLIT", "Ímpares e depois pares"),
+            ("REMOVE_FIRST", "Remover a primeira"), ("REMOVE_LAST", "Remover a última"), ("DUPLICATE", "Duplicar"))),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (reorganizado)",
+))
+_op(Operacao(
+    "numerar_paginas", "Numerar páginas", "Acrescenta números de página (inclui numeração tipo Bates com zeros à esquerda).",
+    "nucleo-stirling", "/api/v1/misc/add-page-numbers", 1, 1,
+    (Param("posicao", "Posição (1 a 9, grade 3×3; 8 = rodapé centralizado)", "inteiro", "position", 8, minimo=1, maximo=9),
+     Param("texto", "Texto ({n} = número, {total} = total)", "texto", "customText", "{n}", maximo=100),
+     Param("inicio", "Começar em", "inteiro", "startingNumber", 1, minimo=0, maximo=1_000_000),
+     Param("tamanho", "Tamanho da fonte", "numero", "fontSize", 12, minimo=4, maximo=72),
+     Param("zeros", "Dígitos com zeros à esquerda (0 = sem)", "inteiro", "zeroPad", 0, minimo=0, maximo=12),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("fontType", "helvetica"), ("customMargin", "medium")), sufixo=" (numerado)", grupo="Editar",
+))
+_op(Operacao(
+    "bates_varios", "Numeração Bates", "Numera as páginas de vários PDFs em sequência única, na ordem escolhida. Cada documento continua separado.",
+    "pdfcraft", None, 1, 50,
+    (Param("prefixo", "Prefixo", "texto", padrao="", maximo=40, ajuda="Exemplo: DOC-"),
+     Param("sufixo", "Sufixo", "texto", padrao="", maximo=40),
+     Param("digitos", "Quantidade de dígitos", "inteiro", padrao=6, minimo=1, maximo=12),
+     Param("inicio", "Começar em", "inteiro", padrao=1, minimo=1, maximo=999_999_999_999), P_CONFIRMA_ASSINATURA),
+    sufixo=" (Bates)", grupo="Editar", timeout_s=300,
+))
+_op(Operacao(
+    "cabecalho_rodape", "Cabeçalho e rodapé", "Escreve textos no alto e no pé das páginas, com número, total de páginas e data.", "pdfcraft", None, 1, 1,
+    (*(Param(nome, rotulo, "texto", padrao="", maximo=200) for nome, rotulo in (
+        ("cabecalho_esquerda", "Cabeçalho à esquerda"), ("cabecalho_centro", "Cabeçalho no centro"), ("cabecalho_direita", "Cabeçalho à direita"),
+        ("rodape_esquerda", "Rodapé à esquerda"), ("rodape_centro", "Rodapé no centro"), ("rodape_direita", "Rodapé à direita"))),
+     Param("paginas", "Páginas (vazio = todas)", "paginas"),
+     Param("inicio", "Começar a numeração em", "inteiro", minimo=1, maximo=1_000_000, ajuda="Vazio: {pagina} é o número real de cada página."),
+     Param("fonte", "Fonte", "opcao", padrao="Helvetica", opcoes=(("Helvetica", "Sem serifa (Helvetica)"), ("Times", "Com serifa (Times)"), ("Courier", "Máquina de escrever (Courier)"))),
+     Param("tamanho", "Tamanho da fonte", "numero", padrao=10, minimo=4, maximo=36), Param("cor", "Cor do texto", "cor", padrao="#000000"),
+     Param("encolher", "Encolher a página para abrir espaço", "booleano", padrao=False),
+     Param("substituir", "Substituir cabeçalhos e rodapés criados antes", "booleano", padrao=False), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (cabeçalho e rodapé)", grupo="Editar", timeout_s=300,
+    observacao="Nos textos, {pagina} vira o número da página, {total} a quantidade de páginas e {data} a data de hoje.",
+))
+_op(Operacao(
+    "marca_dagua", "Marca d'água", "Acrescenta marca d'água de texto em todas as páginas.", "nucleo-stirling", "/api/v1/security/add-watermark", 1, 1,
+    (Param("texto", "Texto da marca d'água", "texto", "watermarkText", obrigatorio=True, maximo=200),
+     Param("opacidade", "Opacidade (0 a 1)", "numero", "opacity", 0.3, minimo=0, maximo=1),
+     Param("rotacao", "Rotação (graus)", "numero", "rotation", 45, minimo=-360, maximo=360),
+     Param("tamanho", "Tamanho da fonte", "numero", "fontSize", 30, minimo=4, maximo=200),
+     Param("rasterizar", "Converter páginas em imagem (dificulta remover a marca; o texto deixa de ser selecionável)", "booleano", "convertPDFToImage", False),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("watermarkType", "text"), ("alphabet", "roman"), ("customColor", "#808080")), sufixo=" (marca d'água)", grupo="Segurança",
+))
+_op(Operacao(
+    "proteger_senha", "Proteger com senha", "Cifra o PDF (AES-256) e aplica restrições.", "nucleo-stirling", "/api/v1/security/add-password", 1, 1,
+    (Param("senha", "Senha para abrir", "texto", "password", sigiloso=True, maximo=200),
+     Param("senha_proprietario", "Senha de permissões", "texto", "ownerPassword", sigiloso=True, maximo=200),
+     Param("impedir_impressao", "Impedir impressão", "booleano", "preventPrinting", False),
+     Param("impedir_copia", "Impedir cópia de conteúdo", "booleano", "preventExtractContent", False),
+     Param("impedir_edicao", "Impedir alteração", "booleano", "preventModify", False),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("keyLength", "256"),), sufixo=" (protegido)", grupo="Segurança",
+))
+_op(Operacao(
+    "remover_senha", "Remover senha", "Remove a senha de um PDF cuja senha você conhece.", "nucleo-stirling", "/api/v1/security/remove-password", 1, 1,
+    (Param("senha", "Senha atual", "texto", "password", obrigatorio=True, sigiloso=True, maximo=200), P_DESTINO,
+     P_CONFIRMA_ASSINATURA),
+    sufixo=" (sem senha)", grupo="Segurança",
+))
+_op(Operacao(
+    "sanitizar", "Sanitizar", "Remove JavaScript, arquivos embutidos e, se pedido, metadados e links.", "nucleo-stirling", "/api/v1/security/sanitize-pdf", 1, 1,
+    (Param("remover_javascript", "Remover JavaScript", "booleano", "removeJavaScript", True),
+     Param("remover_anexos", "Remover arquivos embutidos", "booleano", "removeEmbeddedFiles", True),
+     Param("remover_metadados", "Remover metadados do documento", "booleano", "removeMetadata", False),
+     Param("remover_xmp", "Remover metadados XMP", "booleano", "removeXMPMetadata", False),
+     Param("remover_links", "Remover links", "booleano", "removeLinks", False),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("removeFonts", "false"),), sufixo=" (sanitizado)", grupo="Segurança",
+))
+_op(Operacao(
+    "achatar", "Achatar", "Achata campos de formulário (ou a página inteira, como imagem).", "nucleo-stirling", "/api/v1/misc/flatten", 1, 1,
+    (Param("somente_formularios", "Somente campos de formulário", "booleano", "flattenOnlyForms", True), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (achatado)", grupo="Editar",
+))
+_op(Operacao(
+    "reparar", "Reparar", "Tenta reconstruir um PDF danificado.", "nucleo-stirling", "/api/v1/misc/repair", 1, 1,
+    (P_DESTINO, P_CONFIRMA_ASSINATURA), sufixo=" (reparado)", grupo="Otimizar",
+))
+_op(Operacao(
+    "remover_em_branco", "Remover páginas em branco", "Detecta e remove páginas em branco.", "nucleo-stirling", "/api/v1/misc/remove-blanks", 1, 1,
+    (Param("limiar", "Limiar de pixel (0 a 255)", "inteiro", "threshold", 10, minimo=0, maximo=255),
+     Param("percentual_branco", "Percentual de branco para considerar vazia", "numero", "whitePercent", 99.9, minimo=50, maximo=100),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (sem páginas em branco)", grupo="Organizar", descartar_no_zip=("_blankPages.pdf",),
+))
+_op(Operacao(
+    "metadados", "Editar metadados", "Altera título, autor, assunto e palavras-chave, ou remove todos os metadados.", "nucleo-stirling", "/api/v1/misc/update-metadata", 1, 1,
+    (Param("titulo", "Título", "texto", "title", maximo=500), Param("autor", "Autor", "texto", "author", maximo=200),
+     Param("assunto", "Assunto", "texto", "subject", maximo=500), Param("palavras_chave", "Palavras-chave", "texto", "keywords", maximo=500),
+     Param("remover_todos", "Remover todos os metadados", "booleano", "deleteAll", False), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("keepOmitted", "true"),), sufixo=" (metadados)", grupo="Editar",
+))
+_op(Operacao(
+    "converter_pdfa", "Converter para PDF/A", "Gera versão de arquivamento PDF/A.", "nucleo-stirling", "/api/v1/convert/pdf/pdfa", 1, 1,
+    (Param("formato", "Formato", "opcao", "outputFormat", "pdfa-2b", (("pdfa-2b", "PDF/A-2b (recomendado)"), ("pdfa-1", "PDF/A-1b"), ("pdfa-3b", "PDF/A-3b"))),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (PDF-A)", grupo="Converter", timeout_s=600,
+))
+_op(Operacao(
+    "ocr", "Reconhecer texto (OCR)", "Torna pesquisável o texto de páginas digitalizadas (OCRmyPDF/Tesseract no núcleo).", "nucleo-stirling", "/api/v1/misc/ocr-pdf", 1, 1,
+    (Param("idiomas", "Idiomas", "multiplas", "languages", ["por"], (("por", "Português"), ("eng", "Inglês"))),
+     Param("modo", "Páginas com texto", "opcao", "ocrType", "skip-text",
+           (("skip-text", "Pular páginas que já têm texto"), ("force-ocr", "Refazer tudo (rasteriza)"), ("Normal", "Normal"))),
+     Param("endireitar", "Endireitar páginas tortas", "booleano", "deskew", False),
+     Param("girar_paginas", "Corrigir orientação", "booleano", "rotatePages", False),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("ocrRenderType", "hocr"), ("sidecar", "false")), sufixo=" (OCR)", grupo="Converter", timeout_s=900,
+))
+_op(Operacao(
+    "ler_ocr", "Revisar texto reconhecido (OCR)", "Lê as páginas digitalizadas e mostra a confiança de cada palavra, para você "
+    "conferir sobre a imagem, corrigir o que foi mal lido e só então gravar a camada de texto pesquisável.", "pdfcraft", None, 1, 1,
+    (Param("idioma", "Idioma do documento", "opcao", padrao="pt", opcoes=revisao_ocr.IDIOMAS),
+     Param("paginas", "Páginas (vazio = todas)", "paginas", ajuda=f"Até {revisao_ocr.MAX_PAGINAS} páginas por revisão.")),
+    saida="relatorio", altera_conteudo=False, automatizavel=False, tentativas=1, grupo="Converter", timeout_s=900, canais=("web", "api"),
+    observacao="Páginas que já têm texto ficam de fora. Nada é gravado nesta etapa: a camada de texto só entra no PDF quando "
+               "você aplica a revisão, e o original continua preservado.",
+))
+_op(Operacao(
+    "aplicar_revisao_ocr", "Aplicar revisão do OCR", "Grava no PDF a camada de texto pesquisável com as suas correções. A página "
+    "é lida de novo e a gravação só acontece se a nova leitura coincidir com a que você revisou.", "pdfcraft", None, 1, 1,
+    (Param("leitura", "Leitura revisada", "leitura_ocr", obrigatorio=True, ajuda="Número do trabalho “Revisar texto reconhecido” desta versão."),
+     Param("correcoes", "Correções", "correcoes_ocr", sigiloso=True,
+           ajuda="Lista de {pagina, palavra, texto}, com a posição da palavra na leitura (a partir de 1). Texto vazio remove a palavra."),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (OCR revisado)", automatizavel=False, tentativas=1, grupo="Converter", timeout_s=900, canais=("web", "api"),
+    observacao="A camada de texto fica invisível, atrás da imagem: a aparência das páginas não muda.",
+))
+_op(Operacao(
+    "tarjar_texto", "Tarjar texto", "Remove os termos indicados (um por linha) e cobre a área com tarja. Verifique o resultado com “Verificar tarjas”.",
+    "nucleo-stirling", "/api/v1/security/auto-redact", 1, 1,
+    (Param("termos", "Termos a tarjar (um por linha)", "texto_longo", "listOfText", obrigatorio=True, sigiloso=True, maximo=20_000),
+     Param("regex", "Interpretar como expressão regular", "booleano", "useRegex", False,
+           ajuda="Um padrão por linha, como \\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}. Repetições com limite, como \\d{1,20}; + e * só no fim do padrão."),
+     Param("palavra_inteira", "Somente palavra inteira", "booleano", "wholeWordSearch", False),
+     Param("rasterizar", "Converter páginas em imagem após tarjar", "booleano", "convertPDFToImage", False),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("redactColor", "#000000"), ("customPadding", "0")), sufixo=" (tarjado)", grupo="Segurança", verificar_apos=True,
+))
+
+
+_op(Operacao(
+    "dividir", "Dividir PDF", "Corta o PDF depois das páginas indicadas e cria um arquivo para cada parte. O original não muda.",
+    "nucleo-stirling", "/api/v1/general/split-pages", 1, 1,
+    (Param("paginas", "Cortar depois das páginas (ex.: 2,5)", "paginas", "pageNumbers", obrigatorio=True,
+           ajuda="Com 2,5 num PDF de 8 páginas: partes 1–2, 3–5 e 6–8."),
+     P_CONFIRMA_ASSINATURA),
+    grupo="Organizar", gera_varios="sempre",
+))
+_op(Operacao(
+    "dividir_tamanho", "Dividir por tamanho ou quantidade", "Corta o PDF em partes que cabem no limite de um sistema, ou em um número certo de páginas ou de partes.",
+    "nucleo-stirling", "/api/v1/general/split-pages", 1, 1,
+    (Param("criterio", "Dividir por", "opcao", padrao="tamanho",
+           opcoes=(("tamanho", "Tamanho máximo de cada parte, em MB"), ("paginas", "Número de páginas em cada parte"), ("partes", "Quantidade de partes"))),
+     Param("valor", "Valor (MB, páginas ou partes)", "numero", padrao=10, obrigatorio=True, minimo=0.1, maximo=100_000,
+           ajuda="1 MB conta como 1.000.000 de bytes, para caber também nos sistemas que fazem a conta mais rígida."),
+     P_CONFIRMA_ASSINATURA),
+    grupo="Organizar", gera_varios="sempre", timeout_s=600,
+    observacao="Uma página maior que o limite vira uma parte sozinha, e o resultado avisa. Para reduzi-la, use “Comprimir”.",
+))
+_op(Operacao(
+    "dividir_capitulos", "Dividir por capítulos", "Cria um arquivo para cada marcador do PDF, com o título dele no nome.",
+    "nucleo-stirling", "/api/v1/general/split-pages", 1, 1,
+    (Param("nivel", "Níveis de marcadores a considerar", "inteiro", padrao=1, minimo=1, maximo=8, ajuda="1 = só os principais; 2 inclui os que ficam dentro deles."),
+     P_CONFIRMA_ASSINATURA),
+    grupo="Organizar", gera_varios="sempre", timeout_s=600,
+    observacao="As páginas antes do primeiro marcador ficam no arquivo “Início”.",
+))
+_op(Operacao(
+    "dividir_qr", "Dividir por folha separadora", "Separa um lote digitalizado nas folhas com QR Code e retira essas folhas.",
+    "nucleo-stirling", "/api/v1/misc/auto-split-pdf", 1, 1,
+    (Param("frente_verso", "Digitalizado em frente e verso (retira também o verso da folha)", "booleano", "duplexMode", False), P_CONFIRMA_ASSINATURA),
+    grupo="Organizar", gera_varios="sempre", timeout_s=1200,
+))
+_op(Operacao(
+    "dividir_secoes", "Dividir páginas em seções", "Corta cada página em colunas e linhas: folhas abertas, duas páginas por folha, cartões.",
+    "nucleo-stirling", "/api/v1/general/split-pdf-by-sections", 1, 1,
+    (Param("colunas", "Colunas", "inteiro", padrao=2, minimo=1, maximo=10), Param("linhas", "Linhas", "inteiro", padrao=1, minimo=1, maximo=10),
+     Param("separar", "Salvar cada seção em um arquivo", "booleano", padrao=False),
+     Param("eliminar_fora", "Eliminar o que ficou fora de cada seção (converte em imagem)", "booleano", padrao=False,
+           ajuda="O texto deixa de ser selecionável; use o OCR depois, se precisar."), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("splitMode", "SPLIT_ALL"), ("merge", "true")), sufixo=" (seções)", grupo="Organizar", fixar_paginas=True, gera_varios="separar", timeout_s=600,
+    observacao="A ordem é de cima para baixo, coluna por coluna. O corte só esconde: cada seção ainda guarda a página inteira, a não ser que "
+               "você marque a opção de eliminar.",
+))
+_op(Operacao(
+    "organizar_paginas", "Organizar páginas", "Aplica a nova ordem, as rotações e as exclusões feitas no editor de páginas.",
+    "plataforma", None, 1, 1,
+    (Param("plano", "Páginas na nova ordem", "plano_paginas", obrigatorio=True,
+           ajuda="Lista de {pagina, rotacao}; páginas que não aparecem são removidas."),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (organizado)", grupo="Organizar",
+))
+_op(Operacao(
+    "editar_marcadores", "Editar marcadores", "Substitui os marcadores (sumário lateral) do PDF.",
+    "nucleo-stirling", "/api/v1/general/edit-table-of-contents", 1, 1,
+    (Param("marcadores", "Marcadores", "marcadores", "bookmarkData", obrigatorio=True), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("replaceExisting", "true"),), sufixo=" (marcadores)", grupo="Organizar",
+))
+_op(Operacao(
+    "tarjar_regioes", "Tarjar áreas", "Remove o conteúdo das áreas marcadas. As páginas do resultado viram imagem para que nada "
+    "fique sob a tarja; a verificação de tarjas roda em seguida.",
+    "nucleo-stirling", "/api/v1/security/redact", 1, 1,
+    (Param("regioes", "Áreas a tarjar", "regioes", obrigatorio=True,
+           ajuda="Desenhe as áreas sobre as páginas no visualizador."),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("convertPDFToImage", "true"), ("pageRedactionColor", "#000000")), sufixo=" (tarjado)", grupo="Segurança",
+    verificar_apos=True, timeout_s=600,
+))
+# ---- layout das páginas
+_LAYOUT = "Layout da página"
+_FOLHAS = (("A4", "A4"), ("A3", "A3"), ("A5", "A5"), ("Letter", "Carta"), ("Legal", "Ofício (Legal)"), ("Tabloid", "Tabloide"))
+_OBS_REDESENHO = ("As páginas são redesenhadas: campos preenchidos e carimbos são fixados no conteúdo, e os links deixam de funcionar. "
+                  "O original é preservado.")
+_op(Operacao(
+    "recortar", "Recortar", "Mantém só a área desenhada na página. A mesma área vale para todas as páginas escolhidas.",
+    "plataforma", None, 1, 1,
+    (Param("area", "Área a manter (desenhe na página)", "regioes", obrigatorio=True, maximo=1),
+     Param("paginas", "Páginas (ex.: 1,3-5; all = todas)", "paginas", padrao="all"),
+     Param("eliminar_fora", "Eliminar o que ficou fora (converte todas as páginas em imagem)", "booleano", padrao=False,
+           ajuda="O texto deixa de ser selecionável; use o OCR depois, se precisar."), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (recortado)", grupo=_LAYOUT, automatizavel=False, timeout_s=600,
+    observacao="O recorte só esconde: o que ficou fora continua no arquivo, a não ser que você marque a opção de eliminar. "
+               "Para trechos sigilosos, use “Tarjar áreas”.",
+))
+_op(Operacao(
+    "remover_margens", "Remover margens em branco", "Recorta cada página até o conteúdo.", "nucleo-stirling", "/api/v1/general/crop", 1, 1,
+    (Param("folga", "Margem a manter (mm)", "numero", padrao=5, minimo=0, maximo=100),
+     Param("paginas", "Páginas (ex.: 1,3-5; all = todas)", "paginas", padrao="all"), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("autoCrop", "true"),), sufixo=" (sem margens)", grupo=_LAYOUT,
+    observacao="Links, campos e rotação são preservados. Manchas de digitalização contam como conteúdo.",
+))
+_op(Operacao(
+    "redimensionar_paginas", "Mudar tamanho da página", "Põe todas as páginas no tamanho escolhido, sem distorcer o conteúdo.",
+    "nucleo-stirling", "/api/v1/general/scale-pages", 1, 1,
+    (Param("tamanho", "Tamanho", "opcao", "pageSize", "A4",
+           (("A4", "A4"), ("A3", "A3"), ("A5", "A5"), ("A6", "A6"), ("A2", "A2"), ("A1", "A1"), ("A0", "A0"), ("LETTER", "Carta"),
+            ("LEGAL", "Ofício (Legal)"), ("KEEP", "Manter o tamanho atual"), ("CUSTOM", "Personalizado"))),
+     Param("orientacao", "Orientação", "opcao", padrao="auto",
+           opcoes=(("auto", "Acompanhar cada página"), ("PORTRAIT", "Em pé"), ("LANDSCAPE", "Deitada"))),
+     Param("largura", "Largura (mm)", "numero", "customWidth", minimo=10, maximo=5000),
+     Param("altura", "Altura (mm)", "numero", "customHeight", minimo=10, maximo=5000),
+     Param("escala", "Tamanho do conteúdo (%)", "numero", padrao=100, minimo=10, maximo=200,
+           ajuda="Menos de 100% abre margem em volta, por exemplo para carimbos."), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (redimensionado)", grupo=_LAYOUT, observacao=_OBS_REDESENHO, fixar_paginas=True,
+))
+_op(Operacao(
+    "varias_por_folha", "Várias páginas por folha", "Junta 2, 4, 9 ou 16 páginas em cada folha A4.", "nucleo-stirling",
+    "/api/v1/general/multi-page-layout", 1, 1,
+    (Param("por_folha", "Páginas por folha", "opcao", "pagesPerSheet", "2", (("2", "2"), ("4", "4"), ("9", "9"), ("16", "16"))),
+     Param("orientacao", "Orientação da folha", "opcao", padrao="auto",
+           opcoes=(("auto", "Automática"), ("PORTRAIT", "Em pé"), ("LANDSCAPE", "Deitada"))),
+     Param("ordem", "Ordem", "opcao", "arrangement", "BY_ROWS", (("BY_ROWS", "Por linhas"), ("BY_COLUMNS", "Por colunas"))),
+     Param("borda", "Desenhar borda em cada página", "booleano", "addBorder", False),
+     Param("espaco", "Espaço entre as páginas (pontos)", "inteiro", "innerMargin", 0, minimo=0, maximo=72), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("mode", "DEFAULT"),), sufixo=" (várias por folha)", grupo=_LAYOUT, observacao=_OBS_REDESENHO, fixar_paginas=True,
+))
+_op(Operacao(
+    "livreto", "Livreto", "Reordena as páginas, duas por folha, para imprimir frente e verso, dobrar e grampear.", "nucleo-stirling",
+    "/api/v1/general/booklet-imposition", 1, 1,
+    (Param("lombada", "Lombada", "opcao", "spineLocation", "LEFT", (("LEFT", "À esquerda"), ("RIGHT", "À direita"))),
+     Param("virar_borda_curta", "A impressora vira a folha pela borda curta", "booleano", "flipOnShortEdge", False),
+     Param("borda", "Desenhar borda em cada página", "booleano", "addBorder", False),
+     Param("margem_dobra", "Margem na dobra (pontos)", "inteiro", "gutterSize", 0, minimo=0, maximo=144), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("pagesPerSheet", "2"), ("doubleSided", "true"), ("duplexPass", "BOTH")), sufixo=" (livreto)", grupo=_LAYOUT,
+    observacao=_OBS_REDESENHO, fixar_paginas=True,
+))
+_op(Operacao(
+    "pagina_unica", "Página única", "Emenda todas as páginas em uma só, contínua, para leitura na tela.", "nucleo-stirling",
+    "/api/v1/general/pdf-to-single-page", 1, 1, (P_DESTINO, P_CONFIRMA_ASSINATURA), sufixo=" (página única)", grupo=_LAYOUT,
+    observacao=_OBS_REDESENHO + " Limite: cerca de 17 páginas A4.", fixar_paginas=True,
+))
+_op(Operacao(
+    "poster", "Pôster", "Divide cada página em várias folhas, para imprimir em tamanho grande e montar.", "nucleo-stirling",
+    "/api/v1/general/split-for-poster-print", 1, 1,
+    (Param("folha", "Tamanho de cada folha", "opcao", "pageSize", "A4", _FOLHAS),
+     Param("colunas", "Colunas", "inteiro", "xFactor", 2, minimo=1, maximo=10), Param("linhas", "Linhas", "inteiro", "yFactor", 2, minimo=1, maximo=10),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (pôster)", grupo=_LAYOUT, observacao=_OBS_REDESENHO, fixar_paginas=True,
+))
+_op(Operacao(
+    "sobrepor", "Sobrepor PDF", "Aplica o segundo arquivo (papel timbrado, carimbo, modelo) sobre as páginas do primeiro, em um novo arquivo.",
+    "nucleo-stirling", "/api/v1/general/overlay-pdfs", 2, 2,
+    (Param("camada", "Posição", "opcao", padrao="fundo", opcoes=(("fundo", "Atrás do conteúdo"), ("frente", "Na frente do conteúdo"))),
+     Param("repetir", "Repetir em todas as páginas", "booleano", padrao=True), P_CONFIRMA_ASSINATURA),
+    fixos=(("overlayMode", "SequentialOverlay"),), sufixo=" (sobreposto)", grupo=_LAYOUT,
+    observacao="Páginas digitalizadas são opacas e cobrem o que fica atrás; nesse caso, escolha “Na frente do conteúdo”.",
+))
+_op(Operacao(
+    "endireitar_paginas", "Endireitar páginas", "Detecta páginas de lado ou de cabeça para baixo e as gira.", "nucleo-stirling",
+    "/api/v1/misc/auto-rotate-pdf", 1, 1, (P_DESTINO, P_CONFIRMA_ASSINATURA), sufixo=" (endireitado)", grupo="Organizar", timeout_s=600,
+))
+# ---- formulários
+_FORM = "Formulários"
+_op(Operacao(
+    "preencher_formulario", "Preencher formulário", "Preenche os campos do PDF e confere cada valor gravado.", "nucleo-stirling",
+    "/api/v1/form/fill", 1, 1,
+    (Param("valores", "Campos do formulário", "campos_valores", obrigatorio=True, sigiloso=True),
+     Param("achatar", "Fixar os valores na página (os campos deixam de ser editáveis)", "booleano", padrao=False), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (preenchido)", grupo=_FORM, automatizavel=False,
+))
+_op(Operacao(
+    "criar_campos", "Criar campos", "Acrescenta campos de preencher nas áreas desenhadas na página.", "nucleo-stirling", "/api/v1/form/add-fields", 1, 1,
+    (Param("campos", "Campos (desenhe na página)", "campos_novos", obrigatorio=True), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (formulário)", grupo=_FORM, automatizavel=False,
+))
+_op(Operacao(
+    "editar_campos", "Editar campos", "Renomeia, bloqueia, torna obrigatório ou exclui campos do formulário.", "nucleo-stirling",
+    "/api/v1/form/edit-fields", 1, 1,
+    (Param("alteracoes", "Alterações", "campos_alteracoes", obrigatorio=True), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (campos)", grupo=_FORM, automatizavel=False,
+))
+_op(Operacao(
+    "desbloquear_formulario", "Desbloquear formulário", "Libera para edição os campos marcados como somente leitura.", "nucleo-stirling",
+    "/api/v1/misc/unlock-pdf-forms", 1, 1, (P_DESTINO, P_CONFIRMA_ASSINATURA), sufixo=" (desbloqueado)", grupo=_FORM,
+))
+_op(Operacao(
+    "exportar_formulario", "Exportar respostas", "Salva os campos e os valores em uma planilha.", "nucleo-stirling", "/api/v1/form/extract-xlsx", 1, 1,
+    (Param("formato", "Formato", "opcao", padrao="xlsx", opcoes=(("xlsx", "Excel (XLSX)"), ("csv", "CSV"))),),
+    saida="arquivo", sufixo=" (respostas)", altera_conteudo=False, grupo=_FORM,
+))
+# ---- anexos e portfólio
+_ANEXOS = "Anexos"
+_op(Operacao(
+    "adicionar_anexos", "Anexar arquivos", "Guarda arquivos de qualquer tipo dentro do PDF, sem alterar as páginas.", "nucleo-stirling",
+    "/api/v1/misc/add-attachments", 1, 1,
+    (Param("arquivos", "Arquivos a anexar", "arquivos", obrigatorio=True, sigiloso=True, ajuda="Até 20 arquivos, somando 15 MB."),
+     P_DESTINO, P_CONFIRMA_ASSINATURA), sufixo=" (com anexos)", grupo=_ANEXOS, automatizavel=False,
+))
+_op(Operacao(
+    "renomear_anexo", "Renomear anexo", "Muda o nome de um arquivo anexado ao PDF.", "nucleo-stirling", "/api/v1/misc/rename-attachment", 1, 1,
+    (Param("anexo", "Anexo", "anexo", obrigatorio=True, minimo=1, maximo=1000, ajuda="Número do anexo na lista do PDF."),
+     Param("novo_nome", "Novo nome", "nome_arquivo", obrigatorio=True), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (anexos)", grupo=_ANEXOS, automatizavel=False,
+))
+_op(Operacao(
+    "excluir_anexos", "Excluir anexos", "Remove do PDF os arquivos anexados escolhidos.", "nucleo-stirling", "/api/v1/misc/delete-attachment", 1, 1,
+    (Param("anexos", "Anexos a excluir", "anexos", obrigatorio=True, ajuda="Números dos anexos na lista do PDF."),
+     P_DESTINO, P_CONFIRMA_ASSINATURA), sufixo=" (anexos)", grupo=_ANEXOS, automatizavel=False,
+))
+_op(Operacao(
+    "extrair_anexos", "Extrair anexos", "Baixa em um ZIP todos os arquivos anexados ao PDF.", "nucleo-stirling", "/api/v1/misc/extract-attachments",
+    1, 1, (), saida="arquivo", sufixo=" (anexos)", altera_conteudo=False, grupo=_ANEXOS,
+))
+_op(Operacao(
+    "criar_portfolio", "Criar portfólio", "Reúne vários PDFs em um só arquivo, com capa, sem alterar nenhum deles.", "nucleo-stirling",
+    "/api/v1/misc/create-portfolio", 1, 50, (Param("titulo", "Título da capa", "texto", padrao="Portfólio", maximo=100),),
+    sufixo=" (portfólio)", altera_conteudo=False, grupo=_ANEXOS,
+))
+_op(Operacao(
+    "achatar_portfolio", "Desfazer portfólio", "Transforma o portfólio em PDF comum; os documentos continuam como anexos.", "nucleo-stirling",
+    "/api/v1/misc/flatten-portfolio", 1, 1, (P_DESTINO, P_CONFIRMA_ASSINATURA), sufixo=" (PDF comum)", grupo=_ANEXOS, automatizavel=False,
+))
+_op(Operacao(
+    "comparar", "Comparar PDFs", "Compara o texto de dois PDFs página a página e mostra o que foi removido e acrescentado.",
+    "plataforma", None, 2, 2, (), saida="comparacao", altera_conteudo=False, grupo="Revisão",
+))
+_op(Operacao(
+    "validar_assinaturas", "Validar assinaturas", "Lista as assinaturas digitais do PDF e confere integridade e certificado. "
+    "Não substitui a validação jurídica (ICP-Brasil).",
+    "nucleo-stirling", "/api/v1/security/validate-signature", 1, 1, (), saida="relatorio", altera_conteudo=False,
+    grupo="Assinatura",
+))
+
+# ------------------------------------------------------------------------------ imagem e cor (PDF-30)
+AVISO_RASTER = ("O resultado é só imagem: o texto deixa de ser selecionável e pesquisável e o arquivo fica maior. "
+                "O original é preservado.")
+POSICOES_GRADE = (("superior_esquerdo", "Superior esquerdo"), ("superior_centro", "Superior, ao centro"),
+                  ("superior_direito", "Superior direito"), ("meio_esquerdo", "Meio, à esquerda"), ("centro", "Centro"),
+                  ("meio_direito", "Meio, à direita"), ("inferior_esquerdo", "Inferior esquerdo"),
+                  ("inferior_centro", "Inferior, ao centro"), ("inferior_direito", "Inferior direito"))
+GRADE = {v: i for i, (v, _) in enumerate(POSICOES_GRADE, 1)}  # grade 3 × 3 do núcleo: 1 = superior esquerdo, 9 = inferior direito
+_MARGENS = (("small", "Pequena"), ("medium", "Média"), ("large", "Grande"), ("x-large", "Extra grande"))
+_AJUDA_IMAGEM = "PNG ou JPEG, até 512 KB e 2000 × 2000 pixels. A imagem não fica guardada depois do trabalho."
+
+_op(Operacao(
+    "remover_imagens", "Remover imagens", "Tira as imagens das páginas e mantém o texto e os desenhos.",
+    "nucleo-stirling", "/api/v1/general/remove-image-pdf", 1, 1, (P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (sem imagens)", grupo="Editar",
+    observacao="Em páginas digitalizadas, a página inteira é uma imagem e fica em branco; a conferência aponta quais.",
+))
+_op(Operacao(
+    "extrair_imagens", "Extrair imagens", "Salva as imagens do PDF num arquivo ZIP, uma por arquivo, com a página no nome.",
+    "nucleo-stirling", "/api/v1/misc/extract-images", 1, 1,
+    (Param("formato", "Formato das imagens", "opcao", "format", "png", (("png", "PNG (sem perda)"), ("jpeg", "JPEG (menor)"))),),
+    saida="arquivo", altera_conteudo=False, sufixo=" (imagens)", grupo="Converter",
+    observacao="Imagens repetidas saem uma vez só. Imagens dentro de desenhos agrupados não são extraídas.",
+))
+_op(Operacao(
+    "separar_fotos", "Separar fotos digitalizadas", "Encontra fotos, recibos ou documentos digitalizados juntos numa mesma "
+    "página e salva cada um como uma imagem, já endireitada.",
+    "nucleo-stirling", "/api/v1/misc/extract-image-scans", 1, 1,
+    (Param("area_minima", "Área mínima de cada foto (pixels, a 300 dpi)", "inteiro", "minArea", 10000, minimo=1000, maximo=10_000_000,
+           ajuda="Aumente para ignorar manchas e pedaços pequenos."),
+     Param("tolerancia", "Tolerância do fundo", "inteiro", "tolerance", 30, minimo=1, maximo=255,
+           ajuda="Quanto a cor do fundo pode variar sem ser tomada por parte de uma foto.")),
+    saida="arquivo", altera_conteudo=False, sufixo=" (fotos)", grupo="Converter", timeout_s=600,
+))
+_op(Operacao(
+    "adicionar_imagem", "Adicionar imagem", "Coloca uma imagem (logotipo, selo, carimbo digitalizado) nas páginas escolhidas, "
+    "no tamanho que você definir.",
+    "nucleo-stirling", "/api/v1/misc/add-stamp", 1, 1,
+    (Param("imagem", "Imagem", "imagem", None, obrigatorio=True, sigiloso=True, ajuda=_AJUDA_IMAGEM),
+     Param("paginas", "Páginas", "paginas", None, "all"),
+     Param("posicao", "Posição", "opcao", None, "inferior_direito", POSICOES_GRADE + (("personalizada", "Coordenadas abaixo"),)),
+     Param("x", "Distância da borda esquerda (pt)", "numero", None, minimo=0, maximo=20_000,
+           ajuda="Usada com a posição “Coordenadas abaixo”; 72 pt = 2,54 cm."),
+     Param("y", "Distância da borda inferior (pt)", "numero", None, minimo=0, maximo=20_000),
+     Param("altura", "Altura da imagem (pt)", "numero", None, 72, minimo=5, maximo=2000, ajuda="A largura acompanha a proporção da imagem."),
+     Param("opacidade", "Opacidade (0 a 1)", "numero", "opacity", 1, minimo=0.05, maximo=1),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("stampType", "image"), ("rotation", "0"), ("customMargin", "medium")), sufixo=" (com imagem)", grupo="Editar",
+))
+_op(Operacao(
+    "carimbo_texto", "Carimbo de texto", "Escreve um texto (recebido, protocolo, cópia, confidencial) nas páginas escolhidas.",
+    "nucleo-stirling", "/api/v1/misc/add-stamp", 1, 1,
+    (Param("texto", "Texto do carimbo", "texto_longo", "stampText", obrigatorio=True, maximo=300,
+           ajuda="Cada linha vira uma linha do carimbo. O texto sai exatamente como escrito."),
+     Param("paginas", "Páginas", "paginas", None, "all"),
+     Param("posicao", "Posição", "opcao", "position", "3", tuple((str(i), r) for i, (_, r) in enumerate(POSICOES_GRADE, 1))),
+     Param("tamanho", "Tamanho da fonte", "numero", "fontSize", 24, minimo=4, maximo=200),
+     Param("cor", "Cor", "cor", "customColor", "#b00000"),
+     Param("opacidade", "Opacidade (0 a 1)", "numero", "opacity", 0.8, minimo=0.05, maximo=1),
+     Param("rotacao", "Rotação (graus)", "numero", "rotation", 0, minimo=-360, maximo=360),
+     Param("margem", "Distância da borda", "opcao", "customMargin", "medium", _MARGENS),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("stampType", "text"), ("alphabet", "roman")), sufixo=" (carimbo)", grupo="Editar",
+))
+_op(Operacao(
+    "marca_dagua_imagem", "Marca d'água com imagem", "Repete uma imagem (logotipo, “minuta”) em todas as páginas, como marca d'água.",
+    "nucleo-stirling", "/api/v1/security/add-watermark", 1, 1,
+    (Param("imagem", "Imagem", "imagem", None, obrigatorio=True, sigiloso=True, ajuda=_AJUDA_IMAGEM),
+     Param("altura", "Altura de cada repetição (pt)", "numero", "fontSize", 60, minimo=5, maximo=1000),
+     Param("espacamento", "Espaço entre as repetições (pt)", "numero", None, 50, minimo=0, maximo=1000),
+     Param("opacidade", "Opacidade (0 a 1)", "numero", "opacity", 0.3, minimo=0.02, maximo=1),
+     Param("rotacao", "Rotação (graus)", "numero", "rotation", 45, minimo=-360, maximo=360),
+     Param("rasterizar", "Converter páginas em imagem (dificulta remover a marca; o texto deixa de ser selecionável)", "booleano",
+           "convertPDFToImage", False),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("watermarkType", "image"),), sufixo=" (marca d'água)", grupo="Segurança",
+))
+_op(Operacao(
+    "cores", "Substituir e inverter cores", "Troca as cores do texto e do fundo (alto contraste ou cores escolhidas) ou inverte "
+    "todas as cores das páginas.",
+    "nucleo-stirling", "/api/v1/misc/replace-invert-pdf", 1, 1,
+    (Param("modo", "O que fazer", "opcao", None, "alto_contraste",
+           (("alto_contraste", "Alto contraste"), ("personalizado", "Cores escolhidas para o texto e o fundo"),
+            ("inverter_tudo", "Inverter todas as cores (a página vira imagem)"))),
+     Param("combinacao", "Combinação de alto contraste", "opcao", None, "branco_no_preto",
+           (("branco_no_preto", "Texto branco no fundo preto"), ("preto_no_branco", "Texto preto no fundo branco"),
+            ("amarelo_no_preto", "Texto amarelo no fundo preto"), ("verde_no_preto", "Texto verde no fundo preto"))),
+     Param("cor_texto", "Cor do texto", "cor", "textColor", "#000000", ajuda="Usada no modo “Cores escolhidas”."),
+     Param("cor_fundo", "Cor do fundo", "cor", "backGroundColor", "#ffffff", ajuda="Usada no modo “Cores escolhidas”."),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (cores)", grupo="Editar",
+    observacao="“Inverter todas as cores” transforma cada página em imagem: o texto deixa de ser selecionável e pesquisável. "
+               "Nos outros modos o texto continua pesquisável.",
+))
+_op(Operacao(
+    "efeito_digitalizacao", "Efeito de digitalização", "Dá ao PDF a aparência de documento passado no scanner (leve inclinação, "
+    "ruído e tons de cinza).",
+    "nucleo-stirling", "/api/v1/misc/scanner-effect", 1, 1,
+    (Param("qualidade", "Qualidade", "opcao", None, "alta", (("alta", "Alta"), ("media", "Média"), ("baixa", "Baixa"))),
+     Param("rotacao", "Inclinação", "opcao", None, "leve", (("nenhuma", "Nenhuma"), ("leve", "Leve"), ("moderada", "Moderada"),
+                                                           ("forte", "Forte"))),
+     Param("cores", "Cores", "opcao", None, "cinza", (("cinza", "Tons de cinza"), ("colorido", "Colorido"))),
+     Param("amarelado", "Papel amarelado", "booleano", "yellowish", False),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (digitalizado)", grupo="Editar", timeout_s=600, observacao=AVISO_RASTER,
+))
+
+# ------------------------------------------------------------------------------ inspeção (PDF-31)
+_op(Operacao(
+    "informacoes_pdf", "Propriedades do PDF", "Mostra metadados, permissões, proteção, campos, anexos, scripts, camadas, "
+    "fontes e o tamanho de cada página.",
+    "nucleo-stirling", "/api/v1/security/get-info-on-pdf", 1, 1, (), saida="relatorio", altera_conteudo=False, grupo="Revisão",
+))
+_op(Operacao(
+    "verificar_pdfa", "Verificar PDF/A", "Confere se o PDF segue o padrão de arquivamento PDF/A que declara e lista as falhas.",
+    "nucleo-stirling", "/api/v1/security/verify-pdf", 1, 1, (), saida="relatorio", altera_conteudo=False, grupo="Revisão",
+    timeout_s=300, observacao="Conformidade técnica de formato; não garante a aceitação por um tribunal específico.",
+))
+_op(Operacao(
+    "javascript_pdf", "Mostrar JavaScript", "Lista os scripts guardados no PDF (ao abrir, em links, campos e páginas) e mostra "
+    "o código de cada um.",
+    "nucleo-stirling", "/api/v1/misc/show-javascript", 1, 1, (), saida="relatorio", altera_conteudo=False, grupo="Segurança",
+    observacao="O código é mostrado como texto e nunca é executado.",
+))
+_op(Operacao(
+    "informacao_oculta", "Procurar informação oculta", "Conta o que fica escondido no PDF (metadados, anexos, comentários, texto "
+    "invisível, camadas ocultas, scripts, dados de outros programas) e lista as versões anteriores guardadas dentro do arquivo.",
+    "pdfcraft", None, 1, 1, (), saida="relatorio", altera_conteudo=False, grupo="Segurança", timeout_s=300,
+    observacao="Só contagens: nada do conteúdo escondido aparece no relatório.",
+))
+_op(Operacao(
+    "remover_informacao_oculta", "Remover informação oculta", "Apaga as categorias escolhidas e regrava o arquivo inteiro, sem as "
+    "versões anteriores guardadas dentro dele.", "pdfcraft", None, 1, 1,
+    (Param("categorias", "O que remover", "multiplas", padrao=list(oculto.PADRAO_REMOVER), opcoes=oculto.CATEGORIAS,
+           ajuda="O texto invisível inclui a camada de texto do OCR: removê-lo tira a pesquisa de páginas digitalizadas."),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (sem informação oculta)", grupo="Segurança", timeout_s=300,
+    observacao="As versões anteriores guardadas dentro do arquivo também somem. O original continua preservado no AutosPDF.",
+))
+_op(Operacao(
+    "recuperar_revisao", "Recuperar versão anterior do arquivo", "Extrai uma das versões salvas dentro do próprio PDF (cada "
+    "atualização incremental é uma), como ela era na época, para um arquivo novo.", "pdfcraft", None, 1, 1,
+    (Param("revisao", "Número da versão", "inteiro", obrigatorio=True, minimo=1, maximo=10_000,
+           ajuda="1 é a mais antiga. “Procurar informação oculta” mostra quantas há."),
+     Param("destino", "Onde salvar o resultado", "opcao", padrao="novo_documento", opcoes=(("novo_documento", "Novo arquivo em Meus arquivos"),))),
+    sufixo=" (versão anterior)", altera_conteudo=False, grupo="Revisão", timeout_s=300,
+    observacao="O resultado é o começo exato do arquivo atual, até o fim daquela versão; nada é refeito.",
+))
+_op(Operacao(
+    "verificar_acessibilidade", "Verificar acessibilidade", "Confere 32 regras de acessibilidade (estrutura, idioma, título, texto "
+    "alternativo, tabelas, listas, formulários) e mostra o que foi reprovado e onde.", "pdfcraft", None, 1, 1, (),
+    saida="relatorio", altera_conteudo=False, grupo="Revisão", timeout_s=300,
+    observacao="Verificação automática: algumas regras só uma pessoa confere. Não declara conformidade com PDF/UA.",
+))
+_op(Operacao(
+    "corrigir_acessibilidade", "Corrigir acessibilidade", "Aplica as correções automáticas: título mostrado na janela, idioma "
+    "principal, ordem de tabulação e, em PDF só com texto, a marcação de títulos e parágrafos.", "pdfcraft", None, 1, 1,
+    (Param("titulo", "Título do documento", "texto", obrigatorio=True, maximo=500),
+     Param("idioma", "Idioma principal", "opcao", padrao="pt-BR", opcoes=acessibilidade.IDIOMAS),
+     Param("ordem_tabulacao", "Tabulação na ordem da estrutura", "booleano", padrao=True),
+     Param("marcar_texto", "Marcar títulos e parágrafos (só PDF só com texto e ainda sem marcação)", "booleano", padrao=True),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (acessível)", grupo="Revisão", timeout_s=300,
+    observacao="A marcação automática é recusada em PDF com imagens, desenhos, anotações ou formulários; as outras correções "
+               "seguem. Confira depois com “Verificar acessibilidade”.",
+))
+_op(Operacao(
+    "incorporar_fontes", "Incorporar fontes", "Inclui no arquivo as fontes que faltam, para o texto aparecer igual em qualquer "
+    "computador.",
+    "nucleo-stirling", "/api/v1/misc/embed-fonts", 1, 1, (P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (fontes incorporadas)", grupo="Otimizar",
+    observacao="Usa fontes equivalentes instaladas no servidor quando a original não está disponível; a aparência pode mudar levemente.",
+))
+_op(Operacao(
+    "remover_assinatura_digital", "Remover assinatura digital", "Tira as assinaturas digitais do PDF e mantém o conteúdo das páginas.",
+    "nucleo-stirling", "/api/v1/security/remove-cert-sign", 1, 1,
+    (P_DESTINO, Param("confirmar_alteracao_assinado", "Confirmo a remoção da assinatura digital", "booleano", padrao=False,
+                      ajuda="O resultado deixa de ser assinado. O original assinado é preservado.")),
+    sufixo=" (sem assinatura)", grupo="Assinatura", canais=("web", "api"),  # a confirmação tem de vir de uma pessoa, não de um agente
+    observacao="O resultado deixa de ter assinatura digital e de comprovar quem assinou. Um carimbo visível da assinatura, se "
+               "houver, continua desenhado na página, sem valor de assinatura. O original assinado é preservado como versão anterior.",
+))
+_op(Operacao(
+    "carimbo_tempo", "Carimbo de tempo", "Acrescenta um carimbo de tempo RFC 3161 da autoridade configurada pela administração: "
+    "mostra que o arquivo existia exatamente assim naquele momento.",
+    "nucleo-stirling", "/api/v1/security/timestamp-pdf", 1, 1, (P_DESTINO,),
+    sufixo=" (com carimbo de tempo)", grupo="Assinatura", altera_conteudo=False, timeout_s=120,
+    observacao="O carimbo vai no fim do arquivo: o conteúdo e as assinaturas anteriores ficam intactos (o original é conferido "
+               "byte a byte dentro do resultado). Só o resumo (hash) do arquivo vai para a autoridade, nunca o documento. "
+               "Qualquer alteração posterior invalida o carimbo, então use-o por último. Não é validação jurídica nem ICP-Brasil.",
+))
+_op(Operacao(
+    "renomear_pelo_titulo", "Renomear pelo título", "Dá ao documento o nome do título encontrado no texto da primeira página.",
+    "nucleo-stirling", "/api/v1/misc/auto-rename", 1, 1, (), saida="relatorio", altera_conteudo=False, grupo="Organizar",
+    observacao="Só quem é dono do documento pode renomeá-lo. O conteúdo e as versões não mudam; o nome anterior fica no "
+               "resultado para desfazer.",
+))
+_op(Operacao(
+    "gravar_comentarios", "Gravar comentários no PDF", "Grava os comentários feitos aqui na plataforma como notas dentro do PDF, "
+    "com o nome de quem comentou.",
+    "nucleo-stirling", "/api/v1/misc/add-comments", 1, 1,
+    (Param("incluir_resolvidos", "Incluir comentários resolvidos", "booleano", padrao=False), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (com comentários)", grupo="Revisão",
+    observacao="As notas passam a fazer parte do arquivo: quem receber o PDF poderá lê-las.",
+))
+_op(Operacao(
+    "anotar", "Anotar e destacar", "Destaca, sublinha ou risca um trecho em todas as páginas em que ele aparece, ou acrescenta "
+    "caixa de texto, retângulo ou nota nas áreas desenhadas no visualizador. As anotações ficam por cima da página e o texto não muda.",
+    "pdfcraft", None, 1, 1,
+    (Param("tipo", "Anotação", "opcao", padrao="destacar", obrigatorio=True, opcoes=(
+        ("destacar", "Destacar trecho"), ("sublinhar", "Sublinhar trecho"), ("riscar", "Riscar trecho"),
+        ("caixa_texto", "Caixa de texto (nas áreas desenhadas)"), ("retangulo", "Retângulo (nas áreas desenhadas)"),
+        ("nota", "Nota (no canto das áreas desenhadas)"))),
+     Param("procurar", "Trecho a destacar, sublinhar ou riscar", "texto", padrao="", maximo=200, sigiloso=True,
+           ajuda="Marca todas as ocorrências, sem diferenciar maiúsculas."),
+     Param("paginas", "Páginas do trecho (vazio = todas)", "paginas"),
+     Param("areas", "Áreas da caixa de texto, do retângulo ou da nota", "regioes", maximo=50,
+           ajuda="Para caixa de texto, retângulo ou nota: abra o Visualizador e arraste o mouse sobre a página para marcar cada área."),
+     Param("texto", "Texto da anotação", "texto_longo", padrao="", maximo=2000, sigiloso=True,
+           ajuda="Aparece dentro da caixa de texto; nas demais anotações, como comentário ao passar o mouse."),
+     Param("cor", "Cor", "cor", padrao="#FFD400",
+           ajuda="Nas marcas de texto, a cor da marca; na caixa de texto, o fundo (as letras ficam em preto); no retângulo, a linha; "
+                 "na nota, o ícone."), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (anotado)", grupo="Revisão", timeout_s=300,
+    observacao="As anotações levam o seu nome como autor e passam a fazer parte do arquivo: quem receber o PDF poderá lê-las.",
+))
+_op(Operacao(
+    "substituir_texto", "Substituir texto", "Troca um trecho do texto do PDF por outro, mantendo fonte, tamanho e cor do parágrafo. "
+    "Serve para corrigir erros de digitação sem refazer o documento.",
+    "pdfcraft", None, 1, 1,
+    (Param("procurar", "Procurar", "texto", obrigatorio=True, maximo=200, sigiloso=True),
+     Param("substituir", "Substituir por", "texto", padrao="", maximo=500, sigiloso=True, ajuda="Vazio apaga o trecho."),
+     Param("paginas", "Páginas (vazio = todas)", "paginas"),
+     Param("maiusculas", "Diferenciar maiúsculas e minúsculas", "booleano", padrao=False),
+     Param("palavras_inteiras", "Somente palavra inteira", "booleano", padrao=True), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (editado)", grupo="Revisão", timeout_s=300,
+    observacao="Ocorrências em texto digitalizado (OCR), campos de formulário ou que atravessam parágrafos não são trocadas; o "
+               "resultado informa quantas ficaram e por quê. Um texto maior pode avançar sobre o que vem abaixo: confira no visualizador.",
+))
+_op(Operacao(
+    "ler_paragrafos", "Editar texto do PDF", "Mostra a página com os parágrafos marcados: clique num deles para mudar o texto, a "
+    "fonte, o tamanho, a cor, o alinhamento ou a posição, e aplique quando terminar.", "pdfcraft", None, 1, 1,
+    (Param("paginas", "Páginas (vazio = todas)", "paginas", ajuda=f"Até {paragrafos.MAX_PAGINAS} páginas por edição."),),
+    saida="relatorio", altera_conteudo=False, automatizavel=False, tentativas=1, grupo="Editar", timeout_s=300, canais=("web", "api"),
+    observacao="Nada é gravado nesta etapa: o PDF só muda quando você aplica as alterações, e o original continua preservado. "
+               "Texto de páginas digitalizadas precisa de OCR antes.",
+))
+_op(Operacao(
+    "editar_paragrafos", "Aplicar edição de texto", "Grava no PDF as alterações feitas nos parágrafos. A página é lida de novo e a "
+    "gravação só acontece se a nova leitura coincidir com a que você editou.", "pdfcraft", None, 1, 1,
+    (Param("leitura", "Leitura dos parágrafos", "leitura_paragrafos", obrigatorio=True,
+           ajuda="Número do trabalho “Editar texto do PDF” desta versão."),
+     Param("edicoes", "Alterações", "edicoes_paragrafos", obrigatorio=True, sigiloso=True,
+           ajuda="Lista de {pagina, paragrafo, ...} com só o que muda: texto (vazio apaga), fonte (helvetica, times, courier), negrito, "
+                 "italico, sublinhado, tamanho, cor (#RRGGBB), alinhamento (esquerda, centro, direita, justificado), dx e dy (pontos, "
+                 "dy para baixo) e largura (pontos)."),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (editado)", automatizavel=False, tentativas=1, grupo="Editar", timeout_s=300, canais=("web", "api"),
+    observacao="O texto editado é redesenhado com Helvetica, Times ou Courier; um texto maior pode avançar sobre o que vem abaixo, e "
+               "o resultado avisa as páginas onde isso aconteceu.",
+))
+
+# ------------------------------------------------------------------------------ exportações (resultado não é PDF)
+_op(Operacao(
+    "pdf_para_imagens", "PDF para imagens", "Exporta as páginas como imagens (um arquivo por página, num ZIP).",
+    "nucleo-stirling", "/api/v1/convert/pdf/img", 1, 1,
+    (Param("paginas", "Páginas (vazio = todas)", "paginas", "pageNumbers"),
+     Param("formato_imagem", "Formato", "opcao", "imageFormat", "png", (("png", "PNG"), ("jpg", "JPEG"))),
+     Param("dpi", "Resolução (DPI)", "inteiro", "dpi", 150, minimo=50, maximo=300),
+     Param("cores", "Cores", "opcao", "colorType", "color",
+           (("color", "Colorido"), ("greyscale", "Tons de cinza"), ("blackwhite", "Preto e branco")))),
+    fixos=(("singleOrMultiple", "multiple"), ("includeAnnotations", "true")),
+    saida="arquivo", sufixo=" (imagens)", altera_conteudo=False, grupo="Converter", timeout_s=600,
+))
+_op(Operacao(
+    "pdf_para_word", "PDF para Word", "Gera um documento editável (DOCX ou ODT) a partir do PDF. O layout pode mudar.",
+    "nucleo-stirling", "/api/v1/convert/pdf/word", 1, 1,
+    (Param("formato", "Formato", "opcao", "outputFormat", "docx", (("docx", "Word (DOCX)"), ("odt", "OpenDocument (ODT)"))),),
+    saida="arquivo", altera_conteudo=False, grupo="Converter", timeout_s=600,
+))
+_op(Operacao(
+    "pdf_para_texto", "PDF para texto", "Extrai o texto do PDF em texto simples ou RTF.",
+    "nucleo-stirling", "/api/v1/convert/pdf/text", 1, 1,
+    (Param("formato", "Formato", "opcao", "outputFormat", "txt", (("txt", "Texto (TXT)"), ("rtf", "RTF"))),),
+    saida="arquivo", altera_conteudo=False, grupo="Converter",
+))
+_op(Operacao(
+    "pdf_para_markdown", "PDF para Markdown", "Extrai o texto com títulos e listas em Markdown.",
+    "nucleo-stirling", "/api/v1/convert/pdf/markdown", 1, 1, (),
+    saida="arquivo", altera_conteudo=False, grupo="Converter",
+))
+_op(Operacao(
+    "pdf_para_powerpoint", "PDF para PowerPoint", "Gera uma apresentação editável, com um slide por página. O layout pode mudar.",
+    "nucleo-stirling", "/api/v1/convert/pdf/presentation", 1, 1, (), fixos=(("outputFormat", "pptx"),),
+    saida="arquivo", altera_conteudo=False, grupo="Converter", timeout_s=600,
+))
+_TABELAS = (Param("paginas", "Páginas (vazio = todas)", "paginas", "pageNumbers"),
+            Param("deteccao", "Reconhecer tabelas", "opcao", "tableDetection", "BALANCED",
+                  (("BALANCED", "Equilibrado"), ("STRICT", "Só as evidentes"), ("LENIENT", "Incluir as duvidosas"))))
+_op(Operacao(
+    "pdf_para_excel", "PDF para Excel", "Leva as tabelas do PDF para uma planilha, uma aba por tabela.",
+    "nucleo-stirling", "/api/v1/convert/pdf/csv", 1, 1, _TABELAS,
+    saida="arquivo", altera_conteudo=False, grupo="Converter", timeout_s=600,
+    observacao="Valores como 1.234,56 e R$ 10,00 viram números. Códigos, CPF e números de processo ficam como texto.",
+))
+_op(Operacao(
+    "pdf_para_csv", "PDF para CSV", "Leva as tabelas do PDF para arquivos CSV separados por ponto e vírgula.",
+    "nucleo-stirling", "/api/v1/convert/pdf/csv", 1, 1, _TABELAS,
+    saida="arquivo", altera_conteudo=False, grupo="Converter", timeout_s=600,
+    observacao="Com mais de uma tabela, o resultado é um ZIP com um arquivo para cada.",
+))
+_op(Operacao(
+    "pdf_para_html", "PDF para HTML", "Gera uma página da web em um único arquivo, com as imagens dentro.",
+    "nucleo-stirling", "/api/v1/convert/pdf/html", 1, 1, (),
+    saida="arquivo", altera_conteudo=False, grupo="Converter", timeout_s=600,
+))
+_op(Operacao(
+    "pdf_para_xml", "PDF para XML", "Gera um XML no formato aberto do LibreOffice (OpenDocument), com texto, estilos e imagens.",
+    "nucleo-stirling", "/api/v1/convert/pdf/xml", 1, 1, (),
+    saida="arquivo", altera_conteudo=False, grupo="Converter", timeout_s=600,
+))
+_op(Operacao(
+    "pdf_para_epub", "PDF para EPUB", "Gera um livro digital, que ajusta o texto ao tamanho da tela.",
+    "nucleo-stirling", "/api/v1/convert/pdf/epub", 1, 1, (), fixos=(("outputFormat", "EPUB"),),
+    saida="arquivo", altera_conteudo=False, grupo="Converter", timeout_s=600,
+    observacao="O livro sai sem os cabeçalhos e rodapés que se repetem nas páginas, como o número do processo no alto de cada folha.",
+))
+_op(Operacao(
+    "pdf_para_cbz", "PDF para CBZ", "Gera um arquivo de leitor de quadrinhos, com uma imagem por página.",
+    "nucleo-stirling", "/api/v1/convert/pdf/cbz", 1, 1, (Param("dpi", "Resolução (DPI)", "inteiro", "dpi", 150, minimo=50, maximo=300),),
+    saida="arquivo", altera_conteudo=False, grupo="Converter", timeout_s=600,
+))
+
+# ------------------------------------------------------------------------------ assinatura digital (etapa 2)
+AVISO_ASSINATURA = ("Assinatura digital com o certificado cadastrado pelo usuário. A plataforma confere a integridade técnica, "
+                    "mas não afirma validade jurídica nem conformidade com a ICP-Brasil.")
+_op(Operacao(
+    "assinar_certificado", "Assinar com certificado", "Assina o PDF digitalmente com o seu certificado (PKCS#12). "
+    "A senha do certificado é pedida a cada assinatura e não fica guardada.",
+    "nucleo-stirling", "/api/v1/security/cert-sign", 1, 1,
+    (Param("certificado", "Certificado", "certificado", obrigatorio=True),
+     Param("senha_certificado", "Senha do certificado", "texto", "password", obrigatorio=True, sigiloso=True, maximo=200),
+     Param("motivo", "Motivo", "texto", "reason", "", maximo=200),
+     Param("local", "Local", "texto", "location", "", maximo=200),
+     Param("visivel", "Mostrar carimbo da assinatura na página", "booleano", "showSignature", True),
+     Param("pagina", "Página do carimbo (0 = última)", "inteiro", None, 0, minimo=0, maximo=100_000),
+     Param("posicao", "Posição do carimbo", "opcao", None, "inferior_direito",
+           (("inferior_direito", "Inferior direito"), ("inferior_esquerdo", "Inferior esquerdo"),
+            ("superior_direito", "Superior direito"), ("superior_esquerdo", "Superior esquerdo"))),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("certType", "PKCS12"), ("showLogo", "false"), ("showWatermark", "false"), ("stampGraphic", "NAME"),
+           ("timeZone", "America/Sao_Paulo"), ("signedByLabel", "Assinado digitalmente por {name}"), ("dateLabel", "Data:"),
+           ("reasonLabel", "Motivo:"), ("locationLabel", "Local:")),
+    sufixo=" (assinado)", grupo="Assinatura", automatizavel=False, tentativas=1, canais=("web", "api"),
+    observacao=AVISO_ASSINATURA,
+))
+
+AVISO_TOKEN = ("Assinatura digital com o certificado do token ligado ao servidor, em nome do titular do certificado. A chave "
+               "não sai do token; a plataforma confere a integridade técnica, mas não afirma validade jurídica nem "
+               "conformidade com a ICP-Brasil.")
+_op(Operacao(
+    "assinar_token", "Assinar com o token do servidor", "Assina o PDF com o certificado A3 do token ligado ao servidor. "
+    "Só o titular do certificado e as pessoas que ele autorizou podem usar; o PIN fica no servidor e não é pedido.",
+    "plataforma", None, 1, 1,
+    (Param("certificado_token", "Certificado do token", "certificado_token", obrigatorio=True),
+     Param("motivo", "Motivo", "texto", None, "", maximo=200),
+     Param("local", "Local", "texto", None, "", maximo=200),
+     Param("visivel", "Mostrar carimbo da assinatura na página", "booleano", None, True),
+     Param("pagina", "Página do carimbo (0 = última)", "inteiro", None, 0, minimo=0, maximo=100_000),
+     Param("posicao", "Posição do carimbo", "opcao", None, "inferior_direito",
+           (("inferior_direito", "Inferior direito"), ("inferior_esquerdo", "Inferior esquerdo"),
+            ("superior_direito", "Superior direito"), ("superior_esquerdo", "Superior esquerdo"))),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    sufixo=" (assinado)", grupo="Assinatura", automatizavel=False, tentativas=1, canais=("web",), timeout_s=180,
+    observacao=AVISO_TOKEN,
+))
+
+
+AVISO_ASSINATURA_VISUAL = ("Assinatura visual: só a imagem é colocada na página. Ela não identifica o signatário nem protege o "
+                           "documento contra alterações; para isso, use a assinatura com certificado.")
+_op(Operacao(
+    "assinatura_visual", "Assinatura visual (imagem)", "Coloca a imagem da sua rubrica ou assinatura (desenhada ou enviada) "
+    "na página escolhida. Não é assinatura digital.",
+    "nucleo-stirling", "/api/v1/misc/add-stamp", 1, 1,
+    (Param("imagem", "Imagem da assinatura (PNG ou JPEG)", "imagem", None, obrigatorio=True, sigiloso=True,
+           ajuda="Até 512 KB e 2000 × 2000 pixels. A imagem não fica guardada depois do trabalho."),
+     Param("pagina", "Página (0 = última)", "inteiro", None, 0, minimo=0, maximo=100_000),
+     Param("posicao", "Posição", "opcao", None, "inferior_direito",
+           (("inferior_direito", "Inferior direito"), ("inferior_esquerdo", "Inferior esquerdo"),
+            ("superior_direito", "Superior direito"), ("superior_esquerdo", "Superior esquerdo"),
+            ("personalizada", "Coordenadas abaixo"))),
+     Param("x", "Distância da borda esquerda (pt)", "numero", None, minimo=0, maximo=20_000,
+           ajuda="Usada com a posição “Coordenadas abaixo”; 72 pt = 2,54 cm."),
+     Param("y", "Distância da borda inferior (pt)", "numero", None, minimo=0, maximo=20_000),
+     Param("altura", "Altura da imagem (pt)", "numero", None, 50, minimo=10, maximo=400,
+           ajuda="A largura acompanha a proporção da imagem."),
+     P_DESTINO, P_CONFIRMA_ASSINATURA),
+    fixos=(("stampType", "image"), ("opacity", "1"), ("rotation", "0")),
+    sufixo=" (assinatura visual)", grupo="Assinatura", automatizavel=False, tentativas=1, canais=("web", "api"),
+    observacao=AVISO_ASSINATURA_VISUAL,
+))
+
+
+_op(Operacao(
+    "executar_automacao", "Executar automação", "Aplica, em sequência, os passos de uma automação salva por você "
+    "(ex.: OCR → comprimir → numerar páginas). O resultado de cada passo é a entrada do seguinte.",
+    "plataforma", None, 1, 1,
+    (Param("automacao", "Automação", "automacao", obrigatorio=True), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    grupo="Automação", automatizavel=False, timeout_s=1800,
+))
+# Interna: só a rota do assistente (POST /api/v1/ia/propostas/{id}/executar) cria este trabalho, depois da confirmação
+# da pessoa. Sem canais: ninguém a pede pela rota genérica de operações nem pelo MCP, e ela não aparece no catálogo.
+_op(Operacao(
+    "executar_proposta_ia", "Executar proposta do assistente", "Aplica os passos que o assistente de IA propôs e que você "
+    "confirmou, em sequência; o resultado de cada passo é a entrada do seguinte.",
+    "plataforma", None, 1, 1,
+    (Param("proposta", "Proposta do assistente", "proposta_ia", obrigatorio=True), P_DESTINO, P_CONFIRMA_ASSINATURA),
+    grupo="Automação", automatizavel=False, timeout_s=1800, canais=(),
+))
+
+
+# ------------------------------------------------------------------------------ expressões regulares da tarja
+# O núcleo avalia o padrão por retrocesso e sem prazo. Aqui só passa um subconjunto cujo pior caso dá para calcular antes: o
+# limite é o de passos por caractere de texto, somados todos os padrões do pedido.
+MAX_PADRAO = 500            # caracteres por padrão
+MAX_TERMO = 4096            # caracteres por termo de tarja, com ou sem expressão regular
+MAX_REPETICAO = 1000        # maior número aceito em {n,m}
+MAX_NIVEIS_PADRAO = 10      # parênteses dentro de parênteses
+MAX_PASSOS_PADROES = 30_000
+_ESPACOS = frozenset(" \t\n\r\f\v\x85\xa0\u2003\u2028\u3000")
+_AMOSTRA = "".join(sorted({*map(chr, range(0x250)), *_ESPACOS}))
+_PALAVRA = frozenset(re.findall(r"\w", _AMOSTRA, re.A))
+_QUANTIFICADOR = re.compile(r"[*+?]|\{([0-9]{1,6})(,([0-9]{1,6})?)?\}")
+_OLHAR = re.compile(r"\?(?:=|!|<=|<!)")
+
+
+class _PadraoRecusado(Exception):
+    pass
+
+
+@lru_cache(maxsize=2048)
+def _aceitos(fonte: str) -> frozenset:
+    """Caracteres da amostra que o átomo aceita, sem diferenciar maiúsculas, como o núcleo."""
+    return frozenset(re.findall(fonte, _AMOSTRA, re.I | re.A))
+
+
+@dataclass
+class _No:
+    tipo: str                   # atomo | marca (^ $ \b \B) | olhar | grupo
+    fonte: str = ""
+    literal: str = ""           # o caractere, quando o átomo é um só
+    filhos: list = field(default_factory=list)  # alternativas, cada uma uma lista de nós
+    minimo: int = 1
+    maximo: int | None = 1      # None = sem limite
+
+    @property
+    def fixo(self) -> bool:
+        return self.tipo in ("marca", "olhar") or (self.minimo == self.maximo and all(n.fixo for seq in self.filhos for n in seq) and len(self.filhos) < 2)
+
+    def aceita(self, c: str) -> bool:
+        return c in _aceitos(self.fonte)
+
+
+class _LeitorPadrao:
+    def __init__(self, texto: str) -> None:
+        self.t, self.i = texto, 0
+
+    def ler(self) -> list[list[_No]]:
+        arvore = self._alternativas(0)
+        if self.i < len(self.t):
+            raise _PadraoRecusado("há um “)” sem o “(” correspondente")
+        return arvore
+
+    def _alternativas(self, nivel: int) -> list[list[_No]]:
+        if nivel > MAX_NIVEIS_PADRAO:
+            raise _PadraoRecusado("há parênteses demais, um dentro do outro")
+        saida: list[list[_No]] = [[]]
+        while self.i < len(self.t) and self.t[self.i] != ")":
+            if self.t[self.i] == "|":
+                self.i += 1
+                saida.append([])
+            else:
+                saida[-1].append(self._repetido(self._no(nivel)))
+        return saida
+
+    def _no(self, nivel: int) -> _No:
+        c = self.t[self.i]
+        self.i += 1
+        if c == "(":
+            tipo = "grupo"
+            if m := _OLHAR.match(self.t, self.i):
+                tipo = "olhar"
+                self.i = m.end()
+            elif self.t.startswith("?:", self.i):
+                self.i += 2
+            elif self.t.startswith("?", self.i):
+                raise _PadraoRecusado("este tipo de grupo “(?…)” não é aceito; use parênteses simples")
+            inicio = self.i
+            no = _No(tipo, filhos=self._alternativas(nivel + 1), fonte=m.group() + self.t[inicio:self.i] if m else "")
+            if self.i >= len(self.t):
+                raise _PadraoRecusado("falta fechar um parêntese")
+            self.i += 1
+            if tipo == "olhar" and not all(n.fixo for seq in no.filhos for n in seq):
+                raise _PadraoRecusado("a condição “(?=…)”, “(?!…)”, “(?<=…)” ou “(?<!…)” não aceita repetição variável")
+            return no
+        if c == "[":
+            return _No("atomo", self._classe())
+        if c == "\\":
+            e = self.t[self.i:self.i + 1]
+            self.i += 1
+            if e in tuple("bB"):
+                return _No("marca", "\\" + e)
+            if e in tuple("dDwWsStnr"):
+                return _No("atomo", "\\" + e)
+            if not e or e.isalnum():
+                raise _PadraoRecusado("depois da barra invertida, use só d, D, w, W, s, S, b, B, t, n, r ou um sinal (como \\.)")
+            return _No("atomo", re.escape(e), e)
+        if c in "^$":
+            return _No("marca", c)
+        if c in "*+?{":
+            raise _PadraoRecusado(f"o sinal “{c}” está sem nada para repetir antes dele (para procurar o próprio sinal, escreva \\{c})")
+        return _No("atomo", "." if c == "." else re.escape(c), "" if c == "." else c)
+
+    def _classe(self) -> str:
+        inicio = self.i - 1
+        if self.t.startswith("^", self.i):
+            self.i += 1
+        primeiro = self.i
+        while self.t[self.i:self.i + 1] != "]" or self.i == primeiro:
+            c = self.t[self.i:self.i + 1]
+            e = self.t[self.i + 1:self.i + 2]
+            if not c:
+                raise _PadraoRecusado("falta fechar um colchete")
+            if c in "[]" or (c == e and c in "&-|~"):
+                raise _PadraoRecusado("dentro dos colchetes, escreva \\[ e \\] para esses sinais e não repita &, -, | ou ~")
+            if c == "\\" and (not e or (e.isalnum() and e not in "dDwWsStnr")):
+                raise _PadraoRecusado("dentro dos colchetes, depois da barra invertida, use só d, D, w, W, s, S, t, n, r ou um sinal")
+            self.i += 2 if c == "\\" else 1
+        self.i += 1
+        try:
+            re.compile(self.t[inicio:self.i])
+        except re.error:
+            raise _PadraoRecusado("há um intervalo inválido entre colchetes") from None
+        return self.t[inicio:self.i]
+
+    def _repetido(self, no: _No) -> _No:
+        m = _QUANTIFICADOR.match(self.t, self.i)
+        if not m:
+            return no
+        if no.tipo in ("marca", "olhar"):
+            raise _PadraoRecusado("há uma repetição sobre uma condição, que não tem o que repetir")
+        self.i = m.end()
+        if m.group() in ("*", "+", "?"):
+            no.minimo, no.maximo = {"*": (0, None), "+": (1, None), "?": (0, 1)}[m.group()]
+        else:
+            no.minimo = int(m.group(1))
+            no.maximo = (int(m.group(3)) if m.group(3) else None) if m.group(2) else no.minimo
+        if max(no.minimo, no.maximo or 0) > MAX_REPETICAO or (no.maximo is not None and no.maximo < no.minimo):
+            raise _PadraoRecusado(f"a repetição entre chaves precisa ir do menor para o maior número, até {MAX_REPETICAO}")
+        if self.t.startswith("?", self.i):  # versão que prefere o menor trecho
+            self.i += 1
+        if self.t[self.i:self.i + 1] in tuple("*+?{"):
+            raise _PadraoRecusado("há duas repetições seguidas")
+        if no.filhos and no.maximo != 1 and (len(no.filhos) > 1 or not all(n.fixo for n in no.filhos[0])):
+            raise _PadraoRecusado("um grupo repetido não pode ter dentro dele alternativas (|) nem outra repetição variável")
+        return no
+
+
+def _antes_de(no: _No, antes: frozenset) -> frozenset:
+    """O que se sabe do ponto logo depois do nó: o caractere anterior não é espaço, não é letra nem número, ou há ali um limite."""
+    if no.tipo == "marca":
+        return antes | {"limite"} if no.fonte == "\\b" else antes
+    if no.tipo == "olhar":
+        return antes | {no.fonte} if no.fonte.startswith("?<!") else antes
+    if no.tipo == "atomo":
+        aceitos = _aceitos(no.fonte)
+        depois = frozenset(nome for nome, chars in (("sem_espaco", _ESPACOS), ("sem_palavra", _PALAVRA)) if aceitos.isdisjoint(chars))
+    else:
+        fins = [antes] * len(no.filhos)
+        for k, seq in enumerate(no.filhos):
+            for n in seq:
+                fins[k] = _antes_de(n, fins[k])
+        depois = frozenset.intersection(*fins)
+    return depois if no.minimo else depois & antes
+
+
+def _comeca_uma_vez(no: _No, antes: frozenset) -> bool:
+    """Repetição sem limite no meio do padrão: só quando cada sequência do texto pode ser percorrida a partir de um único ponto.
+    Senão, uma página com uma sequência longa custaria o quadrado do tamanho dela."""
+    if no.tipo != "atomo":
+        return False
+    if "?<!" + no.fonte in antes:
+        return True
+    aceitos = _aceitos(no.fonte)
+    return (aceitos <= _ESPACOS and "sem_espaco" in antes) or (aceitos <= _PALAVRA and bool({"limite", "sem_palavra"} & antes))
+
+
+def _custo(seq: list[_No], antes: frozenset, final: bool) -> tuple[int, int]:
+    """(passos, caminhos) no pior caso, a partir de um ponto do texto. `final`: nada vem depois desta sequência no padrão."""
+    pontos = [antes]
+    for no in seq:
+        pontos.append(_antes_de(no, pontos[-1]))
+    passos = caminhos = 1
+    for k in range(len(seq) - 1, -1, -1):
+        no, seguinte = seq[k], seq[k + 1] if k + 1 < len(seq) else None
+        ultimo = final and seguinte is None
+        if no.tipo == "marca":
+            passos += 1
+        elif no.tipo == "olhar":
+            passos += sum(_custo(s, frozenset(), False)[0] for s in no.filhos)
+        else:
+            if no.maximo is None and not ultimo and not _comeca_uma_vez(no, pontos[k]):
+                raise _PadraoRecusado("“+”, “*” e “{n,}” só podem ficar no fim do padrão ou logo depois de \\b; no meio, dê um limite, "
+                                      "como \\d{1,20} em vez de \\d+ ou \\s{0,5} em vez de \\s*")
+            p, c = 1, 1
+            if no.filhos:
+                contas = [_custo(s, pontos[k], ultimo) for s in no.filhos]
+                p, c = sum(x for x, _ in contas), sum(y for _, y in contas)
+            vezes = max(no.minimo, 1) if no.maximo is None else no.maximo
+            opcoes = 2 if no.maximo is None else no.maximo - no.minimo + 1
+            if no.tipo == "atomo" and seguinte is not None and seguinte.tipo == "atomo" and seguinte.minimo and seguinte.literal \
+                    and seguinte.literal.isascii() and not seguinte.literal.isalnum() and not no.aceita(seguinte.literal):
+                passos += p * vezes * 2   # o que vem depois só pode começar onde a repetição acaba
+            else:
+                passos, caminhos = p * vezes + c * opcoes * passos, c * opcoes * caminhos
+        if passos > MAX_PASSOS_PADROES:
+            raise _PadraoRecusado("há repetições variáveis demais em sequência; diminua os limites entre chaves ou separe em dois padrões")
+    return passos, caminhos
+
+
+def _conferir_padroes(rotulo: str, termos: str) -> None:
+    """Um padrão por linha, como o núcleo lê. A mensagem diz a linha e o motivo, nunca o termo, que é sigiloso."""
+    total = 0
+    for i, linha in enumerate(termos.split("\n"), 1):
+        padrao = linha.strip("".join(map(chr, range(33))))
+        try:
+            if len(padrao) > MAX_PADRAO:
+                raise _PadraoRecusado(f"o padrão passa de {MAX_PADRAO} caracteres")
+            if padrao:
+                total += sum(_custo(seq, frozenset(), True)[0] for seq in _LeitorPadrao(padrao).ler())
+        except _PadraoRecusado as e:
+            raise ParametroInvalido(f"“{rotulo}”, linha {i}: {e}.") from None
+        if total > MAX_PASSOS_PADROES:
+            raise ParametroInvalido(f"“{rotulo}”, linha {i}: os padrões são pesados demais em conjunto. Divida a lista em mais de uma tarja "
+                                    "ou diminua os limites entre chaves.")
+
+
+
+def catalogo_publico() -> list[dict]:
+    return [o.esquema() for o in OPERACOES.values() if o.canais]
+
+
+def validar_parametros(op: Operacao, dados: dict | None) -> dict:
+    """Normaliza e valida no servidor. Campos desconhecidos são rejeitados."""
+    dados = dict(dados or {})
+    conhecidos = {p.nome for p in op.parametros}
+    extras = set(dados) - conhecidos
+    if extras:
+        raise ParametroInvalido(f"Parâmetro não reconhecido: {', '.join(sorted(extras))}.")
+    saida: dict[str, Any] = {}
+    for p in op.parametros:
+        v = dados.get(p.nome, p.padrao)
+        if v is None or (isinstance(v, str) and v == "" and p.tipo not in ("texto", "texto_longo")):
+            if p.obrigatorio:
+                raise ParametroInvalido(f"Informe “{p.rotulo}”.")
+            continue
+        saida[p.nome] = _converter(p, v)
+        if p.obrigatorio and saida[p.nome] in ("", []):
+            raise ParametroInvalido(f"Informe “{p.rotulo}”.")
+    if op.id == "tarjar_texto":   # o núcleo ignora, sem avisar, o termo maior que isso
+        for i, linha in enumerate(saida["termos"].split("\n"), 1):
+            if len(linha) > MAX_TERMO:
+                raise ParametroInvalido(f"“Termos a tarjar”, linha {i}: o termo passa de {MAX_TERMO} caracteres. Use um trecho menor.")
+    if op.id == "tarjar_texto" and saida.get("regex"):
+        _conferir_padroes("Termos a tarjar", saida["termos"])
+    if op.id == "proteger_senha" and not (saida.get("senha") or saida.get("senha_proprietario")):
+        raise ParametroInvalido("Informe ao menos uma senha.")
+    if op.id == "redimensionar_paginas" and saida["tamanho"] == "CUSTOM" and not (saida.get("largura") and saida.get("altura")):
+        raise ParametroInvalido("Informe a largura e a altura do tamanho personalizado.")
+    if op.id == "dividir_tamanho" and saida["criterio"] != "tamanho":
+        v = saida["valor"]
+        if v != int(v) or v < (1 if saida["criterio"] == "paginas" else 2):
+            raise ParametroInvalido("Informe um número inteiro" + (" de páginas." if saida["criterio"] == "paginas" else " de partes, a partir de 2."))
+        if saida["criterio"] == "partes" and v > divisao.MAX_PARTES:
+            raise ParametroInvalido(f"O máximo é de {divisao.MAX_PARTES} partes.")
+        saida["valor"] = int(v)
+    if op.id == "dividir_secoes" and saida["colunas"] * saida["linhas"] < 2:
+        raise ParametroInvalido("Escolha ao menos duas colunas ou duas linhas.")
+    if op.id == "cabecalho_rodape" and (motivo := cabecalhos.problema(saida)):
+        raise ParametroInvalido(motivo)
+    if op.id == "anotar":
+        marca = saida["tipo"] in ("destacar", "sublinhar", "riscar")
+        if marca and not saida.get("procurar", "").strip():
+            raise ParametroInvalido("Informe o trecho a destacar, sublinhar ou riscar.")
+        if not marca and not saida.get("areas"):
+            raise ParametroInvalido("Desenhe no visualizador as áreas da caixa de texto, do retângulo ou da nota.")
+        if saida["tipo"] == "caixa_texto" and not saida.get("texto", "").strip():
+            raise ParametroInvalido("Escreva o texto da caixa.")
+    if op.id == "substituir_texto" and "\n" in saida["procurar"]:
+        raise ParametroInvalido("Procure um trecho de uma linha só.")
+    if op.id == "bates_varios":
+        for nome in ("prefixo", "sufixo"):
+            v = saida[nome]
+            if "#" in v or ">>" in v or not v.isprintable() or not v.encode("cp1252", "ignore").decode("cp1252") == v:
+                raise ParametroInvalido(f"O {nome} aceita letras, números e sinais comuns, sem “#” nem “>>”.")
+    return saida
+
+
+def _converter(p: Param, v: Any) -> Any:
+    erro = ParametroInvalido(f"Valor inválido para “{p.rotulo}”.")
+    if p.tipo == "booleano":
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, str) and v.lower() in ("true", "false", "sim", "não", "nao", "1", "0"):
+            return v.lower() in ("true", "sim", "1")
+        raise erro
+    if p.tipo in ("inteiro", "numero", "anexo"):
+        try:
+            n = float(v) if p.tipo == "numero" else int(v)
+        except (TypeError, ValueError):
+            raise erro from None
+        if isinstance(v, bool) or (p.minimo is not None and n < p.minimo) or (p.maximo is not None and n > p.maximo):
+            raise erro
+        return n
+    if p.tipo in ("certificado", "certificado_token", "automacao", "leitura_ocr", "leitura_paragrafos", "proposta_ia"):  # identificador; dono (e o resto) conferidos na API
+        try:
+            return str(uuid.UUID(str(v)))
+        except ValueError:
+            raise erro from None
+    if p.tipo == "imagem":  # PNG/JPEG em base64; só o cabeçalho é lido (tamanho e dimensões limitados)
+        try:
+            img = imagens.de_texto(v)
+        except imagens.ImagemInvalida as e:
+            raise ParametroInvalido(f"“{p.rotulo}”: {e}") from None
+        return base64.b64encode(img.dados).decode("ascii")
+    if p.tipo == "cor":
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(v)):
+            raise erro
+        return str(v).lower()
+    if p.tipo == "opcao":
+        v = str(v)
+        if v not in {o for o, _ in p.opcoes}:
+            raise erro
+        return v
+    if p.tipo == "nome_arquivo":
+        try:
+            return anexos.validar_nome(v)
+        except anexos.PedidoInvalido as e:
+            raise ParametroInvalido(f"“{p.rotulo}”: {e}") from None
+    if p.tipo == "multiplas":
+        if isinstance(v, str):
+            v = [v]
+        if not isinstance(v, list) or not v or any(str(i) not in {o for o, _ in p.opcoes} for i in v):
+            raise erro
+        return [str(i) for i in v]
+    if p.tipo == "paginas":
+        v = str(v)
+        if not _PAGINAS.match(v) or len(v) > 500:
+            raise ParametroInvalido(f"“{p.rotulo}”: use números e intervalos, como 1,3-5.")
+        return re.sub(r"\s+", "", v)
+    if p.tipo in ESTRUTURADOS:
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except ValueError:
+                raise erro from None
+        try:
+            return _ESTRUTURADOS[p.tipo](p, v)
+        except (formularios.ValorInvalido, anexos.PedidoInvalido, revisao_ocr.CorrecaoInvalida, paragrafos.EdicaoInvalida) as e:
+            raise ParametroInvalido(f"“{p.rotulo}”: {e}") from None
+    if p.tipo in ("texto", "texto_longo"):
+        if not isinstance(v, str):
+            raise erro
+        if p.maximo is not None and len(v) > p.maximo:
+            raise ParametroInvalido(f"“{p.rotulo}” é longo demais.")
+        if "\x00" in v:
+            raise erro
+        return v
+    raise erro
+
+
+def _inteiro(v: Any, minimo: int, maximo: int) -> int | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        return None
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n if minimo <= n <= maximo and float(v) == n else None
+
+
+def _marcadores(p: Param, v: Any) -> list[dict]:
+    erro = ParametroInvalido(f"“{p.rotulo}”: use uma lista de {{titulo, pagina, filhos}}.")
+    total = 0
+
+    def norm(lista: Any, nivel: int) -> list[dict]:
+        nonlocal total
+        if not isinstance(lista, list) or nivel > 8:
+            raise erro
+        saida = []
+        for item in lista:
+            total += 1
+            if total > 2000 or not isinstance(item, dict) or set(item) - {"titulo", "pagina", "filhos"}:
+                raise erro
+            titulo, pagina = item.get("titulo"), _inteiro(item.get("pagina"), 1, 100_000)
+            if not isinstance(titulo, str) or not titulo.strip() or len(titulo) > 300 or "\x00" in titulo or pagina is None:
+                raise erro
+            saida.append({"titulo": titulo.strip(), "pagina": pagina, "filhos": norm(item.get("filhos") or [], nivel + 1)})
+        return saida
+
+    return norm(v, 0)
+
+
+def _regioes(p: Param, v: Any) -> list[dict]:
+    erro = ParametroInvalido(f"“{p.rotulo}”: cada área precisa de página e de x, y, largura e altura entre 0 e 1.")
+    if not isinstance(v, list) or not v or len(v) > 500:
+        raise erro
+    if p.maximo is not None and len(v) > p.maximo:
+        raise ParametroInvalido(f"“{p.rotulo}”: use no máximo {p.maximo:g} área(s).")
+    saida = []
+    for r in v:
+        if not isinstance(r, dict) or set(r) - {"pagina", "x", "y", "largura", "altura"}:
+            raise erro
+        pagina = _inteiro(r.get("pagina"), 1, 100_000)
+        try:
+            x, y, w, h = (float(r[k]) for k in ("x", "y", "largura", "altura"))
+        except (KeyError, TypeError, ValueError):
+            raise erro from None
+        if pagina is None or any(isinstance(r[k], bool) for k in ("x", "y", "largura", "altura")):
+            raise erro
+        if not (0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1 and 0 < h <= 1 and x + w <= 1.0001 and y + h <= 1.0001):
+            raise erro
+        saida.append({"pagina": pagina, "x": x, "y": y, "largura": min(w, 1 - x), "altura": min(h, 1 - y)})
+    return saida
+
+
+def _plano(p: Param, v: Any) -> list[dict]:
+    erro = ParametroInvalido(f"“{p.rotulo}”: use uma lista de {{pagina, rotacao}} com rotação 0, 90, 180 ou 270.")
+    if not isinstance(v, list) or not v or len(v) > 10_000:
+        raise erro
+    saida = []
+    for item in v:
+        if not isinstance(item, dict) or set(item) - {"pagina", "rotacao"}:
+            raise erro
+        pagina = _inteiro(item.get("pagina"), 1, 100_000)
+        rotacao = _inteiro(item.get("rotacao", 0), 0, 270)
+        if pagina is None or rotacao not in (0, 90, 180, 270):
+            raise erro
+        saida.append({"pagina": pagina, "rotacao": rotacao})
+    return saida
+
+
+_ESTRUTURADOS = {"marcadores": _marcadores, "regioes": _regioes, "plano_paginas": _plano,
+                 "campos_valores": lambda p, v: formularios.validar_valores(v), "campos_novos": lambda p, v: formularios.validar_novos(v),
+                 "campos_alteracoes": lambda p, v: formularios.validar_alteracoes(v),
+                 "arquivos": lambda p, v: anexos.validar_arquivos(v), "anexos": lambda p, v: anexos.validar_numeros(v),
+                 "correcoes_ocr": lambda p, v: revisao_ocr.validar_correcoes(v),
+                 "edicoes_paragrafos": lambda p, v: paragrafos.validar_edicoes(v)}
+ESTRUTURADOS = frozenset(_ESTRUTURADOS)  # listas e dicionários: viram JSON quando selados na fila
+
+
+def _para_nucleo_marcadores(lista: list[dict]) -> list[dict]:
+    return [{"title": m["titulo"], "pageNumber": m["pagina"], "children": _para_nucleo_marcadores(m["filhos"])} for m in lista]
+
+
+def campos_nucleo(op: Operacao, params: dict) -> list[tuple[str, str]]:
+    campos = list(op.fixos)
+    for p in op.parametros:
+        if p.campo is None or p.nome not in params:
+            continue
+        v = params[p.nome]
+        if p.tipo == "booleano":
+            campos.append((p.campo, "true" if v else "false"))
+        elif p.tipo == "marcadores":
+            campos.append((p.campo, json.dumps(_para_nucleo_marcadores(v), ensure_ascii=False)))
+        elif p.tipo == "multiplas":
+            campos.extend((p.campo, str(i)) for i in v)
+        elif v == "" and p.tipo in ("texto", "texto_longo", "paginas"):
+            continue  # vazio = padrão do núcleo (ex.: todas as páginas)
+        else:
+            campos.append((p.campo, str(v)))
+    return campos
+
+
+def sigilosos(op: Operacao) -> set[str]:
+    return {p.nome for p in op.parametros if p.sigiloso}
+
+
+def selar_valor(valor: Any) -> str:
+    return valor if isinstance(valor, str) else json.dumps(valor, ensure_ascii=False)
+
+
+def abrir_valor(op: Operacao, nome: str, texto: str) -> Any:
+    return json.loads(texto) if any(p.nome == nome and p.tipo in ESTRUTURADOS for p in op.parametros) else texto

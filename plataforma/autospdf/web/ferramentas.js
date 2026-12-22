@@ -1,0 +1,1387 @@
+// Painel de ferramentas (à moda do ToolPanel/ToolPicker do Stirling-PDF v2): busca, categorias e,
+// ao escolher uma ferramenta, o formulário de opções gerado a partir do catálogo do servidor.
+
+import { $, api, app, avisar, baixarComo, baixarResultado, botao, resultadoDisponivel, dialogo, el, estado, executarLote, executarOperacao, MAX_LOTE, nomeDocumento, nomeOperacao, operacao, plural, quando, recusaDasAreas, resumoLote, resumoTrabalho, ROTULO_VERIF, SITUACAO, seloVerificacao, tamanho, TERMINAIS, tipoArquivo, vazio, versaoEntrada, revelarFase } from "./base.js";
+import { icone, iconeOperacao } from "./icones.js";
+
+const ORDEM_GRUPOS = ["Organizar", "Layout da página", "Editar", "Formulários", "Anexos", "Segurança", "Revisão", "Assinatura", "Otimizar", "Converter", "Automação", "Avançado"];
+// Ferramenta "Automatizar" (como o Automate do Stirling): não é uma operação do catálogo; a execução usa executar_automacao.
+export const ID_AUTOMATIZAR = "automatizar";
+const AUTOMATIZAR = { id: ID_AUTOMATIZAR, nome: "Automatizar", grupo: "Automação",
+  descricao: "Encadeia ferramentas e aplica todas de uma vez, ou automaticamente aos PDFs enviados a uma pasta." };
+// aplicar_revisao_ocr só sai da tela de revisão (revisao_ocr.js), a partir do resultado de ler_ocr; editar_paragrafos,
+// do editor de texto (editor_texto.js), a partir do resultado de ler_paragrafos.
+const OCULTAS_NA_LISTA = new Set(["executar_automacao", "aplicar_revisao_ocr", "editar_paragrafos"]);
+// Parâmetros que dependem de um arquivo específico: a ferramenta não roda em lote.
+const TIPOS_SEM_LOTE = new Set(["regioes", "marcadores", "plano_paginas", "campos_valores", "campos_novos", "campos_alteracoes", "anexo", "anexos"]);
+// Ferramentas em que se desenha ou se aponta na página: abrem o Visualizador.
+const TIPOS_NA_PAGINA = new Set(["regioes", "campos_valores", "campos_novos", "campos_alteracoes"]);
+// Campos que só aparecem com certa escolha em outro campo.
+const SO_COM = {
+  redimensionar_paginas: { escolha: "tamanho", valor: "CUSTOM", campos: ["largura", "altura"] },
+  cores: [{ escolha: "modo", valor: "personalizado", campos: ["cor_texto", "cor_fundo"] }, { escolha: "modo", valor: "alto_contraste", campos: ["combinacao"] }],
+};
+const OCUPADO = ["enviando", "pendente", "executando", "lote"];
+const ocupada = (x) => !!(x && OCUPADO.includes(x.fase));
+const PAGINAS_RE = /^\s*(all|\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*)\s*$/i;
+const PARAM_OCULTO = "confirmar_alteracao_assinado";
+
+// Erros do servidor que pertencem a um campo específico do formulário (mostrados junto ao campo).
+const CAMPO_DO_ERRO = { senha_certificado_incorreta: "senha_certificado", certificado_expirado: "certificado", certificado_bloqueado: "certificado",
+  certificado_ainda_nao_valido: "certificado", digitos_insuficientes: "digitos", anexo_repetido: "novo_nome" };
+/** Ferramentas só aparecem na interface se o catálogo disser que valem para o canal "web". */
+const naWeb = (op) => !Array.isArray(op.canais) || op.canais.includes("web");
+
+let busca = "";
+let execucao = null;   // { opId, fase, trabalho, erro, confirmacao, sinal, params }
+let leitores = [];     // [{ nome, ler }] do formulário aberto
+let marcadores = { doc: null, itens: [], carregado: false, origem: "" };
+
+// ------------------------------------------------------------------ painel
+app.painelFerramentas = (painel) => {
+  painel.replaceChildren();
+  if (estado.ferramenta === ID_AUTOMATIZAR && app.painelAutomacao) { app.painelAutomacao(painel); return; }
+  const op = estado.ferramenta && operacao(estado.ferramenta);
+  if (op && naWeb(op)) desenharOpcoes(painel, op);
+  else { estado.ferramenta = null; desenharLista(painel); }
+};
+
+function correspondem(op, termo) {
+  if (!termo) return true;
+  const t = termo.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{Diacritic}/gu, "");
+  return [op.nome, op.descricao, op.grupo, op.id].some((x) => (x || "").toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{Diacritic}/gu, "").includes(t));
+}
+
+function desenharLista(painel) {
+  const cab = el("div", { class: "painel-cabecalho" }, el("h2", { class: "painel-titulo", texto: "Ferramentas" }));
+  const entrada = el("input", { type: "search", id: "busca-ferramentas", placeholder: "Buscar ferramenta…", "aria-label": "Buscar ferramenta", value: busca, autocomplete: "off" });
+  const lista = el("div", { class: "painel-rolagem lista-ferramentas", id: "lista-ferramentas" });
+  entrada.addEventListener("input", () => { busca = entrada.value; preencherLista(lista); });
+  entrada.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      const primeiro = lista.querySelector(".item-ferramenta:not([aria-disabled=true])");
+      if (primeiro) { ev.preventDefault(); primeiro.click(); }
+    } else if (ev.key === "ArrowDown") {
+      const primeiro = lista.querySelector(".item-ferramenta"); if (primeiro) { ev.preventDefault(); primeiro.focus(); }
+    }
+  });
+  lista.addEventListener("keydown", (ev) => {
+    if (!["ArrowDown", "ArrowUp"].includes(ev.key)) return;
+    const itens = [...lista.querySelectorAll(".item-ferramenta")];
+    const i = itens.indexOf(document.activeElement);
+    if (i < 0) return;
+    ev.preventDefault();
+    if (ev.key === "ArrowUp" && i === 0) entrada.focus();
+    else (itens[ev.key === "ArrowDown" ? Math.min(i + 1, itens.length - 1) : i - 1]).focus();
+  });
+  const rodape = el("div", { class: "painel-rodape" }, el("p", { class: "sutil", id: "resumo-selecao-lista" }));
+  painel.append(cab, el("div", { class: "painel-busca" }, el("div", { class: "campo-busca" }, icone("busca", 16), entrada)), lista, rodape);
+  preencherLista(lista);
+  atualizarResumoLista();
+}
+
+function preencherLista(lista) {
+  lista.replaceChildren();
+  const grupos = new Map();
+  const todas = estado.operacoes.length ? [...estado.operacoes, AUTOMATIZAR] : [];
+  for (const op of todas) {
+    if (!naWeb(op) || OCULTAS_NA_LISTA.has(op.id) || !correspondem(op, busca)) continue;
+    if (!grupos.has(op.grupo)) grupos.set(op.grupo, []);
+    grupos.get(op.grupo).push(op);
+  }
+  const nomes = [...grupos.keys()].sort((a, b) => {
+    const ia = ORDEM_GRUPOS.indexOf(a), ib = ORDEM_GRUPOS.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b, "pt-BR");
+  });
+  if (!nomes.length) { lista.append(vazio(estado.operacoes.length ? "Nenhuma ferramenta encontrada." : "O catálogo de operações não pôde ser carregado.", "busca")); return; }
+  for (const g of nomes) {
+    const id = "grupo-" + g.normalize("NFD").replace(/[^\w]/g, "");
+    const ul = el("ul", { class: "grupo-ferramentas", "aria-labelledby": id });
+    for (const op of grupos.get(g)) ul.append(el("li", {}, itemFerramenta(op)));
+    lista.append(el("h3", { class: "secao-painel", id, texto: g }), ul);
+  }
+}
+
+function itemFerramenta(op) {
+  const indisponivel = op.disponivel === false;
+  const b = el("button", { type: "button", class: "item-ferramenta", "aria-disabled": indisponivel ? "true" : null,
+    title: indisponivel ? "Indisponível neste servidor (componente desativado)." : op.descricao,
+    onclick: () => {
+      if (indisponivel) { avisar(`“${op.nome}” está indisponível neste servidor.`, "erro"); return; }
+      abrirFerramenta(op.id);
+    } });
+  b.append(el("span", { class: "icone-ferramenta" }, icone(iconeOperacao(op.id), 18)),
+    el("span", { class: "texto-ferramenta" }, el("span", { class: "nome-ferramenta", texto: op.nome }),
+      el("span", { class: "descricao-ferramenta", texto: indisponivel ? "Indisponível neste servidor" : op.descricao })));
+  return b;
+}
+
+function atualizarResumoLista() {
+  const r = $("#resumo-selecao-lista");
+  if (!r) return;
+  r.textContent = estado.selecao.length ? `${plural(estado.selecao.length, "arquivo selecionado", "arquivos selecionados")} na bancada.`
+    : "Selecione arquivos na bancada e escolha uma ferramenta.";
+}
+
+function abrirFerramenta(id) {
+  estado.ferramenta = id;
+  if (!execucao || execucao.opId !== id || !ocupada(execucao)) execucao = null;
+  if (app.modoDesenho() && estado.regioesDe !== id) { estado.regioes = []; estado.regioesDe = id; } // cada ferramenta tem as suas áreas
+  if (usaTipo(operacao(id), TIPOS_NA_PAGINA) && estado.selecao.length && estado.vista === "arquivos") {
+    estado.vista = "visualizador";
+    estado.ativo = estado.selecao[0].documento_id;
+    app.desenharBarra($("#barra-bancada"));
+    app.desenharVista($("#conteudo"));
+  } else if (app.aoMudarFerramenta) app.aoMudarFerramenta();
+  app.painelFerramentas($("#painel"));
+  const voltar = $("#voltar-ferramentas");
+  if (voltar) voltar.focus();
+}
+app.abrirFerramenta = abrirFerramenta;
+
+const usaTipo = (op, tipos) => !!op && op.parametros.some((p) => tipos.has(p.tipo));
+/** Ferramenta aberta que trabalha com os campos de formulário do PDF (o visualizador contorna os campos). */
+app.ferramentaDeCampos = () => usaTipo(operacao(estado.ferramenta), new Set(["campos_valores", "campos_novos", "campos_alteracoes"]));
+
+/** O que o arrastar do mouse marca na página com a ferramenta aberta; null = não se desenha. */
+app.modoDesenho = () => {
+  const op = operacao(estado.ferramenta);
+  const p = op && op.parametros.find((x) => ["regioes", "campos_novos"].includes(x.tipo));
+  if (!p) return null;
+  if (p.tipo === "campos_novos") return { classe: "area-campo-novo", icone: "campo-novo", texto: "Arraste sobre a página para desenhar cada campo, ou use “Detectar campos” no painel da ferramenta." };
+  if (p.maximo === 1) return { classe: "area-recorte", icone: "recortar", unica: true, texto: "Arraste sobre a página para marcar a área que fica. Um novo desenho substitui o anterior." };
+  if (p.nome === "areas") return { classe: "area-anotacao", icone: "destaque", texto: "Arraste sobre a página para marcar onde vai cada caixa de texto, retângulo ou nota." };
+  return { classe: "area-tarja", icone: "tarjar-area", texto: "Modo de marcação: arraste sobre a página para marcar áreas a tarjar. As áreas aparecem no painel da ferramenta." };
+};
+
+app.botaoAbrirVisualizador = (rotulo) => botao(rotulo, { icone: "olho", classe: "secundario pequeno", onclick: () => {
+  if (estado.selecao[0]) estado.ativo = estado.selecao[0].documento_id;
+  estado.vista = "visualizador"; app.desenharBarra($("#barra-bancada")); app.desenharVista($("#conteudo"));
+} });
+app.fecharFerramenta = () => fecharFerramenta();
+
+function fecharFerramenta() {
+  estado.ferramenta = null;
+  app.painelFerramentas($("#painel"));
+  if (app.aoMudarFerramenta) app.aoMudarFerramenta();
+  const b = $("#busca-ferramentas"); if (b) b.focus();
+}
+
+// ------------------------------------------------------------------ opções da ferramenta
+function desenharOpcoes(painel, op) {
+  const cab = el("div", { class: "painel-cabecalho com-voltar" },
+    botao("Voltar às ferramentas", { icone: "voltar", soIcone: true, classe: "fantasma", id: "voltar-ferramentas", onclick: fecharFerramenta }),
+    el("span", { class: "icone-ferramenta" }, icone(iconeOperacao(op.id), 18)),
+    el("h2", { class: "painel-titulo", texto: op.nome }));
+  const corpo = el("div", { class: "painel-rolagem" });
+  corpo.append(el("p", { class: "descricao-op", texto: op.descricao }));
+  if (op.observacao) corpo.append(el("p", { class: "ajuda", texto: op.observacao }));
+  if (op.verificar_apos) corpo.append(el("p", { class: "nota-op" }, icone("escudo-check", 16),
+    el("span", { texto: "O resultado passa automaticamente pela verificação de tarjas." })));
+  if (op.saida === "arquivo") corpo.append(el("p", { class: "nota-op nota-neutra" }, icone("baixar", 16),
+    el("span", { texto: "Gera um arquivo para baixar. Nada é criado nem alterado em Meus arquivos." })));
+
+  if (op.id === "dividir_qr") corpo.append(el("div", { class: "linha-botoes" }, botao("Baixar folha separadora", { icone: "qr-code", classe: "secundario pequeno",
+    title: "Imprima uma folha para cada divisão e ponha entre os documentos antes de digitalizar", onclick: () => baixarComo("/api/v1/modelos/folha-separadora", "Folha separadora.pdf").catch((e) => avisar(e.message, "erro")) })));
+
+  corpo.append(el("section", { class: "bloco-op", "aria-labelledby": "titulo-arquivos-op" },
+    el("div", { class: "secao-painel-linha" }, el("h3", { class: "secao-painel", id: "titulo-arquivos-op", texto: "Arquivos" }),
+      el("span", { class: "sutil", id: "conta-arquivos-op" })),
+    el("div", { id: "arquivos-op" })));
+
+  const form = el("form", { id: "form-ferramenta", class: "formulario", novalidate: true });
+  leitores = [];
+  const visiveis = op.parametros.filter((p) => p.nome !== PARAM_OCULTO);
+  if (visiveis.length) {
+    const sec = el("section", { class: "bloco-op", "aria-labelledby": "titulo-param-op" }, el("h3", { class: "secao-painel", id: "titulo-param-op", texto: "Opções" }));
+    for (const p of visiveis) sec.append(campoParametro(p, op));
+    form.append(sec);
+  }
+  form.addEventListener("submit", (ev) => { ev.preventDefault(); enviar(op); });
+  ligarPosicaoPersonalizada(op, form);
+  ligarDependentes(op, form);
+  corpo.append(form, el("div", { id: "confirmacao-op" }), el("div", { id: "execucao-op", class: "execucao", "aria-live": "polite" }));
+
+  const executarB = botao("Executar", { icone: "check", classe: "primario largo", tipo: "submit", id: "botao-executar", form: "form-ferramenta" });
+  const rodape = el("div", { class: "painel-rodape" }, el("p", { class: "ajuda", id: "requisito-op" }), executarB);
+  painel.append(cab, corpo, rodape);
+  app.atualizarSelecaoFerramenta();
+  desenharExecucao();
+}
+
+/** Mesma ferramenta de um arquivo aplicada a 2+ arquivos selecionados: cada um vira um trabalho do lote. */
+function modoLote(op, n = estado.selecao.length) {
+  return n >= 2 && n <= MAX_LOTE && op.entradas.maximo === 1 && !op.parametros.some((p) => TIPOS_SEM_LOTE.has(p.tipo));
+}
+
+function rotuloExecutar(op) {
+  if (execucao && execucao.opId === op.id && ocupada(execucao)) return "Processando…";
+  return modoLote(op) ? "Aplicar a todos (lote)" : "Executar";
+}
+
+app.atualizarSelecaoFerramenta = () => {
+  atualizarResumoLista();
+  if (estado.ferramenta === ID_AUTOMATIZAR) { if (app.atualizarSelecaoAutomacao) app.atualizarSelecaoAutomacao(); return; }
+  const alvo = $("#arquivos-op");
+  const op = estado.ferramenta && operacao(estado.ferramenta);
+  if (!alvo || !op) return;
+  const { minimo, maximo } = op.entradas;
+  const n = estado.selecao.length;
+  alvo.replaceChildren();
+  const faixa = minimo === maximo ? plural(minimo, "arquivo", "arquivos") : `de ${minimo} a ${maximo} arquivos`;
+  if (n) alvo.append(app.listaSelecao());
+  else alvo.append(el("p", { class: "ajuda", texto: "Nenhum arquivo selecionado. Marque arquivos na bancada (vista Arquivos)." }));
+  if (maximo > 1) alvo.append(el("p", { class: "ajuda", texto: "A ordem acima é a ordem usada pela ferramenta. Arraste ou use as setas para mudar." }));
+  $("#conta-arquivos-op").textContent = minimo === maximo ? `${n} de ${faixa}` : `${n} (${faixa})`;
+  const lote = modoLote(op, n);
+  const ok = (n >= minimo && n <= maximo) || lote;
+  const req = $("#requisito-op");
+  if (req) req.textContent = lote ? `${n} arquivos: a ferramenta roda uma vez para cada um (um trabalho por arquivo).`
+    : ok ? "" : n < minimo ? `Selecione ${faixa} para executar.`
+    : maximo === 1 && n > MAX_LOTE ? `Em lote cabem até ${MAX_LOTE} arquivos.`
+    : maximo === 1 ? "Esta ferramenta depende de marcações feitas em um arquivo; selecione só um."
+    : `Esta ferramenta aceita no máximo ${plural(maximo, "arquivo", "arquivos")}.`;
+  const b = $("#botao-executar");
+  if (b) { b.disabled = !ok || ocupada(execucao); b.querySelector("span").textContent = rotuloExecutar(op); }
+  if (op.parametros.some((p) => p.tipo === "marcadores")) sincronizarMarcadores();
+  for (const l of leitores) if (l.sincronizar) l.sincronizar();
+  if (app.modoDesenho()) app.aoMudarRegioes();
+};
+
+// ------------------------------------------------------------------ campos dinâmicos
+let contadorCampo = 0;
+
+function campoParametro(p, op, destino = leitores) {
+  const id = "param-" + p.nome + "-" + (++contadorCampo);
+  const rotulo = el("span", { class: "rotulo" }, p.rotulo, p.obrigatorio ? el("span", { class: "obrigatorio", texto: " *", title: "Obrigatório" }) : null);
+  const ajuda = p.ajuda ? el("span", { class: "ajuda", id: id + "-ajuda", texto: p.ajuda }) : null;
+  const descr = ajuda ? id + "-ajuda" : null;
+  let campo, ler, sincronizar = null;
+
+  switch (p.tipo) {
+    case "booleano": {
+      const cx = el("input", { type: "checkbox", role: "switch", id, "aria-describedby": descr });
+      cx.checked = !!p.padrao;
+      ler = () => cx.checked;
+      campo = el("div", { class: "campo campo-interruptor" },
+        el("label", { class: "interruptor", for: id }, cx, el("span", { class: "interruptor-trilho", "aria-hidden": "true" }), el("span", { class: "rotulo", texto: p.rotulo })), ajuda);
+      break;
+    }
+    case "opcao": {
+      const curtas = p.opcoes.length <= 3 && p.opcoes.every((o) => o.rotulo.length <= 14);
+      if (curtas) {
+        const grupo = el("div", { class: "segmentado", role: "radiogroup", "aria-labelledby": id + "-r" });
+        for (const o of p.opcoes) {
+          const r = el("input", { type: "radio", name: id, value: o.valor, id: id + "-" + o.valor });
+          r.checked = String(p.padrao ?? p.opcoes[0].valor) === String(o.valor);
+          grupo.append(el("label", { class: "segmento", for: r.id }, r, el("span", { texto: o.rotulo })));
+        }
+        ler = () => { const m = grupo.querySelector("input:checked"); return m ? m.value : undefined; };
+        campo = el("div", { class: "campo" }, el("span", { class: "rotulo", id: id + "-r", texto: p.rotulo }), grupo, ajuda);
+      } else {
+        const s = el("select", { id, "aria-describedby": descr });
+        for (const o of p.opcoes) s.append(el("option", { value: o.valor, texto: o.rotulo }));
+        if (p.padrao != null) s.value = String(p.padrao);
+        ler = () => s.value;
+        campo = el("label", { class: "campo", for: id }, rotulo, s, ajuda);
+      }
+      break;
+    }
+    case "multiplas": {
+      const fs = el("fieldset", { class: "campo grupo-caixas" }, el("legend", { class: "rotulo", texto: p.rotulo }));
+      for (const o of p.opcoes) {
+        const cx = el("input", { type: "checkbox", value: o.valor, id: id + "-" + o.valor });
+        cx.checked = (p.padrao || []).includes(o.valor);
+        fs.append(el("label", { class: "caixa", for: cx.id }, cx, el("span", { texto: o.rotulo })));
+      }
+      if (ajuda) fs.append(ajuda);
+      ler = () => {
+        const v = [...fs.querySelectorAll("input:checked")].map((i) => i.value);
+        if (!v.length) throw new Error(`Escolha ao menos uma opção em “${p.rotulo}”.`);
+        return v;
+      };
+      campo = fs;
+      break;
+    }
+    case "inteiro":
+    case "numero": {
+      const i = el("input", { type: "number", id, inputmode: p.tipo === "inteiro" ? "numeric" : "decimal", step: p.tipo === "inteiro" ? "1" : "any",
+        min: p.minimo, max: p.maximo, value: p.padrao ?? "", "aria-describedby": descr, required: p.obrigatorio });
+      ler = () => {
+        if (i.value === "") { if (p.obrigatorio) throw new Error(`Informe “${p.rotulo}”.`); return undefined; }
+        const n = Number(i.value);
+        if (!Number.isFinite(n) || (p.tipo === "inteiro" && !Number.isInteger(n))) throw new Error(`Valor inválido em “${p.rotulo}”.`);
+        if ((p.minimo != null && n < p.minimo) || (p.maximo != null && n > p.maximo)) throw new Error(`“${p.rotulo}” deve ficar entre ${p.minimo ?? "−∞"} e ${p.maximo ?? "∞"}.`);
+        return n;
+      };
+      campo = el("label", { class: "campo", for: id }, rotulo, i, ajuda);
+      break;
+    }
+    case "cor": {
+      const i = el("input", { type: "color", id, value: p.padrao || "#000000", "aria-describedby": descr });
+      ler = () => i.value;
+      campo = el("label", { class: "campo", for: id }, rotulo, i, ajuda);
+      break;
+    }
+    case "paginas": {
+      const i = el("input", { type: "text", id, value: p.padrao ?? "", placeholder: "ex.: 1,3-5", autocomplete: "off", spellcheck: "false", "aria-describedby": id + "-dica" });
+      ler = () => {
+        const v = i.value.trim();
+        if (!v) { if (p.obrigatorio) throw new Error(`Informe “${p.rotulo}”.`); return undefined; }
+        if (!PAGINAS_RE.test(v)) throw new Error(`“${p.rotulo}”: use números e intervalos, como 1,3-5.`);
+        return v;
+      };
+      campo = el("label", { class: "campo", for: id }, rotulo, i, el("span", { class: "ajuda", id: id + "-dica", texto: p.ajuda || "Números de página e intervalos separados por vírgula (ex.: 1,3-5). “all” = todas." }));
+      break;
+    }
+    case "texto_longo": {
+      const t = el("textarea", { id, rows: "4", maxlength: p.maximo, required: p.obrigatorio, spellcheck: p.sigiloso ? "false" : null,
+        autocomplete: "off", class: p.sigiloso ? "sigiloso" : null, "aria-describedby": descr });
+      t.value = p.padrao ?? "";
+      ler = () => { if (p.obrigatorio && !t.value.trim()) throw new Error(`Informe “${p.rotulo}”.`); return t.value; };
+      campo = el("label", { class: "campo", for: id }, rotulo, t, ajuda);
+      break;
+    }
+    case "marcadores": {
+      ({ campo, ler } = campoMarcadores(p, id));
+      break;
+    }
+    case "regioes": {
+      ({ campo, ler } = campoRegioes(p, id));
+      break;
+    }
+    case "plano_paginas": {
+      ({ campo, ler } = campoPlano(p, id));
+      break;
+    }
+    case "certificado": {
+      ({ campo, ler } = campoCertificado(p, id));
+      break;
+    }
+    case "certificado_token": {
+      ({ campo, ler } = campoCertificadoToken(p, id));
+      break;
+    }
+    case "imagem": {
+      ({ campo, ler } = app.campoImagemAssinatura(p, id, { soEnviar: op.id !== "assinatura_visual" }));
+      break;
+    }
+    case "campos_valores": {
+      ({ campo, ler, sincronizar } = app.campoValores(p, id));
+      break;
+    }
+    case "campos_novos": {
+      ({ campo, ler, sincronizar } = app.campoNovos(p, id));
+      break;
+    }
+    case "campos_alteracoes": {
+      ({ campo, ler, sincronizar } = app.campoAlteracoes(p, id));
+      break;
+    }
+    case "arquivos": {
+      ({ campo, ler } = app.campoArquivos(p, id));
+      break;
+    }
+    case "anexo":
+    case "anexos": {
+      ({ campo, ler, sincronizar } = app.campoEscolherAnexos(p, id, p.tipo === "anexos"));
+      break;
+    }
+    case "texto":
+    case "nome_arquivo":
+    default: { // texto e qualquer tipo desconhecido; campos sigilosos nunca vêm preenchidos nem são guardados
+      // Só as senhas ficam mascaradas: um trecho a procurar ou substituir precisa ser lido por quem digita.
+      const senha = p.sigiloso && /senha/.test(p.nome);
+      const i = el("input", { type: senha ? "password" : "text", id, maxlength: p.maximo, value: p.sigiloso ? "" : (p.padrao ?? ""), required: p.obrigatorio,
+        autocomplete: senha ? "new-password" : "off", spellcheck: p.sigiloso ? "false" : null, "aria-describedby": descr });
+      ler = () => {
+        if (p.obrigatorio && !i.value.trim()) throw new Error(`Informe “${p.rotulo}”.`);
+        if (p.tipo !== "texto" && i.value === "") return undefined;
+        return i.value;
+      };
+      campo = el("label", { class: "campo", for: id }, rotulo, i, ajuda);
+    }
+  }
+  // Mensagem de erro junto ao campo (validação local ou erro do servidor ligado a este parâmetro).
+  const erroEl = el("span", { class: "erro erro-campo", id: id + "-erro", role: "alert" });
+  campo.append(erroEl);
+  const foco = campo.querySelector("input:not([type=radio]):not([type=file]), select, textarea, canvas") || campo.querySelector("input");
+  const erro = (msg) => {
+    erroEl.textContent = msg || "";
+    if (!foco) return;
+    if (msg) foco.setAttribute("aria-invalid", "true"); else foco.removeAttribute("aria-invalid");
+  };
+  destino.push({ nome: p.nome, ler, sigiloso: !!p.sigiloso, obrigatorio: !!p.obrigatorio, rotulo: p.rotulo, foco, erro, campo, sincronizar, oculto: false, limpar: campo.limparSigilo || null });
+  return campo;
+}
+/** Usado também pelo editor de automações, com uma lista de leitores por passo. */
+app.campoParametro = campoParametro;
+
+// ---- posição personalizada (assinatura visual): x/y só valem com posicao = "personalizada" ----------
+const leitor = (nome) => leitores.find((l) => l.nome === nome);
+const lerSemErro = (nome) => { const l = leitor(nome); if (!l) return undefined; try { return l.ler(); } catch { return undefined; } };
+
+function ligarPosicaoPersonalizada(op, form) {
+  const pos = op.parametros.find((p) => p.nome === "posicao");
+  if (!pos || !(pos.opcoes || []).some((o) => o.valor === "personalizada") || !leitor("x") || !leitor("y")) return;
+  const dica = el("div", { class: "dica-posicao" },
+    el("p", { class: "ajuda", texto: "x e y em pontos, a partir do canto inferior esquerdo da página. Ou clique na página, no Visualizador, para posicionar." }),
+    app.botaoAbrirVisualizador("Posicionar no visualizador"));
+  leitor("y").campo.after(dica);
+  const aplicar = (redesenharVisualizador) => {
+    const on = lerSemErro("posicao") === "personalizada";
+    for (const n of ["x", "y"]) { const l = leitor(n); l.oculto = !on; l.campo.hidden = !on; if (!on) l.erro(""); }
+    dica.hidden = !on;
+    if (redesenharVisualizador && app.aoMudarFerramenta) app.aoMudarFerramenta();
+  };
+  form.addEventListener("change", (ev) => { if (leitor("posicao").campo.contains(ev.target)) aplicar(true); });
+  form.addEventListener("input", (ev) => {
+    if (["x", "y", "pagina", "altura"].some((n) => leitor(n) && leitor(n).campo.contains(ev.target)) && app.desenharSobreposicoes) app.desenharSobreposicoes();
+  });
+  aplicar(false);
+}
+
+function ligarDependentes(op, form) {
+  for (const regra of [].concat(SO_COM[op.id] || [])) ligarRegra(regra, form);
+}
+
+function ligarRegra(regra, form) {
+  const aplicar = () => {
+    const on = lerSemErro(regra.escolha) === regra.valor;
+    for (const n of regra.campos) { const l = leitor(n); l.oculto = !on; l.campo.hidden = !on; if (!on) l.erro(""); }
+  };
+  form.addEventListener("change", aplicar);
+  aplicar();
+}
+
+/** Posição escolhida para a assinatura visual (ou null fora do modo "personalizada"). */
+app.posicaoAssinatura = () => {
+  const op = estado.ferramenta && operacao(estado.ferramenta);
+  if (!op || !leitor("x") || lerSemErro("posicao") !== "personalizada") return null;
+  return { pagina: lerSemErro("pagina") ?? 0, x: lerSemErro("x"), y: lerSemErro("y"), altura: lerSemErro("altura") ?? 50, previa: app.previaAssinatura || null };
+};
+
+/** Preenche página, x e y a partir de um clique no visualizador (valores em pontos, origem inferior esquerda). */
+app.definirPosicaoAssinatura = ({ pagina, x, y }) => {
+  const valores = [["pagina", pagina], ["x", Math.round(x * 10) / 10], ["y", Math.round(y * 10) / 10]];
+  for (const [nome, valor] of valores) {
+    const l = leitor(nome);
+    if (l && l.foco) { l.foco.value = String(valor); l.erro(""); }
+  }
+  if (app.desenharSobreposicoes) app.desenharSobreposicoes();
+};
+
+// ---- certificado digital (lista de GET /api/v1/certificados) -------------------------------------
+function campoCertificado(p, id) {
+  const s = el("select", { id, required: p.obrigatorio, disabled: true, "aria-describedby": id + "-info" });
+  s.append(el("option", { value: "", texto: "Carregando certificados…" }));
+  const info = el("div", { class: "info-certificado", id: id + "-info" });
+  const campo = el("div", { class: "campo" },
+    el("label", { class: "rotulo", for: id }, p.rotulo, p.obrigatorio ? el("span", { class: "obrigatorio", texto: " *", title: "Obrigatório" }) : null), s, info);
+  let lista = [];
+  const mostrarInfo = () => {
+    info.replaceChildren();
+    const c = lista.find((x) => x.id === s.value);
+    if (!c) return;
+    const partes = [c.titular ? `Titular: ${c.titular}` : null, c.emissor ? `Emissor: ${c.emissor}` : null, c.valido_ate ? `Válido até ${quando(c.valido_ate)}` : null];
+    info.append(el("p", { class: "ajuda", texto: partes.filter(Boolean).join(" · ") }));
+    const selos = el("div", { class: "linha-selos" });
+    if (c.autoassinado) selos.append(el("span", { class: "selo selo-inconclusiva", texto: "Autoassinado", title: "Não foi emitido por uma autoridade certificadora." }));
+    if (c.ainda_nao_valido) selos.append(el("span", { class: "selo selo-inconclusiva", texto: "Ainda não válido" }));
+    if (bloqueado(c)) selos.append(el("span", { class: "selo selo-indicios", texto: `Bloqueado até ${quando(c.bloqueado_ate)}`, title: "Muitas tentativas de senha incorreta." }));
+    if (selos.childElementCount) info.append(selos);
+  };
+  s.addEventListener("change", mostrarInfo);
+  (async () => {
+    let r;
+    try { r = await api("GET", "/api/v1/certificados"); }
+    catch (e) { s.replaceChildren(el("option", { value: "", texto: "Lista indisponível" })); info.replaceChildren(el("p", { class: "erro", texto: e.message })); return; }
+    const todos = r.certificados || [];
+    lista = todos.filter((c) => !c.expirado);
+    s.replaceChildren();
+    if (!lista.length) {
+      s.append(el("option", { value: "", texto: "Nenhum certificado disponível" }));
+      const expirados = todos.length - lista.length;
+      info.replaceChildren(el("div", { class: "alerta" },
+        el("p", { texto: expirados ? `${expirados === 1 ? "Seu certificado está expirado" : `Seus ${expirados} certificados estão expirados`}. Cadastre um certificado válido para assinar.`
+          : "Você ainda não cadastrou um certificado digital." }),
+        botao("Cadastrar em Conta → Certificados", { icone: "certificado", classe: "secundario pequeno", onclick: () => app.abrirConta("certificados") })));
+      return;
+    }
+    // O usado mais recentemente vem primeiro e já selecionado.
+    lista.sort((a, b) => String(b.usado_em || b.criado_em || "").localeCompare(String(a.usado_em || a.criado_em || "")));
+    for (const c of lista) {
+      const extra = [c.autoassinado ? "autoassinado" : null, c.ainda_nao_valido ? "ainda não válido" : null, bloqueado(c) ? "bloqueado" : null].filter(Boolean);
+      s.append(el("option", { value: c.id, texto: `${c.apelido || c.titular || "Certificado"}${extra.length ? ` (${extra.join(", ")})` : ""}` }));
+    }
+    s.disabled = false;
+    mostrarInfo();
+  })();
+  const ler = () => {
+    if (!s.value) throw new Error(lista.length ? "Escolha um certificado." : "Cadastre um certificado em Conta → Certificados para assinar.");
+    return s.value;
+  };
+  return { campo, ler };
+}
+
+const bloqueado = (c) => !!(c.bloqueado_ate && new Date(c.bloqueado_ate) > new Date());
+
+// ---- certificado do token A3 do servidor (lista de GET /api/v1/token/certificados) --------------
+function campoCertificadoToken(p, id) {
+  const s = el("select", { id, required: p.obrigatorio, disabled: true, "aria-describedby": id + "-info" });
+  s.append(el("option", { value: "", texto: "Carregando certificados do token…" }));
+  const info = el("div", { class: "info-certificado", id: id + "-info" });
+  const campo = el("div", { class: "campo" },
+    el("label", { class: "rotulo", for: id }, p.rotulo, p.obrigatorio ? el("span", { class: "obrigatorio", texto: " *", title: "Obrigatório" }) : null), s, info);
+  let lista = [];
+  const mostrarInfo = () => {
+    info.replaceChildren();
+    const c = lista.find((x) => x.id === s.value);
+    if (!c) return;
+    const partes = [`Em nome de ${c.titular}`, c.emissor ? `Emissor: ${c.emissor}` : null, `Válido até ${quando(c.valido_ate)}`,
+      c.papel === "autorizado" ? "você está autorizado pelo titular" : "você é o titular"];
+    info.append(el("p", { class: "ajuda", texto: partes.filter(Boolean).join(" · ") }));
+  };
+  s.addEventListener("change", mostrarInfo);
+  (async () => {
+    let r;
+    try { r = await api("GET", "/api/v1/token/certificados"); }
+    catch (e) { s.replaceChildren(el("option", { value: "", texto: "Lista indisponível" })); info.replaceChildren(el("p", { class: "erro", texto: e.message })); return; }
+    lista = (r.certificados || []).filter((c) => !c.expirado);
+    s.replaceChildren();
+    if (!lista.length) {
+      s.append(el("option", { value: "", texto: "Nenhum certificado do token disponível" }));
+      info.replaceChildren(el("div", { class: "alerta" }, el("p", {
+        texto: "Nenhum certificado do token está liberado para você. O titular do certificado autoriza outras pessoas em Conta → Certificados." })));
+      return;
+    }
+    for (const c of lista) s.append(el("option", { value: c.id, texto: `${c.apelido} (${c.titular})` }));
+    s.disabled = false;
+    mostrarInfo();
+  })();
+  const ler = () => {
+    if (!s.value) throw new Error("Escolha um certificado do token.");
+    return s.value;
+  };
+  return { campo, ler };
+}
+
+// ---- editor de marcadores (árvore) ---------------------------------------------------------------
+function campoMarcadores(p, id) {
+  const area = el("div", { class: "editor-marcadores", id });
+  const campo = el("div", { class: "campo" }, el("span", { class: "rotulo", texto: p.rotulo }), area,
+    p.ajuda ? el("span", { class: "ajuda", texto: p.ajuda }) : null);
+  area.dataset.editor = "marcadores";
+  setTimeout(() => sincronizarMarcadores(true), 0);
+  const ler = () => {
+    const limpar = (itens) => itens.map((m) => {
+      if (!m.titulo.trim()) throw new Error("Todo marcador precisa de um título.");
+      if (!Number.isInteger(m.pagina) || m.pagina < 1) throw new Error(`Página inválida no marcador “${m.titulo}”.`);
+      return { titulo: m.titulo.trim(), pagina: m.pagina, filhos: limpar(m.filhos || []) };
+    });
+    return limpar(marcadores.itens);
+  };
+  return { campo, ler };
+}
+
+async function sincronizarMarcadores(forcar = false) {
+  const area = document.querySelector("[data-editor=marcadores]");
+  if (!area) return;
+  const s = estado.selecao[0];
+  const doc = s ? s.documento_id : null;
+  if (!forcar && marcadores.doc === doc && marcadores.carregado) { desenharMarcadores(area); return; }
+  marcadores = { doc, itens: [], carregado: false, origem: "" };
+  if (!s) { desenharMarcadores(area); return; }
+  area.replaceChildren(el("p", { class: "ajuda", texto: "Carregando marcadores do arquivo…" }));
+  try {
+    const r = await api("GET", `/api/v1/versoes/${s.versao_id}/marcadores`);
+    const normalizar = (l) => (l || []).map((m) => ({ titulo: String(m.titulo ?? ""), pagina: Number(m.pagina) || 1, filhos: normalizar(m.filhos) }));
+    marcadores.itens = normalizar(r.marcadores);
+    marcadores.origem = marcadores.itens.length ? "Marcadores atuais do arquivo carregados." : "O arquivo ainda não tem marcadores.";
+  } catch (e) {
+    marcadores.origem = e.indisponivel ? "Não foi possível ler os marcadores atuais (recurso ainda não disponível no servidor). Comece do zero." : e.message;
+  }
+  marcadores.carregado = true;
+  if (marcadores.doc === doc) desenharMarcadores(area);
+}
+
+function desenharMarcadores(area) {
+  area.replaceChildren();
+  if (marcadores.origem) area.append(el("p", { class: "ajuda", texto: marcadores.origem }));
+  const total = (estado.selecao[0] && estado.selecao[0].paginas) || null;
+  const lista = (itens, nivel) => {
+    const ul = el("ul", { class: "arvore-marcadores" + (nivel ? " filhos" : "") });
+    itens.forEach((m, i) => {
+      const titulo = el("input", { type: "text", value: m.titulo, "aria-label": `Título do marcador ${i + 1}${nivel ? " (nível " + (nivel + 1) + ")" : ""}`, placeholder: "Título" });
+      titulo.addEventListener("input", () => { m.titulo = titulo.value; });
+      const pag = el("input", { type: "number", min: "1", max: total, value: String(m.pagina), class: "pagina-marcador", "aria-label": `Página do marcador “${m.titulo || i + 1}”` });
+      pag.addEventListener("input", () => { m.pagina = Math.max(1, parseInt(pag.value, 10) || 1); });
+      const redesenhar = () => desenharMarcadores(area);
+      const li = el("li", { class: "no-marcador" },
+        el("div", { class: "linha-marcador" }, icone("marcador", 14), titulo, el("span", { class: "sutil", texto: "pág." }), pag,
+          botao("Subir", { icone: "cima", soIcone: true, classe: "fantasma mini", desativado: i === 0, onclick: () => { [itens[i - 1], itens[i]] = [itens[i], itens[i - 1]]; redesenhar(); } }),
+          botao("Descer", { icone: "baixo", soIcone: true, classe: "fantasma mini", desativado: i === itens.length - 1, onclick: () => { [itens[i + 1], itens[i]] = [itens[i], itens[i + 1]]; redesenhar(); } }),
+          botao("Adicionar submarcador", { icone: "mais", soIcone: true, classe: "fantasma mini", onclick: () => { m.filhos.push({ titulo: "", pagina: m.pagina, filhos: [] }); redesenhar(); } }),
+          botao("Excluir marcador", { icone: "lixeira", soIcone: true, classe: "fantasma mini perigo-texto", onclick: () => { itens.splice(i, 1); redesenhar(); } })));
+      if (m.filhos && m.filhos.length) li.append(lista(m.filhos, nivel + 1));
+      ul.append(li);
+    });
+    return ul;
+  };
+  if (marcadores.itens.length) area.append(lista(marcadores.itens, 0));
+  area.append(el("div", { class: "linha-botoes" },
+    botao("Adicionar marcador", { icone: "mais", classe: "secundario pequeno", onclick: () => { marcadores.itens.push({ titulo: "", pagina: 1, filhos: [] }); desenharMarcadores(area); } }),
+    estado.selecao[0] ? botao("Recarregar do arquivo", { icone: "atualizar", classe: "fantasma pequeno", onclick: () => sincronizarMarcadores(true) }) : null));
+}
+
+// ---- regiões desenhadas no visualizador ----------------------------------------------------------
+function campoRegioes(p, id) {
+  const area = el("div", { class: "editor-regioes", id, "data-editor": "regioes" });
+  const campo = el("div", { class: "campo" }, el("span", { class: "rotulo", texto: p.rotulo }), area,
+    el("span", { class: "ajuda", texto: p.ajuda || (p.maximo === 1 ? "Abra o Visualizador e arraste o mouse sobre a página para marcar a área."
+      : "Abra o Visualizador e arraste o mouse sobre a página para marcar cada área a tarjar.") }));
+  setTimeout(() => app.aoMudarRegioes(), 0);
+  const ler = () => {
+    if (!estado.regioes.length && !p.obrigatorio) return null;  // opcional: o servidor diz se a escolha feita precisa de áreas
+    if (!estado.regioes.length) throw new Error("Desenhe ao menos uma área sobre as páginas no Visualizador.");
+    const s = estado.selecao[0];
+    const recusa = recusaDasAreas(estado, s, "Os trechos marcados");
+    if (recusa) throw new Error(recusa);
+    const r4 = (x) => Math.round(x * 10000) / 10000;
+    return estado.regioes.map((r) => ({ pagina: r.pagina, x: r4(r.x), y: r4(r.y), largura: r4(r.largura), altura: r4(r.altura) }));
+  };
+  return { campo, ler };
+}
+
+app.aoMudarRegioes = () => {
+  const area = document.querySelector("[data-editor=regioes]");
+  if (app.aoMudarCamposNovos) app.aoMudarCamposNovos();
+  if (area) {
+    area.replaceChildren();
+    const doc = estado.regioesDoc && app.arquivo(estado.regioesDoc);
+    if (!estado.regioes.length) area.append(el("p", { class: "ajuda", texto: "Nenhuma área marcada." }));
+    else {
+      if (doc) area.append(el("p", { class: "sutil", texto: `Áreas em “${doc.nome}”:` }));
+      const ul = el("ul", { class: "lista-regioes" });
+      estado.regioes.forEach((r, i) => {
+        const pct = (x) => `${Math.round(x * 100)}%`;
+        ul.append(el("li", {}, el("span", { texto: `Página ${r.pagina}: ${pct(r.largura)} × ${pct(r.altura)}, a ${pct(r.x)} da esquerda e ${pct(r.y)} do topo` }),
+          botao(`Remover área ${i + 1}`, { icone: "fechar", soIcone: true, classe: "fantasma mini", onclick: () => { estado.regioes.splice(i, 1); app.aoMudarRegioes(); } })));
+      });
+      area.append(ul, botao("Limpar todas", { icone: "lixeira", classe: "fantasma pequeno", onclick: () => { estado.regioes = []; app.aoMudarRegioes(); } }));
+    }
+    if (estado.vista !== "visualizador") area.append(app.botaoAbrirVisualizador("Abrir visualizador para desenhar"));
+  }
+  if (app.desenharSobreposicoes) app.desenharSobreposicoes();
+};
+
+// ---- plano de páginas (editor de páginas) ---------------------------------------------------------
+function campoPlano(p, id) {
+  const area = el("div", { class: "campo", id },
+    el("span", { class: "rotulo", texto: p.rotulo }),
+    el("p", { class: "ajuda", texto: "Reordene, gire e exclua páginas na vista Páginas; o plano montado lá é enviado ao executar." }),
+    botao("Abrir editor de páginas", { icone: "paginas", classe: "secundario pequeno", onclick: () => {
+      if (estado.selecao[0]) estado.ativo = estado.selecao[0].documento_id;
+      estado.vista = "paginas"; app.desenharBarra($("#barra-bancada")); app.desenharVista($("#conteudo"));
+    } }));
+  const ler = () => {
+    const s = estado.selecao[0];
+    const plano = s && app.planoPaginas ? app.planoPaginas(s.documento_id) : null;
+    if (plano) return plano;
+    if (s && s.paginas) return Array.from({ length: s.paginas }, (_, i) => ({ pagina: i + 1, rotacao: 0 }));
+    throw new Error("Abra o editor de páginas para montar o plano.");
+  };
+  return { campo: area, ler };
+}
+
+// ------------------------------------------------------------------ execução
+function lerParametros() {
+  const params = {};
+  for (const l of leitores) l.erro("");
+  for (const l of leitores) {
+    if (l.oculto) continue; // campo que não se aplica às escolhas atuais (ex.: x/y fora da posição personalizada)
+    let v;
+    try { v = l.ler(); }
+    catch (e) { l.erro(e.message); if (l.foco) l.foco.focus(); throw e; }
+    if (v !== undefined) params[l.nome] = v;
+  }
+  return params;
+}
+
+/** Cópia dos parâmetros sem os valores sigilosos (senhas e imagens de assinatura não ficam guardadas no estado). */
+function semSigilo(params) {
+  const c = { ...params };
+  for (const l of leitores) if (l.sigiloso) delete c[l.nome];
+  return c;
+}
+
+function limparSigilosos(concluido = true) {
+  for (const l of leitores) {
+    if (!l.sigiloso) continue;
+    if (l.limpar) l.limpar(concluido);
+    else if (l.foco && "value" in l.foco) l.foco.value = "";
+  }
+}
+
+/** Erro do servidor que pertence a um campo: mostra junto ao campo e devolve true. */
+function erroNoCampo(codigo, mensagem) {
+  const nome = CAMPO_DO_ERRO[codigo];
+  const l = nome && leitores.find((x) => x.nome === nome);
+  if (!l) return false;
+  l.erro(mensagem);
+  if (l.foco && !l.foco.disabled) l.foco.focus();
+  return true;
+}
+
+async function enviar(op, confirmado = false) {
+  if (ocupada(execucao)) return;
+  let params;
+  try {
+    if (confirmado && execucao && execucao.params) {
+      // Reenvio após a confirmação: usa os parâmetros já conferidos e relê só os campos sigilosos.
+      params = { ...execucao.params };
+      for (const l of leitores) if (l.sigiloso) {
+        let v;
+        try { v = l.ler(); }
+        catch (e) { const msg = `${e.message} (necessário de novo para continuar)`; l.erro(msg); if (l.foco) l.foco.focus(); throw new Error(msg); }
+        if (v !== undefined && v !== "") params[l.nome] = v;
+      }
+    } else params = lerParametros();
+  }
+  catch (e) { mostrarErroForm(e.message); return; }
+  mostrarErroForm("");
+  const n = estado.selecao.length;
+  const emLote = modoLote(op, n);
+  if (!emLote && (n < op.entradas.minimo || n > op.entradas.maximo)) { mostrarErroForm("Ajuste a seleção de arquivos."); return; }
+  if (confirmado) params[PARAM_OCULTO] = true;
+  const entradas = estado.selecao.map((s) => s.versao_id);
+  const docsEntrada = estado.selecao.map((s) => s.documento_id);
+  const nomes = new Map(estado.selecao.map((s) => [s.versao_id, (app.arquivo(s.documento_id) || {}).nome || nomeDocumento(s.documento_id)]));
+  execucao = { opId: op.id, fase: "enviando", trabalho: null, erro: null, confirmacao: null, sinal: { parar: false }, params: semSigilo(params), docsEntrada, emLote, nomes, lote: null };
+  const minha = execucao;
+  desenharExecucao();
+  app.atualizarSelecaoFerramenta();
+  try {
+    if (emLote) {
+      const lote = await executarLote(op.id, params, entradas, {
+        sinal: minha.sinal,
+        aoMudar: (l) => { minha.lote = l; minha.fase = resumoLote(l).fim ? "lote_fim" : "lote"; if (execucao === minha) desenharExecucao(); },
+      });
+      minha.lote = lote; minha.fase = "lote_fim";
+      await app.carregarArquivos(app.documentosGerados(...(lote.trabalhos || [])));
+      app.desenharVista($("#conteudo"));
+      app.desenharBarra($("#barra-bancada"));
+      const r = resumoLote(lote);
+      if (estado.ferramenta !== op.id) avisar(`Lote de “${op.nome}”: ${r.concluidos} de ${r.total} concluídos.`, r.falhas ? "erro" : "ok");
+    } else {
+      const t = await executarOperacao(op.id, params, entradas, {
+        sinal: minha.sinal,
+        aoMudar: (t) => { minha.trabalho = t; minha.fase = t.estado; if (execucao === minha) desenharExecucao(); },
+      });
+      minha.trabalho = t; minha.fase = t.estado;
+      if (t.estado === "concluido") {
+        await app.carregarArquivos(app.documentosGerados(t));
+        app.desenharVista($("#conteudo"));
+        app.desenharBarra($("#barra-bancada"));
+        if (estado.ferramenta !== op.id) avisar(`“${op.nome}” concluído.`, "ok");
+        if (usaTipo(op, new Set(["regioes", "campos_novos"]))) estado.regioes = [];
+      } else if (t.estado === "falhou") {
+        minha.erro = (t.erro && t.erro.mensagem) || "A operação falhou.";
+        if (estado.ferramenta === op.id && t.erro && erroNoCampo(t.erro.codigo, minha.erro)) minha.noCampo = true;
+        if (estado.ferramenta !== op.id) avisar(`“${op.nome}”: ${minha.erro}`, "erro");
+      }
+    }
+  } catch (e) {
+    if (e.codigo === "assinatura_requer_confirmacao") {
+      minha.fase = "confirmar";
+      minha.confirmacao = e.message;
+      minha.podeConfirmar = op.parametros.some((p) => p.nome === PARAM_OCULTO);
+    } else {
+      minha.fase = "erro";
+      minha.erro = emLote && e.indisponivel ? "O processamento em lote ainda não está disponível neste servidor." : e.message;
+      if (estado.ferramenta === op.id && erroNoCampo(e.codigo, e.message)) minha.noCampo = true;
+    }
+  }
+  // Valores sigilosos não ficam na tela depois do pedido (exceto enquanto aguardam a confirmação acima).
+  if (minha.fase !== "confirmar" && estado.ferramenta === op.id) limparSigilosos(["concluido", "lote_fim"].includes(minha.fase));
+  if (execucao === minha) { desenharExecucao(); app.atualizarSelecaoFerramenta(); }
+}
+
+function mostrarErroForm(msg) {
+  let e = $("#erro-form-op");
+  const form = $("#form-ferramenta");
+  if (!e && form) { e = el("p", { class: "erro", id: "erro-form-op", role: "alert" }); form.append(e); }
+  if (e) e.textContent = msg;
+}
+
+function desenharExecucao() {
+  pintarExecucao();
+  revelarFase(execucao, $("#confirmacao-op"), $("#execucao-op"));
+}
+
+function pintarExecucao() {
+  const alvo = $("#execucao-op");
+  const conf = $("#confirmacao-op");
+  const b = $("#botao-executar");
+  if (!alvo || !conf) return;
+  alvo.replaceChildren(); conf.replaceChildren();
+  const op = operacao(estado.ferramenta);
+  if (!execucao || !op || execucao.opId !== op.id) { if (b && op) b.querySelector("span").textContent = rotuloExecutar(op); return; }
+  const ocupado = ocupada(execucao);
+  if (b) { b.disabled = ocupado || b.disabled; b.querySelector("span").textContent = rotuloExecutar(op); }
+
+  if (execucao.fase === "confirmar") {
+    // Assinar com certificado um arquivo já assinado acrescenta uma assinatura (as anteriores são mantidas e
+    // reconferidas); nas demais ferramentas, alterar o conteúdo invalida as assinaturas existentes.
+    const assinando = op.id === "assinar_certificado" || op.id === "assinar_token";
+    const cx = el("input", { type: "checkbox", id: "confirma-assinado" });
+    const seguir = botao(assinando ? "Assinar mesmo assim" : "Executar mesmo assim", { classe: assinando ? "primario" : "perigo", desativado: true, onclick: () => enviar(op, true) });
+    cx.addEventListener("change", () => { seguir.disabled = !cx.checked; });
+    const caixa = el("div", { class: "alerta alerta-aviso", role: "alert" },
+      el("div", { class: "alerta-titulo" }, icone("assinatura", 16), el("strong", { texto: assinando ? "Arquivo já assinado" : "Arquivo com assinatura digital" })),
+      el("p", { texto: execucao.confirmacao }));
+    if (execucao.podeConfirmar) caixa.append(el("label", { class: "caixa-confirmacao", for: cx.id }, cx,
+      el("span", { texto: assinando ? "Estou ciente e quero acrescentar a minha assinatura a este arquivo."
+        : "Estou ciente de que o resultado não manterá a assinatura digital válida (o original continua preservado)." })),
+    el("div", { class: "linha-botoes" }, botao("Cancelar", { classe: "secundario pequeno", onclick: () => { execucao = null; limparSigilosos(); desenharExecucao(); app.atualizarSelecaoFerramenta(); } }), seguir));
+    else caixa.append(el("p", { class: "erro", texto: "Esta ferramenta não aceita confirmação para arquivos assinados. Escolha outro arquivo." }));
+    conf.append(caixa);
+    return;
+  }
+  if (execucao.fase === "lote") {
+    alvo.append(progressoLote(execucao.lote, { aoCancelar: () => cancelarLote(execucao) }));
+    return;
+  }
+  if (execucao.fase === "lote_fim") { alvo.append(resultadoLote(op, execucao.lote, execucao.nomes)); return; }
+  if (ocupado) {
+    const t = execucao.trabalho;
+    const texto = execucao.fase === "enviando" ? "Enviando pedido…" : SITUACAO[execucao.fase] + "…";
+    alvo.append(el("div", { class: "progresso" },
+      el("div", { class: "progresso-linha" }, el("span", { class: "girando", "aria-hidden": "true" }), el("span", { texto })),
+      el("div", { class: "barra-progresso indeterminada", role: "progressbar", "aria-label": texto }, el("span")),
+      t ? botao("Cancelar trabalho", { icone: "fechar", classe: "fantasma pequeno", onclick: async () => {
+        try { await api("POST", `/api/v1/trabalhos/${t.id}/cancelar`); execucao.sinal.parar = true; execucao.fase = "cancelado"; desenharExecucao(); app.atualizarSelecaoFerramenta(); }
+        catch (e) { avisar(e.message, "erro"); }
+      } }) : null));
+    return;
+  }
+  if (execucao.fase === "erro" || execucao.fase === "falhou") {
+    if (execucao.noCampo) return; // a mensagem já está junto ao campo
+    alvo.append(el("div", { class: "alerta alerta-erro", role: "alert" }, el("div", { class: "alerta-titulo" }, icone("alerta", 16), el("strong", { texto: "Não foi possível concluir" })),
+      el("p", { texto: execucao.erro || "A operação falhou." })));
+    return;
+  }
+  if (execucao.fase === "cancelado") { alvo.append(el("div", { class: "alerta" }, el("p", { texto: "Trabalho cancelado." }))); return; }
+  if (execucao.fase === "concluido") alvo.append(resultadoTrabalho(op, execucao.trabalho));
+}
+
+// ------------------------------------------------------------------ lotes
+async function cancelarLote(ex) {
+  const pendentes = ((ex.lote && ex.lote.trabalhos) || []).filter((t) => !TERMINAIS.includes(t.estado));
+  if (!pendentes.length) return;
+  let falhas = 0;
+  for (const t of pendentes) { try { await api("POST", `/api/v1/trabalhos/${t.id}/cancelar`); } catch { falhas++; } }
+  avisar(falhas ? `${falhas} trabalho(s) não puderam ser cancelados (talvez já tenham terminado).` : "Trabalhos pendentes do lote cancelados.", falhas ? "erro" : "info");
+}
+
+/** Barra de progresso determinada do lote (exportada para a ferramenta Automatizar). */
+function progressoLote(lote, { aoCancelar } = {}) {
+  const r = resumoLote(lote || {});
+  const pct = r.total ? Math.round((r.terminados * 100) / r.total) : 0;
+  const texto = `Lote: ${r.terminados} de ${r.total} ${r.total === 1 ? "terminado" : "terminados"}` + (r.falhas ? ` · ${plural(r.falhas, "falha", "falhas")}` : "");
+  const barra = el("div", { class: "barra-progresso", role: "progressbar", "aria-label": "Progresso do lote", "aria-valuemin": "0",
+    "aria-valuemax": String(r.total || 0), "aria-valuenow": String(r.terminados), "aria-valuetext": texto }, el("span", { class: "barra-progresso-valor" }));
+  barra.firstChild.style.width = pct + "%";
+  return el("div", { class: "progresso" },
+    el("div", { class: "progresso-linha" }, el("span", { class: "girando", "aria-hidden": "true" }), el("span", { texto })),
+    barra,
+    aoCancelar ? botao("Cancelar pendentes", { icone: "fechar", classe: "fantasma pequeno", onclick: aoCancelar }) : null);
+}
+app.progressoLote = progressoLote;
+app.cancelarLote = cancelarLote;
+
+function resultadoLote(op, lote, nomes = new Map()) {
+  const r = resumoLote(lote || {});
+  const tudoOk = r.concluidos === r.total;
+  const caixa = el("div", { class: "resultado resultado-lote" });
+  caixa.append(el("div", { class: "resultado-titulo" + (tudoOk ? "" : " com-falhas") },
+    el("span", { class: "resultado-icone" }, icone(tudoOk ? "check" : "alerta", 16)),
+    el("strong", { texto: `${op.nome}: lote ${tudoOk ? "concluído" : "terminado"}` })));
+  caixa.append(el("p", { class: "ajuda", texto: [`${r.concluidos} de ${r.total} concluídos`, r.falhas ? plural(r.falhas, "falhou", "falharam") : null,
+    r.cancelados ? plural(r.cancelados, "cancelado", "cancelados") : null].filter(Boolean).join(" · ") + "." }));
+  const ul = el("ul", { class: "lista-lote" });
+  const trabalhos = [...((lote && lote.trabalhos) || [])].sort((a, b) => (nomes.get(versaoEntrada(a)) || "").localeCompare(nomes.get(versaoEntrada(b)) || "", "pt-BR"));
+  for (const t of trabalhos) {
+    const nome = nomes.get(versaoEntrada(t)) || "Arquivo";
+    const saida = t.resultado && Array.isArray(t.resultado.saidas) && t.resultado.saidas[0];
+    const detalhe = (t.erro && t.erro.mensagem) || resumoTrabalho(t);
+    ul.append(el("li", { class: "item-lote" },
+      el("span", { class: "selo selo-trabalho-" + t.estado, texto: SITUACAO[t.estado] || t.estado }),
+      el("span", { class: "item-lote-texto" }, el("span", { class: "saida-nome", texto: nome, title: nome }), detalhe ? el("span", { class: t.erro ? "erro" : "sutil", texto: detalhe }) : null),
+      el("span", { class: "saida-acoes" },
+        resultadoDisponivel(t) && t.resultado.arquivo ? botaoBaixarTrabalho(t) : null,
+        saida && app.arquivo(saida.documento_id) ? botao(`Abrir o resultado de “${nome}”`, { icone: "olho", soIcone: true, classe: "fantasma mini", onclick: () => {
+          estado.ativo = saida.documento_id; estado.vista = "visualizador"; app.desenharBarra($("#barra-bancada")); app.desenharVista($("#conteudo"));
+        } }) : null)));
+  }
+  if (trabalhos.length) caixa.append(ul);
+  caixa.append(el("p", { class: "ajuda", texto: "Os trabalhos do lote também aparecem em Atividade, agrupados." }));
+  return caixa;
+}
+app.resultadoLote = resultadoLote;
+
+function botaoBaixarTrabalho(t) {
+  const nome = t.resultado.arquivo.nome || "arquivo";
+  const b = botao(`Baixar ${nome}`, { icone: "baixar", soIcone: true, classe: "fantasma mini", onclick: async () => {
+    b.disabled = true;
+    try { await baixarResultado(t); } catch (e) { avisar(e.message, "erro"); } finally { b.disabled = false; }
+  } });
+  return b;
+}
+
+// ------------------------------------------------------------------ resultados
+function resultadoTrabalho(op, t) {
+  const r = t.resultado || {};
+  const caixa = el("div", { class: "resultado" });
+  caixa.append(el("div", { class: "resultado-titulo" }, el("span", { class: "resultado-icone" }, icone("check", 16)), el("strong", { texto: `${op.nome}: concluído` })));
+
+  if (Array.isArray(r.saidas) && r.saidas.length) {
+    const ul = el("ul", { class: "lista-saidas" });
+    const intervalos = conferenciaBates(r.conferencia) ? r.conferencia.intervalos : [];
+    r.saidas.forEach((s, i) => ul.append(itemSaida(s, intervalos[i])));
+    caixa.append(ul);
+    const CONFERENCIA = { conferida: !r.conferencia || "comparadas" in r.conferencia ? "Ordem das páginas conferida por leitor independente." : "Resultado conferido por leitor independente.", divergente: "Atenção: a conferência independente encontrou divergência na ordem das páginas.",
+      falhou: "Não foi possível conferir a ordem das páginas de forma independente.",
+      nao_verificada: "O leitor independente não conseguiu confirmar o resultado por inteiro. Confira as páginas antes de usar." };
+    if (r.conferencia && !conferenciaEspecial(r.conferencia) && r.conferencia.estado !== "nao_aplicavel") caixa.append(el("p", { class: r.conferencia.estado === "divergente" ? "erro" : "ajuda",
+      texto: CONFERENCIA[r.conferencia.estado] || `Conferência da ordem: ${r.conferencia.estado}.` }));
+    if (op.altera_conteudo !== false && !Array.isArray(r.verificacoes) && !conferenciaEspecial(r.conferencia))
+      caixa.append(el("p", { class: "ajuda", texto: "Lembre-se de verificar as tarjas do resultado antes de compartilhar." }));
+  }
+  if (r.conferencia && r.conferencia.acima_do_limite) caixa.append(blocoAviso(`Ficou acima do limite, por ter uma página só que já é maior que ele: ${r.conferencia.acima_do_limite.map((n) => `parte ${n}`).join(", ")}. Use “Comprimir” nela.`));
+  if (r.conferencia && r.conferencia.paginas_retiradas && r.conferencia.paginas_retiradas.length) caixa.append(el("p", { class: "ajuda",
+    texto: `Páginas retiradas, por serem folhas separadoras: ${r.conferencia.paginas_retiradas.join(", ")}. O original continua inteiro.` }));
+  if (conferenciaAutomacao(r.conferencia)) caixa.append(resultadoAutomacao(r.conferencia));
+  if (conferenciaBates(r.conferencia)) caixa.append(resultadoBates(op, r.conferencia));
+  if (conferenciaDeItens(r.conferencia)) caixa.append(...resultadoDeItens(r.conferencia));
+  if (conferenciaDeAssinatura(r.conferencia)) caixa.append(resultadoAssinaturaAplicada(r.conferencia));
+  else if (conferenciaVisual(r.conferencia)) caixa.append(resultadoAssinaturaVisual(r.conferencia));
+  if (r.arquivo && r.expirado_em) caixa.append(avisoExpirado());
+  else if (r.arquivo) caixa.append(arquivoExportado(t), ...conferenciaDoArquivo(r.conferencia));
+  if (Array.isArray(r.verificacoes)) for (const v of r.verificacoes) caixa.append(resultadoVerificacao({ ...v, apos: true, total: r.verificacoes.length }));
+  if (r.verificacao_id || op.saida === "verificacao") caixa.append(resultadoVerificacao(r));
+  if (r.comparacao && r.expirado_em) caixa.append(avisoExpirado());
+  else if (r.comparacao) caixa.append(resultadoComparacao(t));
+  if (Array.isArray(r.assinaturas)) caixa.append(resultadoAssinaturas(r));
+  if (r.inspecao && r.expirado_em) caixa.append(avisoExpirado());
+  else if (r.inspecao) caixa.append(resultadoInspecao(t));
+  if (r.ocr && r.expirado_em) caixa.append(avisoExpirado());
+  else if (r.ocr) caixa.append(resultadoOcr(t));
+  if (r.edicao_texto && r.expirado_em) caixa.append(avisoExpirado());
+  else if (r.edicao_texto) caixa.append(resultadoEdicaoTexto(t));
+  if (r.renomeado) caixa.append(resultadoRenomeado(r.renomeado));
+  if (r.conferencia && Array.isArray(r.saidas)) caixa.append(...notasDaConferencia(r.conferencia));
+  return caixa;
+}
+
+/** Imagem e cor, fontes e notas: o que a conferência independente encontrou além de “conferido”. */
+function notasDaConferencia(c) {
+  const itens = [];
+  if (c.imagens_removidas != null) itens.push(el("p", { class: "ajuda", texto: `${plural(c.imagens_removidas, "imagem removida", "imagens removidas")}`
+    + (c.imagens_restantes ? `; ${plural(c.imagens_restantes, "imagem ficou", "imagens ficaram")} (dentro de anotações ou desenhos agrupados).` : ".") }));
+  if (Array.isArray(c.paginas_em_branco) && c.paginas_em_branco.length) itens.push(blocoAviso(`${c.paginas_em_branco.length === 1 ? "A página" : "As páginas"} `
+    + `${c.paginas_em_branco.join(", ")} ${c.paginas_em_branco.length === 1 ? "ficou" : "ficaram"} em branco: eram só imagem (digitalização). O original continua preservado.`));
+  if (c.texto_pesquisavel === false) itens.push(blocoAviso(c.aviso || "O resultado é só imagem: o texto deixou de ser selecionável e pesquisável."));
+  if (Array.isArray(c.sem_incorporar_antes)) {
+    const feitas = c.sem_incorporar_antes.filter((f) => !(c.sem_incorporar_depois || []).includes(f));
+    itens.push(el("p", { class: "ajuda", texto: `Fontes incorporadas: ${feitas.join(", ") || "nenhuma"}.` }));
+    if ((c.sem_incorporar_depois || []).length) itens.push(blocoAviso(`Continuam sem incorporar: ${c.sem_incorporar_depois.join(", ")}.`));
+  }
+  if (c.corrigidas != null) itens.push(el("p", { class: "ajuda", texto: `${plural(c.corrigidas, "palavra corrigida", "palavras corrigidas")}, `
+    + `${plural(c.removidas, "removida", "removidas")}; texto pesquisável em ${c.paginas_com_texto} de ${plural(c.paginas, "página", "páginas")}. As imagens das páginas não mudaram.` }));
+  if (c.notas != null) itens.push(el("p", { class: "ajuda", texto: `${plural(c.notas, "comentário gravado", "comentários gravados")} como nota no PDF`
+    + (c.resolvidos_fora ? `; ${plural(c.resolvidos_fora, "comentário resolvido ficou", "comentários resolvidos ficaram")} de fora.` : ".") }));
+  if (c.editados != null) {
+    // "editados" conta todas as edições, inclusive os parágrafos apagados e os movidos.
+    const detalhe = [c.removidos ? plural(c.removidos, "apagado", "apagados") : "", c.movidos ? plural(c.movidos, "movido", "movidos") : ""].filter(Boolean);
+    itens.push(el("p", { class: "ajuda", texto: plural(c.editados, "parágrafo editado", "parágrafos editados")
+      + (detalhe.length ? ` (${detalhe.join(", ")})` : "")
+      + (Array.isArray(c.fontes) && c.fontes.length ? `; texto redesenhado com ${c.fontes.join(", ")}.` : ".") }));
+  }
+  if (Array.isArray(c.sobreposicoes) && c.sobreposicoes.length) itens.push(blocoAviso(`${c.sobreposicoes.length === 1 ? "Na página" : "Nas páginas"} `
+    + `${c.sobreposicoes.join(", ")}, um parágrafo editado encosta em outro texto ou passou por cima dele. Confira no visualizador.`));
+  return itens;
+}
+
+/** Leitura do OCR para revisão: o resumo vem no trabalho; as palavras, do relatório cifrado (tela em revisao_ocr.js). */
+function resultadoOcr(t) {
+  const o = t.resultado.ocr;
+  const itens = [["Palavras lidas", o.palavras], ["Para conferir", o.suspeitas], ["Confiança média", o.media == null ? "—" : `${Math.round(o.media)}%`],
+    ["Páginas lidas", o.paginas_lidas]];
+  if (o.paginas_puladas) itens.push(["Páginas de fora", o.paginas_puladas]);
+  const caixa = el("div", { class: "inspecao" }, listaDefinicoes(itens));
+  if (o.paginas_puladas) caixa.append(el("p", { class: "ajuda", texto: "Páginas que já tinham texto ficam de fora: o OCR só vale para páginas digitalizadas." }));
+  caixa.append(botao("Revisar palavras", { icone: "editar", classe: "primario largo", onclick: () => app.abrirRevisaoOcr(t) }));
+  return caixa;
+}
+
+/** Leitura dos parágrafos para edição: as contagens vêm no trabalho; o texto e as posições, do relatório cifrado (editor_texto.js). */
+function resultadoEdicaoTexto(t) {
+  const r = t.resultado.edicao_texto;
+  const itens = [["Páginas lidas", r.paginas], ["Parágrafos", r.paragrafos]];
+  if (r.recortados) itens.push(["Não editáveis (recorte)", r.recortados]);
+  const caixa = el("div", { class: "inspecao" }, listaDefinicoes(itens));
+  caixa.append(botao("Editar parágrafos", { icone: "editar", classe: "primario largo", onclick: () => app.abrirEditorTexto(t) }));
+  return caixa;
+}
+
+/** Relatórios de inspeção (propriedades, PDF/A, JavaScript): o resumo vem no trabalho; o detalhe, do relatório cifrado. */
+function resultadoInspecao(t) {
+  const r = t.resultado.inspecao;
+  const dl = el("dl", { class: "resumo-inspecao" });
+  for (const [k, v] of r.resumo || []) dl.append(el("dt", { texto: k }), el("dd", { texto: String(v ?? "—") }));
+  const caixa = el("div", { class: "inspecao" }, dl);
+  for (const a of r.alertas || []) caixa.append(el("div", { class: "alerta alerta-aviso" },
+    el("div", { class: "alerta-titulo" }, icone("alerta", 16), el("strong", { texto: "Atenção" })), el("p", { texto: a })));
+  if (t.resultado.relatorio) caixa.append(botao("Ver relatório completo", { icone: "lista", classe: "secundario largo", onclick: () => abrirRelatorioInspecao(t) }));
+  return caixa;
+}
+
+function listaDefinicoes(itens) {
+  const dl = el("dl", { class: "resumo-inspecao" });
+  for (const [k, v] of itens) dl.append(el("dt", { texto: k }), el("dd", { texto: String(v ?? "—") }));
+  return dl;
+}
+
+async function abrirRelatorioInspecao(t) {
+  let rel;
+  try { rel = await api("GET", `/api/v1/trabalhos/${t.id}/relatorio`); }
+  catch (e) { avisar(e.message, "erro"); return; }
+  await dialogo(rel.titulo || "Relatório", (corpo) => {
+    if (rel.aviso) corpo.append(el("p", { class: "sutil", texto: rel.aviso }));
+    if (!(rel.secoes || []).length) corpo.append(vazio("Nada a mostrar.", "check"));
+    for (const s of rel.secoes || []) {
+      const sec = el("section", { class: "secao-inspecao" }, el("h3", { texto: s.titulo }));
+      if (s.nota) sec.append(el("p", { class: "ajuda", texto: s.nota }));
+      if (s.itens && s.itens.length) sec.append(listaDefinicoes(s.itens));
+      if (s.tabela && (s.tabela.linhas || []).length) {
+        const corpoTabela = el("tbody", {}, ...s.tabela.linhas.map((l) => el("tr", {}, ...l.map((v) => el("td", { texto: String(v ?? "—") })))));
+        sec.append(el("div", { class: "tabela-rolagem" }, el("table", { class: "tabela tabela-inspecao" },
+          el("thead", {}, el("tr", {}, ...s.tabela.colunas.map((c) => el("th", { scope: "col", texto: c })))), corpoTabela)));
+      } else if (s.tabela) sec.append(el("p", { class: "sutil", texto: "Nenhum item." }));
+      // código de script: só texto (textContent), nunca interpretado
+      if (s.codigo != null) sec.append(el("pre", { class: "codigo-inspecao", texto: s.codigo }));
+      corpo.append(sec);
+    }
+  }, { largo: true });
+}
+app.abrirRelatorioInspecao = abrirRelatorioInspecao;
+app.resultadoTrabalho = resultadoTrabalho;
+
+/** Renomear pelo título: mostra o nome anterior e permite voltar a ele. */
+function resultadoRenomeado(rn) {
+  const frase = el("p", { texto: `O documento “${rn.de}” agora se chama “${rn.para}”. O conteúdo e as versões não mudaram.` });
+  const caixa = el("div", { class: "renomeado" }, frase);
+  const desfazer = botao("Desfazer", { icone: "voltar", classe: "fantasma pequeno", onclick: async () => {
+    desfazer.disabled = true;
+    try {
+      await api("PATCH", `/api/v1/arquivos/${rn.documento_id}`, { nome: rn.de });
+    } catch (e) { avisar(e.message, "erro"); desfazer.disabled = false; return; }
+    frase.textContent = `O nome voltou a ser “${rn.de}”.`;
+    desfazer.remove();
+    avisar(`O nome voltou a ser “${rn.de}”.`, "ok");
+    await app.carregarArquivos();
+    app.atualizarTudo(); // a grade e a bancada mostram o nome de volta
+  } });
+  caixa.append(desfazer);
+  return caixa;
+}
+app.resultadoTrabalho = resultadoTrabalho;
+
+// Formas de `resultado.conferencia`: ordem de páginas (padrão), assinatura digital ou assinatura visual (carimbo).
+const conferenciaDeAssinatura = (c) => !!(c && (c.assinatura || "assinaturas_depois" in c));
+const conferenciaVisual = (c) => !!(c && c.posicao && typeof c.posicao === "object");
+const conferenciaAutomacao = (c) => !!(c && c.automacao && Array.isArray(c.passos));
+const conferenciaBates = (c) => !!(c && Array.isArray(c.intervalos));
+const conferenciaDeItens = (c) => !!(c && ("campos" in c || "anexos" in c));
+const conferenciaEspecial = (c) => conferenciaDeAssinatura(c) || conferenciaVisual(c) || conferenciaAutomacao(c) || conferenciaBates(c) || conferenciaDeItens(c);
+
+/** Numeração Bates: conferência e ponto de partida do próximo lote (o intervalo de cada documento vai junto do arquivo gerado). */
+function resultadoBates(op, c) {
+  const caixa = el("div", { class: "resultado-bates" }, el("p", { class: "ajuda", texto: c.estado === "conferida" ? "Numeração conferida página a página por leitor independente."
+    : "A numeração está em todas as páginas, mas o texto original não pôde ser comparado por inteiro. Confira o resultado." }));
+  if (leitor("inicio") && estado.ferramenta === op.id) caixa.append(botao(`Continuar a partir de ${c.proximo}`, { icone: "bates", classe: "secundario pequeno", onclick: () => {
+    const l = leitor("inicio"); l.foco.value = String(c.proximo); l.foco.focus();
+  } }));
+  else caixa.append(el("p", { class: "ajuda", texto: `Próximo número livre: ${c.proximo}.` }));
+  return caixa;
+}
+
+/** Formulários e anexos: quantos itens foram relidos no resultado e o que ainda falta preencher. */
+function resultadoDeItens(c) {
+  const texto = "campos" in c ? `${plural(c.campos, "campo conferido", "campos conferidos")} no resultado.`
+    : c.anexos ? `${plural(c.anexos, "anexo conferido", "anexos conferidos")} no resultado (nome e conteúdo).` : "O PDF ficou sem anexos.";
+  const vazios = c.obrigatorios_vazios || [];
+  return [el("p", { class: "ajuda", texto }),
+    vazios.length ? el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("alerta", 16), el("strong", { texto: "Campos obrigatórios vazios" })), el("p", { texto: vazios.join(", ") + "." })) : null].filter(Boolean);
+}
+
+const ROTULO_CONFERENCIA = { conferida: "conferida", concluida: "concluída", divergente: "divergente", falhou: "falhou" };
+/** Resultado de executar_automacao: os passos como lista de conferência. */
+function resultadoAutomacao(c) {
+  const ok = c.estado === "concluida";
+  const ol = el("ol", { class: "lista-checklist" });
+  for (const ps of c.passos) {
+    const est = ps.conferencia && typeof ps.conferencia === "object" ? ps.conferencia.estado : ps.conferencia;
+    const atencao = ["divergente", "falhou", "indicios"].includes(est);
+    const arquivos = Array.isArray(ps.arquivos) ? ps.arquivos.length : ps.arquivos;
+    const detalhes = [arquivos != null ? plural(arquivos, "arquivo", "arquivos") : null, ps.tamanho_bytes != null ? tamanho(ps.tamanho_bytes) : null,
+      est && est !== "nao_aplicavel" ? `conferência: ${ROTULO_VERIF[est] || ROTULO_CONFERENCIA[est] || String(est).replace(/_/g, " ")}` : null].filter(Boolean).join(" · ");
+    ol.append(el("li", { class: "item-checklist" + (atencao ? " atencao" : "") },
+      el("span", { class: "marca-checklist", "aria-hidden": "true" }, icone(atencao ? "alerta" : "check", 13)),
+      el("span", { class: "texto-checklist" }, el("span", { class: "nome-passo", texto: `${ps.passo ?? ""}${ps.passo != null ? ". " : ""}${ps.nome || nomeOperacao(ps.operacao)}` }),
+        detalhes ? el("span", { class: "sutil", texto: detalhes }) : null)));
+  }
+  return el("div", { class: "checklist-automacao" },
+    el("p", { class: "checklist-titulo" }, icone("automacao", 15), el("strong", { texto: `Automação “${(c.automacao && c.automacao.nome) || "sem nome"}”` }),
+      el("span", { class: ok ? "sutil" : "erro", texto: ok ? plural(c.passos.length, "passo concluído", "passos concluídos") : `situação: ${c.estado}` })),
+    ol);
+}
+
+function blocoAviso(texto) {
+  return el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("info", 16), el("strong", { texto: "Importante" })), el("p", { texto }));
+}
+
+function resultadoAssinaturaAplicada(c) {
+  const caixa = el("div", { class: "assinaturas" });
+  const ok = c.estado === "conferida";
+  const contagem = c.assinaturas_antes != null && c.assinaturas_depois != null
+    ? `O arquivo tinha ${plural(c.assinaturas_antes, "assinatura", "assinaturas")} e agora tem ${c.assinaturas_depois}.` : null;
+  caixa.append(el("div", { class: "alerta " + (ok ? "alerta-ok" : "alerta-erro"), role: ok ? null : "alert" },
+    el("div", { class: "alerta-titulo" }, icone(ok ? "check" : "alerta", 16),
+      el("strong", { texto: ok ? (c.removida ? "Assinatura digital removida e conferida" : "Assinatura aplicada e conferida") : `A conferência da assinatura não confirmou o resultado (${c.estado}).` })),
+    contagem ? el("p", { texto: contagem }) : null,
+    c.titular ? el("p", { texto: `Titular do certificado: ${c.titular}` }) : null));
+  if (c.assinatura) caixa.append(cartaoAssinatura(c.assinatura, 0));
+  if (c.aviso) caixa.append(blocoAviso(c.aviso));
+  return caixa;
+}
+
+function resultadoAssinaturaVisual(c) {
+  const caixa = el("div", { class: "assinaturas" });
+  const ok = c.estado === "conferida";
+  const pos = c.posicao || {};
+  const n = (x) => (x == null ? "?" : Math.round(Number(x)));
+  caixa.append(el("div", { class: "alerta " + (ok ? "alerta-ok" : "alerta-erro"), role: ok ? null : "alert" },
+    el("div", { class: "alerta-titulo" }, icone(ok ? "check" : "alerta", 16),
+      el("strong", { texto: ok ? "Imagem da assinatura aplicada e conferida" : `A conferência não confirmou o resultado (${c.estado}).` })),
+    el("p", { texto: `Página ${c.pagina ?? "?"}${c.paginas ? ` de ${c.paginas}` : ""}; área de ${n(pos.largura)} × ${n(pos.altura)} pt a (${n(pos.x)}, ${n(pos.y)}) pt do canto inferior esquerdo.` })));
+  caixa.append(blocoAviso(c.aviso || "Uma assinatura visual é só uma imagem na página: não é assinatura digital e não garante autoria nem integridade."));
+  return caixa;
+}
+
+/** Exportações: o que outro leitor encontrou no PDF e também está no arquivo gerado. */
+function conferenciaDoArquivo(c) {
+  if (!c) return [];
+  if (c.estado === "nao_aplicavel") return [blocoAviso("O PDF não tem texto para comparar com o arquivo. Se ele for digitalizado, use o OCR antes de converter.")];
+  const texto = "imagens" in c ? `${plural(c.imagens, "imagem extraída", "imagens extraídas")}.`
+    : "fotos" in c ? `${plural(c.fotos, "foto separada", "fotos separadas")}.` + (c.descartadas
+      ? ` ${plural(c.descartadas, "recorte estreito, como uma linha de texto, ficou", "recortes estreitos, como linhas de texto, ficaram")} de fora.` : "")
+    : "palavras" in c ? `${c.encontradas} de ${plural(c.palavras, "palavra diferente", "palavras diferentes")} do PDF estão no arquivo.`
+    : "tabelas" in c ? `${plural(c.tabelas, "tabela encontrada", "tabelas encontradas")}, com ${plural(c.celulas, "célula preenchida", "células preenchidas")}.`
+    : "paginas" in c ? `${plural(c.paginas, "página conferida", "páginas conferidas")} no arquivo.` : "";
+  if (c.estado === "conferida") return [el("p", { class: "ajuda", texto: `Conteúdo conferido. ${texto}`.trim() })];
+  return [el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("alerta", 16), el("strong", { texto: "Confira o arquivo" })),
+    el("p", { texto: `A conferência encontrou diferenças. ${texto} Compare com o PDF antes de usar.` }))];
+}
+
+const avisoExpirado = () => el("p", { class: "ajuda", texto: "Este resultado expirou: arquivos exportados e relatórios ficam guardados por um prazo definido pela administração. Execute a ferramenta de novo para gerar outro." });
+
+/** Saída "arquivo" (exportações): não vira versão; baixa-se de GET /trabalhos/{id}/arquivo. */
+function arquivoExportado(t) {
+  const arq = t.resultado.arquivo;
+  const nome = arq.nome || "arquivo";
+  const [tipo, ic] = tipoArquivo(arq.tipo);
+  const baixar = botao(`Baixar ${nome}`, { icone: "baixar", classe: "primario largo botao-baixar-arquivo", title: `Baixar ${nome}`, onclick: async () => {
+    baixar.disabled = true;
+    try { await baixarResultado(t); } catch (e) { avisar(e.message, "erro"); } finally { baixar.disabled = false; }
+  } });
+  return el("div", { class: "arquivo-exportado" },
+    el("div", { class: "saida" }, el("span", { class: "saida-icone" }, icone(ic, 18)),
+      el("span", { class: "saida-texto" }, el("span", { class: "saida-nome", texto: nome, title: nome }),
+        el("span", { class: "sutil", texto: [tipo, tamanho(arq.tamanho_bytes)].filter(Boolean).join(" · ") }))),
+    baixar,
+    arq.sha256 ? el("p", { class: "sutil hash", texto: `SHA-256: ${arq.sha256}`, title: arq.sha256 }) : null,
+    el("p", { class: "ajuda", texto: "O arquivo não fica em Meus arquivos. Você pode baixá-lo de novo em Atividade." }));
+}
+
+function itemSaida(s, intervalo = null) {
+  const doc = estado.conhecidos.get(s.documento_id);
+  const nome = doc ? doc.nome : nomeDocumento(s.documento_id);
+  const li = el("li", { class: "saida" });
+  li.append(el("span", { class: "saida-icone" }, icone("pdf", 18)),
+    el("span", { class: "saida-texto" }, el("span", { class: "saida-nome", texto: nome, title: nome }),
+      el("span", { class: "sutil", texto: [s.numero ? `v${s.numero}` : null, s.paginas != null ? plural(s.paginas, "página", "páginas") : null, doc && doc.sou_dono ? "em Meus arquivos" : null].filter(Boolean).join(" · ") }),
+      intervalo ? el("strong", { class: "saida-intervalo", texto: intervalo.primeiro === intervalo.ultimo ? intervalo.primeiro : `${intervalo.primeiro} a ${intervalo.ultimo}` }) : null),
+    el("span", { class: "saida-acoes" },
+      botao(`Visualizar “${nome}”`, { icone: "olho", soIcone: true, classe: "fantasma mini", onclick: () => { estado.ativo = s.documento_id; estado.vista = "visualizador"; app.desenharBarra($("#barra-bancada")); app.desenharVista($("#conteudo")); } }),
+      botao(`Detalhes de “${nome}”`, { icone: "info", soIcone: true, classe: "fantasma mini", onclick: () => app.abrirDetalhes(s.documento_id) }),
+      botao(`Baixar “${nome}”`, { icone: "baixar", soIcone: true, classe: "fantasma mini", onclick: () => baixarComo(`/api/v1/versoes/${s.versao_id}/conteudo`, nome).catch((e) => avisar(e.message, "erro")) }),
+      botao(`Selecionar somente “${nome}”`, { icone: "selecionar-todos", soIcone: true, classe: "fantasma mini", onclick: () => {
+        const a = app.arquivo(s.documento_id); if (!a) return;
+        estado.selecao = []; app.alternarSelecao(a);
+      } })));
+  return li;
+}
+
+function resultadoVerificacao(r) {
+  const bloco = el("div", { class: "verificacao-resultado" });
+  const nAchados = Array.isArray(r.achados) ? r.achados.length : r.achados;
+  if (r.apos) {
+    const doc = r.versao_id && app.arquivoDaVersao(r.versao_id);
+    bloco.append(el("p", { class: "rotulo", texto: r.total > 1 && doc ? `Verificação de tarjas de “${doc.nome}”` : "Verificação de tarjas do resultado" }));
+  }
+  bloco.append(el("div", { class: "linha" }, seloVerificacao({ estado: r.estado }), nAchados ? el("span", { class: "sutil", texto: plural(nAchados, "achado", "achados") }) : null));
+  const paginas = (r.paginas || []).join(", ");
+  const texto = { sem_indicios: "Nenhum indício de tarja falsa, marcação pendente ou texto oculto.",
+    indicios: `Possível(is) falha(s) de tarja${paginas ? ` na(s) página(s) ${paginas}` : ""}. Veja as regiões destacadas.`,
+    inconclusiva: "Verificação inconclusiva: a liberação automática (link externo) fica bloqueada." }[r.estado];
+  if (texto) bloco.append(el("p", { texto }));
+  const detalhes = el("div", { class: "achados" });
+  bloco.append(detalhes);
+  if (Array.isArray(r.achados) && r.achados.length && r.versao_id) detalhes.append(app.listaAchados(r.versao_id, r.achados));
+  else if (r.versao_id && (nAchados || r.estado !== "sem_indicios")) carregarAchados(r.versao_id, r.verificacao_id, detalhes);
+  return bloco;
+}
+
+async function carregarAchados(versaoId, verificacaoId, alvo) {
+  try {
+    const d = await api("GET", `/api/v1/versoes/${versaoId}/verificacoes`);
+    const v = d.verificacoes.find((x) => x.id === verificacaoId) || d.verificacoes[0];
+    if (!v) return;
+    if (v.estado === "inconclusiva" && v.motivo) alvo.append(el("p", { class: "erro", texto: v.motivo }));
+    if (v.achados && v.achados.length) alvo.append(app.listaAchados(versaoId, v.achados));
+  } catch (e) { alvo.append(el("p", { class: "erro", texto: e.message })); }
+}
+
+function resultadoComparacao(t) {
+  const res = (t.resultado.comparacao && t.resultado.comparacao.resumo) || {};
+  const item = (rotulo, valor, classe = "") => el("div", { class: "estatistica " + classe }, el("span", { class: "estatistica-valor", texto: String(valor ?? "–") }), el("span", { class: "estatistica-rotulo", texto: rotulo }));
+  return el("div", { class: "comparacao-resumo" },
+    el("div", { class: "estatisticas" }, item("Páginas em A", res.paginas_a), item("Páginas em B", res.paginas_b),
+      item("Alteradas", res.alteradas, res.alteradas ? "destaque" : ""), item("Iguais", res.iguais)),
+    res.aviso ? blocoAviso(res.aviso) : null,
+    botao("Ver relatório de diferenças", { icone: "comparar", classe: "secundario largo", onclick: () => abrirRelatorio(t) }));
+}
+
+const ROTULO_ASSINATURA = { tipo: "Tipo", signatario: "Signatário", titular: "Titular do certificado", emissor: "Emissor", data: "Data da assinatura",
+  motivo: "Motivo", local: "Local", valido_de: "Certificado válido de", valido_ate: "Certificado válido até", algoritmo: "Algoritmo",
+  campo: "Campo", referencia_de_tempo: "Referência de tempo", revogacao: "Revogação", erro_cadeia: "Problema na cadeia",
+  numero_serie: "Número de série", tamanho_chave: "Tamanho da chave (bits)", erro: "Erro", mensagem: "Mensagem" };
+const VERIFICACOES_ASSINATURA = [["valida", "Assinatura íntegra"], ["cadeia_valida", "Cadeia de certificados válida"], ["confiavel", "Emissor confiável"],
+  ["dentro_da_validade", "Certificado dentro da validade"], ["cobre_documento_inteiro", "Cobre o documento inteiro"]];
+
+function valorLegivel(v) {
+  if (v === true) return "Sim";
+  if (v === false) return "Não";
+  if (v == null) return "–";
+  if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T/.test(v)) return new Date(v).toLocaleString("pt-BR");
+  if (Array.isArray(v)) return v.map(valorLegivel).join(", ");
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+app.valorLegivel = valorLegivel;
+app.rotuloChave = (k, mapa = {}) => mapa[k] || (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, " ");
+
+function resultadoAssinaturas(r) {
+  const lista = r.assinaturas;
+  const caixa = el("div", { class: "assinaturas" });
+  if (r.aviso) caixa.append(el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("info", 16), el("strong", { texto: "Importante" })), el("p", { texto: r.aviso })));
+  if (!lista.length) { caixa.append(el("p", { class: "ajuda", texto: "Nenhuma assinatura digital encontrada no arquivo." })); return caixa; }
+  caixa.append(el("p", { class: "sutil", texto: plural(r.total ?? lista.length, "assinatura encontrada", "assinaturas encontradas") }));
+  lista.forEach((a, i) => caixa.append(cartaoAssinatura(a, i)));
+  return caixa;
+}
+
+function cartaoAssinatura(a, i) {
+  {
+    a = a || {};
+    const conhecidas = VERIFICACOES_ASSINATURA.filter(([k]) => k in a);
+    const ok = conhecidas.length ? conhecidas.every(([k]) => a[k] === true) && !a.erro : a.valida === true;
+    const cartaoA = el("section", { class: "cartao-assinatura" + (ok ? " ok" : " problema") });
+    cartaoA.append(el("div", { class: "cartao-assinatura-topo" }, icone("assinatura", 16),
+      el("strong", { texto: a.signatario || a.titular || `Assinatura ${i + 1}` }),
+      el("span", { class: "selo " + (ok ? "selo-sem_indicios" : a.valida === false || a.erro ? "selo-indicios" : "selo-inconclusiva"),
+        texto: ok ? "Válida" : a.valida === false || a.erro ? "Com problema" : "Com ressalvas" })));
+    if (conhecidas.length || "autoassinado" in a) {
+      const ul = el("ul", { class: "checagens" });
+      for (const [k, rot] of conhecidas) ul.append(el("li", { class: a[k] ? "sim" : "nao" }, icone(a[k] ? "check" : "fechar", 14), el("span", { texto: rot })));
+      if (a.autoassinado) ul.append(el("li", { class: "nao" }, icone("alerta", 14), el("span", { texto: "Certificado autoassinado" })));
+      cartaoA.append(ul);
+    }
+    const dl = el("dl", { class: "lista-dados" });
+    const ignorar = new Set([...VERIFICACOES_ASSINATURA.map(([k]) => k), "autoassinado", "signatario"]);
+    const chaves = [...Object.keys(ROTULO_ASSINATURA).filter((k) => k in a), ...Object.keys(a).filter((k) => !(k in ROTULO_ASSINATURA))];
+    for (const k of chaves) {
+      if (ignorar.has(k) || a[k] == null || a[k] === "") continue;
+      dl.append(el("dt", { texto: app.rotuloChave(k, ROTULO_ASSINATURA) }), el("dd", { class: k === "erro" ? "erro" : "", texto: valorLegivel(a[k]) }));
+    }
+    if (dl.childElementCount) cartaoA.append(dl);
+    return cartaoA;
+  }
+}
+
+// ---- relatório de comparação -------------------------------------------------------------------
+const ROTULO_PAGINA_CMP = { igual: "Igual", alterada: "Alterada", somente_a: "Só no arquivo A", somente_b: "Só no arquivo B" };
+
+async function abrirRelatorio(t) {
+  if (!t.resultado) t.resultado = {};
+  let rel;
+  try { rel = await api("GET", `/api/v1/trabalhos/${t.id}/relatorio`); }
+  catch (e) { avisar(e.indisponivel ? "O relatório detalhado ainda não está disponível neste servidor." : e.message, "erro"); return; }
+  await app.garantirVersoes(t.entradas || []).catch(() => {}); // sem os nomes, o relatório ainda abre
+  const [a, b] = (t.entradas || []).map((vid) => (app.arquivoDaVersao(vid) || {}).nome);
+  await dialogo("Relatório de comparação", (corpo) => {
+    let modo = "lado";
+    let soAlteradas = true;
+    const area = el("div", { class: "relatorio" });
+    const cx = el("input", { type: "checkbox", id: "so-alteradas" }); cx.checked = true;
+    cx.addEventListener("change", () => { soAlteradas = cx.checked; desenhar(); });
+    const seg = el("div", { class: "segmentado", role: "radiogroup", "aria-label": "Modo de exibição" });
+    for (const [v, r] of [["lado", "Lado a lado"], ["linha", "Em linha"]]) {
+      const rd = el("input", { type: "radio", name: "modo-rel", value: v, id: "modo-" + v }); rd.checked = v === modo;
+      rd.addEventListener("change", () => { modo = v; desenhar(); });
+      seg.append(el("label", { class: "segmento", for: rd.id }, rd, el("span", { texto: r })));
+    }
+    if (rel.resumo && rel.resumo.aviso) corpo.append(blocoAviso(rel.resumo.aviso));
+    corpo.append(el("p", { class: "sutil", texto: `A: ${a || "primeiro arquivo"} · B: ${b || "segundo arquivo"}` }),
+      el("div", { class: "linha-botoes" }, seg, el("label", { class: "caixa", for: cx.id }, cx, el("span", { texto: "Mostrar só páginas com diferenças" }))), area);
+    function trechos(lista, filtro) {
+      const p = el("p", { class: "trechos" });
+      for (const tr of lista || []) {
+        if (filtro && !filtro.includes(tr.tipo)) continue;
+        p.append(el(tr.tipo === "removido" ? "del" : tr.tipo === "adicionado" ? "ins" : "span", { class: "trecho trecho-" + tr.tipo, texto: tr.texto }), " ");
+      }
+      return p;
+    }
+    function desenhar() {
+      area.replaceChildren();
+      const paginas = (rel.paginas || []).filter((p) => !soAlteradas || p.estado !== "igual");
+      if (!paginas.length) { area.append(vazio("Nenhuma diferença de texto encontrada.", "check")); return; }
+      for (const p of paginas) {
+        const sec = el("section", { class: "pagina-relatorio estado-" + p.estado },
+          el("h3", {}, `Página ${p.pagina} `, el("span", { class: "selo selo-cmp-" + p.estado, texto: ROTULO_PAGINA_CMP[p.estado] || p.estado }),
+            p.detalhada === false ? el("span", { class: "selo", texto: "Sem detalhe por palavra" }) : null));
+        if (modo === "lado") sec.append(el("div", { class: "lado-a-lado" },
+          el("div", { class: "coluna-a" }, el("h4", { texto: "A" }), trechos(p.trechos, ["igual", "removido"])),
+          el("div", { class: "coluna-b" }, el("h4", { texto: "B" }), trechos(p.trechos, ["igual", "adicionado"]))));
+        else sec.append(trechos(p.trechos));
+        area.append(sec);
+      }
+    }
+    desenhar();
+  }, { largo: true });
+}
+
+app.rotuloVerificacao = (e) => ROTULO_VERIF[e] || e;
+app.abrirRelatorio = abrirRelatorio;

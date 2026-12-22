@@ -1,0 +1,112 @@
+{
+ "quando": "20261221T172638Z",
+ "url": "https://localhost:9443",
+ "duracao_s": 600,
+ "ok": true,
+ "etapas": [
+  {
+   "etapa": "4 processos registrados e aptos (web e fila em cada servidor)",
+   "ok": true,
+   "processos": [
+    "servidor-1/trabalhador/ativo/apto",
+    "servidor-1/web/ativo/apto",
+    "servidor-2/trabalhador/ativo/apto",
+    "servidor-2/web/ativo/apto"
+   ]
+  },
+  {
+   "etapa": "mesma chave primária em todos",
+   "ok": true,
+   "chaves": [
+    "k202612211714418045"
+   ]
+  },
+  {
+   "etapa": "mesmo destino S3 em todos",
+   "ok": true,
+   "destino": [
+    "{\"balde\": \"autospdf-teste\", \"endpoint\": \"https://autospdf-teste-minio:9000\", \"prefixo\": \"autospdf/\", \"tipo\": \"s3\"}"
+   ]
+  },
+  {
+   "etapa": "todas as conexões de rede ao banco usam TLS",
+   "ok": true,
+   "conexoes": "8/8"
+  },
+  {
+   "etapa": "banco recusa conexão sem TLS",
+   "ok": true,
+   "erro": "rt 55432 failed: FATAL:  no pg_hba.conf entry for host \"172.29.0.1\", user \"autospdf\", database \"autospdf\", no encryption"
+  },
+  {
+   "etapa": "plataforma do servidor 2 recusa quem não tem certificado da autoridade interna",
+   "ok": true,
+   "resultado": "RemoteProtocolError"
+  },
+  {
+   "etapa": "verificação de implantação com os dois servidores",
+   "ok": true,
+   "resultado": "20/20"
+  },
+  {
+   "etapa": "verificação de funções com os dois servidores",
+   "ok": true,
+   "resultado": "70/70"
+  },
+  {
+   "etapa": "a fila foi atendida pelos trabalhadores dos dois servidores",
+   "ok": true,
+   "trabalhos": {
+    "servidor-1": "46",
+    "servidor-2": "29"
+   }
+  },
+  {
+   "etapa": "servidor 1 parado: só os processos do servidor 2 seguem no conjunto",
+   "ok": true,
+   "processos": [
+    "servidor-2/trabalhador/ativo/apto",
+    "servidor-2/web/ativo/apto"
+   ]
+  },
+  {
+   "etapa": "verificação de implantação só com o servidor 2",
+   "ok": true,
+   "resultado": "20/20"
+  },
+  {
+   "etapa": "rotação para enquanto o servidor 2 não tem a chave nova",
+   "ok": true,
+   "saida": [
+    "  - servidor-2 (web)",
+    "copie /chaves/chaves.json para esses servidores (cada um relê o arquivo sozinho em até 15 s) e conclua com:",
+    "  autospdf rotacionar-chave --ativar k202612211724503536"
+   ]
+  },
+  {
+   "etapa": "rotação concluída depois que o servidor 2 relê o arquivo",
+   "ok": true,
+   "saida": "nova chave primária k202612211724503536; 132 chaves de dados re-embrulhadas; 4 processo(s) vivo(s) já a tinham"
+  },
+  {
+   "etapa": "todos os processos gravam com a chave nova",
+   "ok": true,
+   "processos": [
+    "servidor-1/trabalhador/ativo/apto",
+    "servidor-1/web/ativo/apto",
+    "servidor-2/trabalhador/ativo/apto",
+    "servidor-2/web/ativo/apto"
+   ]
+  },
+  {
+   "etapa": "nenhuma chave de dados embrulhada com a chave antiga",
+   "ok": true,
+   "restantes": "0"
+  },
+  {
+   "etapa": "verificação de implantação depois da rotação",
+   "ok": true,
+   "resultado": "20/20"
+  }
+ ]
+}

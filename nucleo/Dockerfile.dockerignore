@@ -1,0 +1,14 @@
+# Contexto: upstream/stirling-pdf. Fora do contexto: tudo o que tem licença restrita
+# (LICENSE da raiz do Stirling-PDF) e o que o build do backend não usa.
+.git
+app/proprietary
+app/saas
+engine
+docker/engine
+frontend
+testing
+docs
+**/node_modules
+**/build
+**/.gradle
+scripts/download-security-jar.sh

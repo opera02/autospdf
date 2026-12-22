@@ -1,0 +1,44 @@
+[project]
+name = "autospdf"
+version = "0.1.0"
+description = "AutosPDF: plataforma própria de documentos PDF sobre o núcleo MIT do Stirling-PDF, com melhorias do PdfCraft"
+requires-python = ">=3.12"
+license = { text = "AGPL-3.0-only" }
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "psycopg[binary,pool]>=3.2",
+  "argon2-cffi>=23",
+  "cryptography>=43",
+  "httpx>=0.27",
+  "python-multipart>=0.0.12",
+  "pydantic>=2.9",
+  "pypdf>=5",  # leitor independente: conferências, páginas, metadados, marcadores, comparação
+  "segno>=1.6",  # QR Code do envio pelo celular, desenhado no servidor (BSD-3-Clause, Python puro)
+  "PyJWT>=2.10",  # login único OIDC: validação do ID token (MIT; usa o cryptography)
+  "signxml>=5.6",  # login único SAML 2.0: assinatura XML da asserção (Apache-2.0; usa o lxml)
+  "pyHanko>=0.38",  # assinatura PAdES com o token do servidor (MIT): monta o CMS; só o DigestInfo vai ao token (ADR 65)
+]
+
+[project.optional-dependencies]
+teste = ["pytest>=8", "pgserver>=0.1.4"]
+# Assistente de IA com provedor externo (ADR 47). Sem este extra o assistente só fala com um modelo local.
+ia = ["anthropic>=2.23"]
+# Serviço assinador do token A3 (ADR 65): PKCS#11 (MIT). Só o contêiner do assinador usa.
+token = ["python-pkcs11>=0.10"]
+
+[project.scripts]
+autospdf = "autospdf.__main__:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["autospdf*"]
+
+[tool.setuptools.package-data]
+autospdf = ["migracoes/*.sql", "web/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["testes"]

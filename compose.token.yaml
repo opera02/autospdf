@@ -1,0 +1,85 @@
+# Token A3 ligado ao servidor (SIG-06, ADR 65): sobreposição opcional, para quem quer assinar pelo navegador com um
+# certificado A3 espetado na porta USB do servidor. Use junto do compose.yaml (e das outras sobreposições que já usa):
+#
+#   docker compose -f compose.yaml -f compose.token.yaml up -d
+#
+# Antes, no servidor (docs/instalacao.md, seção "Token A3 no servidor"):
+#   * pcscd e o driver da leitora (libccid) instalados e rodando no host; o assinador fala com ele pelo socket
+#     /run/pcscd/pcscd.comm, sem acesso direto ao USB;
+#   * a biblioteca PKCS#11 do fabricante do token (por exemplo, SafeSign: libaetpkss.so) numa pasta do host, indicada
+#     em AUTOSPDF_TOKEN_DIR_BIBLIOTECA. Ela é proprietária e não vem na imagem: cada escritório usa a sua;
+#   * a libpcsclite do próprio servidor (libpcsclite*.so.1) copiada para a mesma pasta: o cliente e o pcscd precisam ser
+#     da mesma geração (com o cliente da imagem, o pcscd do Ubuntu 24.04 e o do Debian 12 recusam a conexão);
+#   * o usuário 10001 (o do contêiner) criado no servidor e uma regra do polkit que o deixe usar o pcscd;
+#   * o PIN do token gravado em segredos/token_pin.txt (o arquivo nasce vazio; vazio, o serviço não tenta nada).
+#
+# Para conferir cada passo sem usar o PIN:
+#   docker compose -f compose.yaml -f compose.token.yaml run --rm assinador assinador --diagnostico
+#
+# O assinador é o único programa que abre o token. Não tem banco, volumes de usuários nem internet: fica numa rede
+# interna só com a plataforma e o trabalhador, que se identificam pelo segredo assinador_token. Recebe só o resumo
+# (DigestInfo) do que vai ser assinado, nunca o documento.
+
+services:
+  assinador:
+    image: ${AUTOSPDF_IMAGEM_PLATAFORMA:-autospdf/plataforma:0.1.0}
+    command: ["assinador", "--porta", "8095"]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    read_only: true
+    logging:
+      driver: local
+      options: { max-size: "10m", max-file: "5" }
+    environment:
+      LD_LIBRARY_PATH: /opt/token        # a libpcsclite do servidor e as dependências da biblioteca do fabricante
+      AUTOSPDF_TOKEN_BIBLIOTECA: /opt/token/${AUTOSPDF_TOKEN_BIBLIOTECA_NOME:-libaetpkss.so}
+      AUTOSPDF_TOKEN_PIN_ARQUIVO: /run/secrets/token_pin
+      AUTOSPDF_ASSINADOR_TOKEN_ARQUIVO: /run/secrets/assinador_token
+      AUTOSPDF_TOKEN_ESTADO: /estado
+      AUTOSPDF_TOKEN_SERIE: ${AUTOSPDF_TOKEN_SERIE:-}             # só com dois tokens ligados
+      AUTOSPDF_TOKEN_POR_MINUTO: ${AUTOSPDF_TOKEN_POR_MINUTO:-300}
+      AUTOSPDF_LOG: ${AUTOSPDF_LOG:-INFO}
+    secrets: [token_pin, assinador_token]
+    volumes:
+      - ${AUTOSPDF_TOKEN_DIR_BIBLIOTECA:-/opt/autospdf-token}:/opt/token:ro
+      - ${AUTOSPDF_TOKEN_PCSCD:-/run/pcscd}:/run/pcscd:ro
+      - token_estado:/estado      # só a marca do PIN recusado (HMAC, sem o PIN)
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    mem_limit: ${AUTOSPDF_MEMORIA_ASSINADOR:-256m}
+    memswap_limit: ${AUTOSPDF_MEMORIA_ASSINADOR:-256m}
+    cpus: 1
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8095/saude', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks: [token]
+
+  plataforma:
+    environment:
+      AUTOSPDF_URL_ASSINADOR: http://assinador:8095
+      AUTOSPDF_ASSINADOR_TOKEN_ARQUIVO: /run/secrets/assinador_token
+    secrets: [assinador_token]
+    networks: [borda, interna, motor, isolada, token]
+
+  trabalhador:
+    environment:
+      AUTOSPDF_URL_ASSINADOR: http://assinador:8095
+      AUTOSPDF_ASSINADOR_TOKEN_ARQUIVO: /run/secrets/assinador_token
+      AUTOSPDF_TIMEOUT_ASSINADOR_S: ${AUTOSPDF_TIMEOUT_ASSINADOR_S:-90}
+    secrets: [assinador_token]
+    networks: [interna, motor, isolada, token]
+
+networks:
+  token: { internal: true }
+
+volumes:
+  token_estado: {}
+
+secrets:
+  token_pin:                  # PIN do token (credencial real): só o assinador monta
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/token_pin.txt
+  assinador_token:
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/assinador_token.txt

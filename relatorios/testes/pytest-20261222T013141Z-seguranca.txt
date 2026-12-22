@@ -1,0 +1,30 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- <projeto>\.venv\Scripts\python.exe
+armazenamento dos objetos: disco local
+rootdir: <projeto>\plataforma
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.16.0
+collecting ... collected 19 items
+
+testes/test_seguranca.py::test_csrf_obrigatorio_em_sessao PASSED         [  5%]
+testes/test_seguranca.py::test_bloqueio_apos_falhas_de_login PASSED      [ 10%]
+testes/test_seguranca.py::test_chave_api_escopos_e_revogacao PASSED      [ 15%]
+testes/test_seguranca.py::test_mesmas_permissoes_web_api_mcp PASSED      [ 21%]
+testes/test_seguranca.py::test_pdf_assinado_exige_decisao_explicita PASSED [ 26%]
+testes/test_seguranca.py::test_parametros_sigilosos_cifrados_e_apagados PASSED [ 31%]
+testes/test_seguranca.py::test_armazenamento_cifrado_em_repouso PASSED   [ 36%]
+testes/test_seguranca.py::test_cancelamento_impede_publicacao PASSED     [ 42%]
+testes/test_seguranca.py::test_revogacao_entre_pedido_e_execucao PASSED  [ 47%]
+testes/test_seguranca.py::test_compartilhamento_interno_sem_verificacao_exige_confirmacao PASSED [ 52%]
+testes/test_seguranca.py::test_cabecalhos_de_seguranca PASSED            [ 57%]
+testes/test_seguranca.py::test_rotacao_de_chave_mestra PASSED            [ 63%]
+testes/test_seguranca.py::test_senha_provisoria_exige_troca_no_primeiro_acesso PASSED [ 68%]
+testes/test_seguranca.py::test_trocar_a_propria_senha_encerra_as_outras_sessoes PASSED [ 73%]
+testes/test_seguranca.py::test_administrador_redefine_senha_esquecida PASSED [ 78%]
+testes/test_seguranca.py::test_chave_de_api_da_administracao_nao_redefine_senha PASSED [ 84%]
+testes/test_seguranca.py::test_linha_de_comando_redefine_senha_da_administracao PASSED [ 89%]
+testes/test_seguranca.py::test_renomear_e_mover_so_pelo_dono PASSED      [ 94%]
+testes/test_seguranca.py::test_remover_senha_de_pdf_assinado_pede_confirmacao PASSED [100%]
+
+- generated xml file: <projeto>\relatorios\testes\pytest-20261222T013141Z-seguranca.xml -
+============================= 19 passed in 48.57s =============================

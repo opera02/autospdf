@@ -1,0 +1,26 @@
+/* Página do celular (INT-04): leve, sem o restante da interface. */
+* { box-sizing: border-box; }
+body { margin: 0; font-family: var(--font-sans, system-ui, sans-serif); background: var(--c-bg); color: var(--c-text); }
+.celular { max-width: 32rem; margin: 0 auto; padding: 1rem 1rem 2.5rem; display: flex; flex-direction: column; gap: 0.9rem; }
+.celular-topo { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; }
+h1 { font-size: 1.4rem; margin: 0.4rem 0 0; }
+h2 { font-size: 1rem; margin: 0.6rem 0 0.3rem; }
+.ajuda { color: var(--c-text-muted); font-size: 0.9rem; margin: 0; }
+.erro { color: var(--c-danger-text); font-size: 0.95rem; margin: 0; font-weight: 600; }
+#envio { display: flex; flex-direction: column; gap: 0.75rem; }
+#envio[hidden] { display: none; }
+.botao-grande { display: flex; align-items: center; justify-content: center; min-height: 3.1rem; padding: 0.6rem 1rem; border-radius: var(--radius-md, 10px);
+  font: inherit; font-weight: 600; border: 1px solid var(--c-border); cursor: pointer; text-align: center; }
+.botao-grande.primario { background: var(--c-primary, #2563eb); color: var(--c-on-primary, #fff); border-color: transparent; }
+.botao-grande.secundario { background: var(--c-surface-raised); color: var(--c-text); }
+.botao-grande[aria-disabled="true"] { opacity: 0.55; pointer-events: none; }
+.linha { display: grid; grid-template-columns: 2fr 1fr; gap: 0.5rem; }
+.linha[hidden] { display: none; }
+.fila { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+.fila:empty { display: none; }
+.fila li { position: relative; aspect-ratio: 3 / 4; border-radius: 8px; overflow: hidden; background: var(--c-surface-sunken); }
+.fila img { width: 100%; height: 100%; object-fit: cover; }
+.fila .tirar { position: absolute; top: 4px; right: 4px; width: 2rem; height: 2rem; border-radius: 50%; border: 0;
+  background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 1.2rem; line-height: 1; cursor: pointer; }
+.enviados { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.9rem; }
+.enviados li { padding: 0.5rem 0.7rem; border-radius: 8px; background: var(--c-success-subtle); color: var(--c-success-text); }

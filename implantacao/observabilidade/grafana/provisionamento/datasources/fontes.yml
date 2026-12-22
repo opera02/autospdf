@@ -1,0 +1,19 @@
+# Fontes do Grafana (OBS-03, ADR 61): o Prometheus desta implantação e o Jaeger que recebe os rastros. Ambos na rede
+# interna "observabilidade"; nada sai da máquina.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 30s
+  - name: Jaeger
+    uid: jaeger
+    type: jaeger
+    access: proxy
+    url: http://jaeger:16686
+    editable: false

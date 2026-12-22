@@ -1,0 +1,30 @@
+{
+  "quando": "20261218T142843Z",
+  "url": "https://localhost:8443",
+  "etapas": [
+    {
+      "etapa": "prontidão (banco, núcleo, verificador)",
+      "ok": true,
+      "componentes": {
+        "banco": "ok",
+        "nucleo": "ok",
+        "verificador": "ok"
+      }
+    },
+    {
+      "etapa": "cabeçalhos de segurança e HSTS",
+      "ok": true
+    },
+    {
+      "etapa": "administrador inicial entra",
+      "ok": true
+    },
+    {
+      "etapa": "execução",
+      "ok": false,
+      "erro": "AttributeError",
+      "detalhe": "'NoneType' object has no attribute 'get'"
+    }
+  ],
+  "resultado": "falha"
+}

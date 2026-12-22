@@ -1,0 +1,323 @@
+# AutosPDF — implantação de referência (Linux + Docker Compose).
+#
+#   ./scripts/gerar-segredos.sh          # uma vez: cria segredos/ com permissão 600
+#   cp .env.example .env                 # ajuste domínio, portas, caminhos e limites
+#   docker compose up -d --build
+#
+# Redes:
+#   borda      proxy TLS <-> plataforma (única rede com porta publicada)
+#   interna    plataforma/trabalhador <-> banco                 (internal: sem saída para a internet)
+#   motor      plataforma/trabalhador <-> núcleo Stirling       (internal: sem saída para a internet)
+#   isolada    plataforma/trabalhador <-> verificador PdfCraft  (internal: sem saída para a internet)
+# O núcleo Stirling e o verificador processam PDF não confiável: não têm volumes de usuários, recebem só os bytes
+# autorizados e não alcançam o banco.
+
+name: ${AUTOSPDF_PROJETO:-autospdf}
+
+x-endurecido: &endurecido
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  logging:
+    driver: local
+    options: { max-size: "10m", max-file: "5" }
+
+x-plataforma-env: &plataforma-env
+  AUTOSPDF_SERVIDOR_NOME: ${AUTOSPDF_SERVIDOR_NOME:-servidor-1}   # nome desta máquina no conjunto (ADR 60)
+  AUTOSPDF_DB_HOST: banco
+  AUTOSPDF_DB_NOME: autospdf
+  AUTOSPDF_DB_USUARIO: autospdf
+  AUTOSPDF_DB_SENHA_ARQUIVO: /run/secrets/db_senha
+  AUTOSPDF_URL_NUCLEO: http://nucleo:8080
+  AUTOSPDF_PDFCRAFT_MODO: ${AUTOSPDF_PDFCRAFT_MODO:-servico}
+  AUTOSPDF_URL_VERIFICADOR: http://verificador:8090
+  AUTOSPDF_VERIFICADOR_TOKEN_ARQUIVO: /run/secrets/verificador_token
+  AUTOSPDF_URL_PUBLICA: ${AUTOSPDF_URL_PUBLICA:-https://localhost:8443}
+  AUTOSPDF_URL_CODIGO_FONTE: ${AUTOSPDF_URL_CODIGO_FONTE:-}
+  AUTOSPDF_COOKIE_SEGURO: "true"
+  AUTOSPDF_MAX_UPLOAD_MB: ${AUTOSPDF_MAX_UPLOAD_MB:-100}
+  AUTOSPDF_MAX_ENTRADAS_MB: ${AUTOSPDF_MAX_ENTRADAS_MB:-300}
+  AUTOSPDF_MAX_TRABALHOS_ABERTOS: ${AUTOSPDF_MAX_TRABALHOS_ABERTOS:-300}
+  AUTOSPDF_TIMEOUT_NUCLEO_S: ${AUTOSPDF_TIMEOUT_NUCLEO_S:-300}
+  AUTOSPDF_TIMEOUT_PDFCRAFT_S: ${AUTOSPDF_TIMEOUT_PDFCRAFT_S:-60}
+  AUTOSPDF_TIMEOUT_OCR_S: ${AUTOSPDF_TIMEOUT_OCR_S:-600}
+  AUTOSPDF_EXIGIR_VERIFICACAO_LINK: ${AUTOSPDF_EXIGIR_VERIFICACAO_LINK:-true}
+  AUTOSPDF_SESSAO_HORAS: ${AUTOSPDF_SESSAO_HORAS:-12}
+  AUTOSPDF_LOG: ${AUTOSPDF_LOG:-INFO}
+  AUTOSPDF_TSA_URL: ${AUTOSPDF_TSA_URL:-}
+  AUTOSPDF_NEXTCLOUD_URL: ${AUTOSPDF_NEXTCLOUD_URL:-}
+  AUTOSPDF_NEXTCLOUD_EXPORTAR: ${AUTOSPDF_NEXTCLOUD_EXPORTAR:-true}
+  AUTOSPDF_NEXTCLOUD_TIMEOUT_S: ${AUTOSPDF_NEXTCLOUD_TIMEOUT_S:-60}
+  AUTOSPDF_GOOGLE_CLIENT_ID: ${AUTOSPDF_GOOGLE_CLIENT_ID:-}
+  AUTOSPDF_GOOGLE_EXPORTAR: ${AUTOSPDF_GOOGLE_EXPORTAR:-false}
+  AUTOSPDF_MICROSOFT_CLIENT_ID: ${AUTOSPDF_MICROSOFT_CLIENT_ID:-}
+  AUTOSPDF_MICROSOFT_TENANT: ${AUTOSPDF_MICROSOFT_TENANT:-organizations}
+  AUTOSPDF_MICROSOFT_EXPORTAR: ${AUTOSPDF_MICROSOFT_EXPORTAR:-false}
+  AUTOSPDF_MICROSOFT_DOMINIOS: ${AUTOSPDF_MICROSOFT_DOMINIOS:-}
+  AUTOSPDF_NUVEM_TIMEOUT_S: ${AUTOSPDF_NUVEM_TIMEOUT_S:-60}
+  AUTOSPDF_RETENCAO_RESULTADOS_DIAS: ${AUTOSPDF_RETENCAO_RESULTADOS_DIAS:-30}
+  AUTOSPDF_RETENCAO_AUDITORIA_DIAS: ${AUTOSPDF_RETENCAO_AUDITORIA_DIAS:-0}
+  # Onde ficam os objetos cifrados (ADR 59): "local" (volume "dados") ou "s3" (serviço compatível com S3). O conteúdo
+  # sai daqui já cifrado; o chaveiro continua no volume "chaves". Um S3 fora desta máquina exige compose.s3-externo.yaml.
+  AUTOSPDF_ARMAZENAMENTO: ${AUTOSPDF_ARMAZENAMENTO:-local}
+  AUTOSPDF_S3_ENDPOINT: ${AUTOSPDF_S3_ENDPOINT:-}
+  AUTOSPDF_S3_BALDE: ${AUTOSPDF_S3_BALDE:-}
+  AUTOSPDF_S3_REGIAO: ${AUTOSPDF_S3_REGIAO:-us-east-1}
+  AUTOSPDF_S3_CHAVE_ACESSO: ${AUTOSPDF_S3_CHAVE_ACESSO:-}
+  AUTOSPDF_S3_SEGREDO_ARQUIVO: /run/secrets/s3_segredo
+  AUTOSPDF_S3_PREFIXO: ${AUTOSPDF_S3_PREFIXO:-autospdf/}
+  AUTOSPDF_S3_ESTILO_CAMINHO: ${AUTOSPDF_S3_ESTILO_CAMINHO:-auto}
+  AUTOSPDF_S3_ENDERECOS_PRIVADOS: ${AUTOSPDF_S3_ENDERECOS_PRIVADOS:-false}
+  AUTOSPDF_S3_CA: /run/secrets/s3_ca
+  # Residência dos dados por organização (ADR 63): arquivo de destinos nomeados em segredos/destinos/ (vazio = desligado)
+  AUTOSPDF_DESTINOS_ARQUIVO: ${AUTOSPDF_DESTINOS_ARQUIVO:-}
+  # Rastreamento distribuído (OBS-03, ADR 61): desligado enquanto o endereço do coletor OTLP/HTTP estiver vazio. Os
+  # rastros levam só rotas, códigos e tempos. Um coletor fora da rede local exige AUTOSPDF_OTEL_ENVIO_EXTERNO=true e https.
+  # O conjunto de exemplo (Prometheus, Grafana e Jaeger) está em compose.observabilidade.yaml.
+  AUTOSPDF_OTEL_ENDPOINT: ${AUTOSPDF_OTEL_ENDPOINT:-}
+  AUTOSPDF_OTEL_AMOSTRA: ${AUTOSPDF_OTEL_AMOSTRA:-1.0}
+  AUTOSPDF_OTEL_ENVIO_EXTERNO: ${AUTOSPDF_OTEL_ENVIO_EXTERNO:-false}
+
+services:
+  proxy:
+    <<: *endurecido
+    image: ${AUTOSPDF_IMAGEM_CADDY:-caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d}
+    cap_add: ["NET_BIND_SERVICE"]
+    read_only: true
+    ports:
+      - "${AUTOSPDF_ENDERECO_PUBLICO:-0.0.0.0}:${AUTOSPDF_PORTA_HTTPS:-8443}:443"
+    environment:
+      AUTOSPDF_DOMINIO: ${AUTOSPDF_DOMINIO:-localhost}
+      AUTOSPDF_TLS: ${AUTOSPDF_TLS:-internal}
+      AUTOSPDF_PROXY_MAX_CORPO: ${AUTOSPDF_PROXY_MAX_CORPO:-120MB}
+    volumes:
+      - ./implantacao/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${AUTOSPDF_DIR_CERTIFICADOS:-./implantacao/certificados}:/certs:ro
+      - caddy_dados:/data
+      - caddy_config:/config
+    tmpfs: ["/tmp"]
+    mem_limit: ${AUTOSPDF_MEMORIA_PROXY:-256m}
+    memswap_limit: ${AUTOSPDF_MEMORIA_PROXY:-256m}
+    cpus: ${AUTOSPDF_CPUS_PROXY:-1}
+    pids_limit: 128
+    networks: [borda]
+    depends_on:
+      plataforma: { condition: service_healthy }
+
+  plataforma:
+    <<: *endurecido
+    build:
+      context: .
+      dockerfile: plataforma/Dockerfile
+    image: ${AUTOSPDF_IMAGEM_PLATAFORMA:-autospdf/plataforma:0.1.0}
+    command: ["servidor"]
+    read_only: true
+    environment:
+      <<: *plataforma-env
+      AUTOSPDF_TRABALHADORES: "0"           # a fila roda no serviço "trabalhador"
+      AUTOSPDF_PROXIES_CONFIAVEIS: "*"       # só o proxy alcança esta porta (rede "borda", sem porta publicada)
+      AUTOSPDF_ADMIN_EMAIL: ${AUTOSPDF_ADMIN_EMAIL:-admin@exemplo.local}
+      AUTOSPDF_ADMIN_SENHA_ARQUIVO: /run/secrets/admin_senha
+      # Segredos dos aplicativos OAuth (arquivo vazio = integração desligada). Só este serviço fala com o
+      # Google e o Microsoft, pela rede "borda" (as demais redes não têm saída para a internet).
+      AUTOSPDF_GOOGLE_CLIENT_SECRET_ARQUIVO: /run/secrets/google_client_secret
+      AUTOSPDF_MICROSOFT_CLIENT_SECRET_ARQUIVO: /run/secrets/microsoft_client_secret
+      # Assistente de IA (ADR 47): desligado por padrão. Só este serviço chama o modelo; o trabalhador
+      # apenas executa as propostas já confirmadas, sem falar com o modelo.
+      AUTOSPDF_IA_PROVEDOR: ${AUTOSPDF_IA_PROVEDOR:-desligado}
+      AUTOSPDF_IA_URL: ${AUTOSPDF_IA_URL:-}
+      AUTOSPDF_IA_MODELO: ${AUTOSPDF_IA_MODELO:-}
+      AUTOSPDF_IA_ENVIO_EXTERNO: ${AUTOSPDF_IA_ENVIO_EXTERNO:-false}
+      AUTOSPDF_IA_TIMEOUT_S: ${AUTOSPDF_IA_TIMEOUT_S:-180}
+      AUTOSPDF_IA_MAX_CARACTERES: ${AUTOSPDF_IA_MAX_CARACTERES:-60000}
+      AUTOSPDF_IA_SIMULTANEAS: ${AUTOSPDF_IA_SIMULTANEAS:-2}
+      AUTOSPDF_IA_CHAVE_ARQUIVO: /run/secrets/ia_chave
+      # Login único (ADR 58): desligado enquanto o emissor (OIDC) ou o provedor (SAML) estiver vazio. Contas,
+      # papéis e equipes continuam definidos no AutosPDF. Só este serviço fala com o provedor.
+      AUTOSPDF_OIDC_EMISSOR: ${AUTOSPDF_OIDC_EMISSOR:-}
+      AUTOSPDF_OIDC_CLIENT_ID: ${AUTOSPDF_OIDC_CLIENT_ID:-}
+      AUTOSPDF_OIDC_CLIENT_SECRET_ARQUIVO: /run/secrets/oidc_client_secret
+      AUTOSPDF_OIDC_NOME: ${AUTOSPDF_OIDC_NOME:-login único}
+      AUTOSPDF_OIDC_EXIGIR_EMAIL_VERIFICADO: ${AUTOSPDF_OIDC_EXIGIR_EMAIL_VERIFICADO:-true}
+      AUTOSPDF_SAML_IDP_ENTIDADE: ${AUTOSPDF_SAML_IDP_ENTIDADE:-}
+      AUTOSPDF_SAML_IDP_URL: ${AUTOSPDF_SAML_IDP_URL:-}
+      AUTOSPDF_SAML_IDP_CERT_ARQUIVO: /run/secrets/saml_idp_cert
+      AUTOSPDF_SAML_SP_ENTIDADE: ${AUTOSPDF_SAML_SP_ENTIDADE:-}
+      AUTOSPDF_SAML_SP_CHAVE_ARQUIVO: /run/secrets/saml_sp_chave
+      AUTOSPDF_SAML_SP_CERT_ARQUIVO: /run/secrets/saml_sp_cert
+      AUTOSPDF_SAML_NOME: ${AUTOSPDF_SAML_NOME:-login único (SAML)}
+      AUTOSPDF_SAML_EMAIL_CONFIAVEL: ${AUTOSPDF_SAML_EMAIL_CONFIAVEL:-false}
+      AUTOSPDF_SAML_ATRIBUTO_ID: ${AUTOSPDF_SAML_ATRIBUTO_ID:-}
+      AUTOSPDF_SSO_CRIAR_CONTAS: ${AUTOSPDF_SSO_CRIAR_CONTAS:-false}
+      AUTOSPDF_SSO_DOMINIOS: ${AUTOSPDF_SSO_DOMINIOS:-}
+      AUTOSPDF_SSO_EXCLUSIVO: ${AUTOSPDF_SSO_EXCLUSIVO:-false}
+      AUTOSPDF_SSO_CA: /run/secrets/sso_ca
+      AUTOSPDF_SCIM: ${AUTOSPDF_SCIM:-false}
+    secrets: [db_senha, admin_senha, verificador_token, google_client_secret, microsoft_client_secret, ia_chave,
+              oidc_client_secret, saml_idp_cert, saml_sp_chave, saml_sp_cert, sso_ca, s3_segredo, s3_ca]
+    volumes:
+      - ${AUTOSPDF_VOLUME_DADOS:-dados}:/dados
+      - ${AUTOSPDF_VOLUME_CHAVES:-chaves}:/chaves
+      - ${AUTOSPDF_VOLUME_BACKUPS:-backups}:/backups   # destino de "autospdf backup" (cópias cifradas, sem o chaveiro)
+      - ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/destinos:/run/destinos:ro   # destinos nomeados e os segredos deles (ADR 63)
+    tmpfs: ["/tmp:size=${AUTOSPDF_TMP_PLATAFORMA:-512m},mode=1777"]
+    mem_limit: ${AUTOSPDF_MEMORIA_PLATAFORMA:-1g}
+    memswap_limit: ${AUTOSPDF_MEMORIA_PLATAFORMA:-1g}  # sem swap: documentos não vão para o disco de troca
+    cpus: ${AUTOSPDF_CPUS_PLATAFORMA:-2}
+    pids_limit: 256
+    networks: [borda, interna, motor, isolada]
+    depends_on:
+      banco: { condition: service_healthy }
+      nucleo: { condition: service_healthy }
+
+  trabalhador:
+    <<: *endurecido
+    image: ${AUTOSPDF_IMAGEM_PLATAFORMA:-autospdf/plataforma:0.1.0}
+    command: ["trabalhador"]
+    read_only: true
+    environment:
+      <<: *plataforma-env
+      AUTOSPDF_TRABALHADORES: ${AUTOSPDF_TRABALHADORES:-2}
+      AUTOSPDF_ARQUIVO_VIDA: /tmp/trabalhador.vivo
+    secrets: [db_senha, verificador_token, s3_segredo, s3_ca]
+    volumes:
+      - ${AUTOSPDF_VOLUME_DADOS:-dados}:/dados
+      - ${AUTOSPDF_VOLUME_CHAVES:-chaves}:/chaves:ro
+      - ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/destinos:/run/destinos:ro
+    tmpfs: ["/tmp:size=${AUTOSPDF_TMP_TRABALHADOR:-2g},mode=1777"]
+    mem_limit: ${AUTOSPDF_MEMORIA_TRABALHADOR:-2g}
+    memswap_limit: ${AUTOSPDF_MEMORIA_TRABALHADOR:-2g}
+    cpus: ${AUTOSPDF_CPUS_TRABALHADOR:-2}
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "autospdf", "saude", "--arquivo", "/tmp/trabalhador.vivo", "--idade", "60"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
+    networks: [interna, motor, isolada]
+    depends_on:
+      plataforma: { condition: service_healthy }   # a plataforma cria o chaveiro e aplica as migrações
+
+  verificador:
+    <<: *endurecido
+    image: ${AUTOSPDF_IMAGEM_PLATAFORMA:-autospdf/plataforma:0.1.0}
+    command: ["verificador", "--porta", "8090"]
+    read_only: true
+    environment:
+      AUTOSPDF_VERIFICADOR_TOKEN_ARQUIVO: /run/secrets/verificador_token
+      AUTOSPDF_MAX_UPLOAD_MB: ${AUTOSPDF_MAX_UPLOAD_MB:-100}
+      AUTOSPDF_TIMEOUT_PDFCRAFT_S: ${AUTOSPDF_TIMEOUT_PDFCRAFT_S:-60}
+      AUTOSPDF_MEMORIA_PDFCRAFT_MB: ${AUTOSPDF_MEMORIA_PDFCRAFT_MB:-1024}
+      AUTOSPDF_TIMEOUT_OCR_S: ${AUTOSPDF_TIMEOUT_OCR_S:-600}
+      AUTOSPDF_DIR_TEMP: /tmp/verificador
+    secrets: [verificador_token]
+    tmpfs: ["/tmp:size=${AUTOSPDF_TMP_VERIFICADOR:-1g},mode=1777"]
+    mem_limit: ${AUTOSPDF_MEMORIA_VERIFICADOR:-1536m}
+    memswap_limit: ${AUTOSPDF_MEMORIA_VERIFICADOR:-1536m}
+    cpus: ${AUTOSPDF_CPUS_VERIFICADOR:-2}
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "autospdf", "saude", "--url", "http://127.0.0.1:8090/saude"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    networks: [isolada]                       # sem banco, sem volumes, sem internet
+
+  banco:
+    <<: *endurecido
+    image: ${AUTOSPDF_IMAGEM_POSTGRES:-postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325}
+    cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]
+    environment:
+      POSTGRES_DB: autospdf
+      POSTGRES_USER: autospdf
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_senha
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --data-checksums"
+    secrets: [db_senha]
+    volumes:
+      - ${AUTOSPDF_VOLUME_BANCO:-banco}:/var/lib/postgresql/data
+    shm_size: 256m
+    mem_limit: ${AUTOSPDF_MEMORIA_BANCO:-1g}
+    memswap_limit: ${AUTOSPDF_MEMORIA_BANCO:-1g}
+    cpus: ${AUTOSPDF_CPUS_BANCO:-2}
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U autospdf -d autospdf"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [interna]
+
+  nucleo:
+    <<: *endurecido
+    build:
+      context: upstream/stirling-pdf
+      dockerfile: ../../nucleo/Dockerfile
+      args:
+        STIRLING_REVISION: ${AUTOSPDF_STIRLING_REV:-504c5dcb0b158356baaacbe57f36be1817730341}
+    image: ${AUTOSPDF_IMAGEM_NUCLEO:-autospdf/nucleo-stirling:3.6.2-504c5dc}
+    read_only: true
+    environment:
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true -Dspring.threads.virtual.enabled=true"
+      # Sem isto o núcleo escreve no log os nomes dos anexos, dos documentos do portfólio e dos campos de formulário.
+      # E sem vinculação à nuvem do fornecedor: o AutosPDF não usa conta, licença nem créditos da Stirling (USO-01).
+      SPRING_APPLICATION_JSON: '{"logging":{"level":{"stirling.software.SPDF.service.AttachmentService":"ERROR","stirling.software.SPDF.service.PortfolioService":"ERROR","stirling.software.common.util.FormUtils":"ERROR"}},"stirling":{"billing":{"account-link":{"enabled":false}}},"security":{"timestamp":{"customTsaUrls":["${AUTOSPDF_TSA_URL:-}"]}}}'
+      # O JPDFium extrai e mapeia a libpdfium.so; o /tmp é noexec, então só este tmpfs privado (0700) permite exec.
+      XDG_CACHE_HOME: /nativo
+    tmpfs:
+      - /tmp:size=${AUTOSPDF_TMP_NUCLEO:-4g},mode=1777
+      - /nativo:uid=1000,gid=1000,mode=0700,exec,size=256m
+      - /configs:uid=1000,gid=1000
+      - /logs:uid=1000,gid=1000
+      - /customFiles:uid=1000,gid=1000
+      - /pipeline:uid=1000,gid=1000
+      - /storage:uid=1000,gid=1000
+    mem_limit: ${AUTOSPDF_MEMORIA_NUCLEO:-3g}
+    memswap_limit: ${AUTOSPDF_MEMORIA_NUCLEO:-3g}
+    cpus: ${AUTOSPDF_CPUS_NUCLEO:-4}
+    pids_limit: 1024
+    networks: [motor]                         # sem porta publicada, sem banco e sem saída para a internet
+
+networks:
+  borda: {}
+  interna: { internal: true }
+  motor: { internal: true }
+  isolada: { internal: true }
+
+volumes:
+  banco: {}
+  dados: {}
+  chaves: {}           # separado dos dados: guarde backup das chaves em outro lugar
+  backups: {}          # cópias de "autospdf backup"; leve-as para fora do servidor
+  caddy_dados: {}
+  caddy_config: {}
+
+secrets:
+  db_senha:
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/db_senha.txt
+  admin_senha:
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/admin_senha.txt
+  verificador_token:
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/verificador_token.txt
+  google_client_secret:       # vazio até a administração criar o aplicativo OAuth (docs/instalacao.md)
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/google_client_secret.txt
+  microsoft_client_secret:
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/microsoft_client_secret.txt
+  ia_chave:                   # vazio = sem chave (modelo local sem autenticação, ou provedor externo desligado)
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/ia_chave.txt
+  # Login único (docs/instalacao.md). Vazios = desligado. Os certificados não são sigilosos, mas vão pelo mesmo caminho.
+  oidc_client_secret:
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/oidc_client_secret.txt
+  saml_idp_cert:              # certificado de assinatura do provedor SAML (PEM)
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/saml_idp_cert.pem
+  saml_sp_chave:              # chave do AutosPDF para assinar os pedidos SAML (PEM; opcional)
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/saml_sp_chave.pem
+  saml_sp_cert:
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/saml_sp_cert.pem
+  sso_ca:                     # CA da rede do escritório, se o provedor usar certificado próprio (PEM; opcional)
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/sso_ca.pem
+  # Armazenamento S3 (ADR 59). Vazios enquanto AUTOSPDF_ARMAZENAMENTO=local.
+  s3_segredo:                 # segredo da chave de acesso do S3
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/s3_segredo.txt
+  s3_ca:                      # CA própria do serviço S3, se não for de uma autoridade pública (PEM; opcional)
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/s3_ca.pem

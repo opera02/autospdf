@@ -1,0 +1,11 @@
+# Contexto mínimo para plataforma/Dockerfile (contexto = raiz do repositório).
+*
+!LICENSE
+!plataforma/pyproject.toml
+!plataforma/restricoes.txt
+!plataforma/autospdf
+!upstream/pdfcraft
+upstream/pdfcraft/.git
+upstream/pdfcraft/target
+**/__pycache__
+**/*.pyc

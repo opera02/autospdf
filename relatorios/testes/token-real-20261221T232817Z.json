@@ -1,0 +1,52 @@
+{
+  "quando_utc": "2026-12-21T23:27:58+00:00",
+  "etapas": [
+    {
+      "leitura_sem_pin_s": 1.86
+    },
+    {
+      "abrir_e_login_s": 0.41,
+      "estado": "pronto"
+    },
+    {
+      "assinar_pdf_s": 3.08
+    },
+    {
+      "segunda_assinatura_s": 0.23
+    }
+  ],
+  "biblioteca": {
+    "fabricante": "A.E.T. Europe B.V.",
+    "cryptoki": "(2, 20)"
+  },
+  "tokens_presentes": 1,
+  "flags_antes": [
+    "TOKEN_INITIALIZED",
+    "LOGIN_REQUIRED",
+    "USER_PIN_INITIALIZED"
+  ],
+  "certificados": {
+    "total": 5,
+    "de_autoridade": 3,
+    "do_titular_vigentes": 1,
+    "com_chave_apos_login": 2
+  },
+  "algoritmo": "RSA 2048",
+  "cadeia_no_token": 3,
+  "flags_depois": [
+    "TOKEN_INITIALIZED",
+    "LOGIN_REQUIRED",
+    "USER_PIN_INITIALIZED"
+  ],
+  "conferencia": {
+    "assinaturas_no_pdf": 1,
+    "original_intacto": true,
+    "integra": true,
+    "assinatura_matematica_valida": true,
+    "cobertura": "SignatureCoverageLevel.ENTIRE_FILE",
+    "mecanismo": "CKM_RSA_PKCS sobre DigestInfo SHA-256",
+    "aviso": "Conferência técnica. A confiança na cadeia ICP-Brasil não foi verificada (sem internet nem raízes)."
+  },
+  "resultado": "ok",
+  "motivo": "Assinatura com o token real feita e conferida."
+}

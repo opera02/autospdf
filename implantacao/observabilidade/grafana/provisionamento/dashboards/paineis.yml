@@ -1,0 +1,13 @@
+# Painéis que o Grafana carrega na partida (OBS-03, ADR 61). Somente leitura: alterações feitas pela interface não
+# ficam; mude o JSON em implantacao/observabilidade/grafana/paineis/.
+apiVersion: 1
+providers:
+  - name: autospdf
+    folder: AutosPDF
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/paineis
+      foldersFromFilesStructure: false

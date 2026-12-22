@@ -1,0 +1,57 @@
+OK    pdf>docx (preparo)                 200 ZIP/OOXML     4617 B   0.0s ['word/document.xml', 'word/header1.xml', 'word/styles.xml', 'word/settings.xml']
+OK    pdf>pptx                           200 ZIP/OOXML    12890 B   0.0s ['ppt/slides/slide1.xml', 'ppt/slides/_rels/slide1.xml.rels', 'ppt/slides/slide2.xml', 'ppt/slides/_rels/slide2.xml.rels']
+OK    PDF>xlsx (tabela)                  200 ZIP/OOXML     3964 B   0.0s ['xl/worksheets/sheet1.xml', 'xl/sharedStrings.xml', 'xl/styles.xml', 'xl/workbook.xml']
+OK    Word>PDF                           200 PDF           5073 B   0.1s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00 '
+OK    PowerPoint>PDF                     200 PDF           5427 B   0.1s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    Word próprio (acentos)>PDF         200 PDF           3527 B   0.0s 1 pág. texto='Petição inicial: ação de cobrança'
+OK    Excel>PDF                          200 PDF           6657 B   0.0s 1 pág. texto='Custas iniciais 150'
+OK    ODT>PDF                            200 PDF           5068 B   0.1s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00 '
+OK    HTML>PDF                           200 PDF           4637 B   0.0s 1 pág. texto='Petição\nação'
+OK    Markdown>PDF                       200 PDF           4637 B   0.0s 1 pág. texto='Petição\nação'
+OK    E-mail (EML)>PDF                   200 PDF           7140 B   0.0s 1 pág. texto='Prazo\nFrom: a@exemplo.local\nTo: b@exemplo.local\nDa'
+OK    SVG>PDF                            200 PDF           1134 B   0.1s 1 pág. texto=''
+OK    PDF>html                           200 ZIP/OOXML     1102 B   0.0s ['index.html']
+OK    PDF>xml                            200 HTML/XML      8720 B   0.0s <?xml version="1.0" encoding="UTF-8"?> <office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:s
+OK    PDF>epub                           200 ZIP/OOXML     5201 B   0.1s ['mimetype', 'OEBPS/text/ch1.xhtml', 'OEBPS/images/cover.png', 'OEBPS/styles/book.css']
+OK    PDF>cbz                            200 ZIP/OOXML    21087 B   0.1s ['page_001.png', 'page_002.png', 'page_003.png', 'page_004.png']
+OK    PDF>csv (tabela)                   200 ?               95 B   0.0s Parcela,Vencimento,Valor 1,10/01/2027,"500,00" 2,10/02/2027,"500,00" 3,10/03/2027,"700,00" 
+OK    recortar                           200 PDF           1195 B   0.1s 4 pág. texto=''
+OK    tamanho da página                  200 PDF           2470 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    várias páginas por folha           200 PDF           2050 B   0.0s 1 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00\nCapit'
+OK    livreto                            200 PDF           2202 B   0.0s 2 pág. texto='Capitulo 4\nValor 1.234,56 CPF 123.456.789-00\nCapit'
+OK    página única longa                 200 PDF           2457 B   0.0s 1 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00\nCapit'
+OK    pôster                             200 ZIP/OOXML     1825 B   0.0s ['a.pdf']
+OK    sobrepor PDFs                      200 PDF           3777 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00\nAnexo'
+OK    remover imagens                    200 PDF           1498 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    dividir por tamanho/quantidade     200 ZIP/OOXML     1434 B   0.0s ['a_1.pdf', 'a_2.pdf']
+OK    dividir por capítulos              200 ZIP/OOXML     3106 B   0.0s ['0 Capitulo 1.pdf', '1 Capitulo 2.pdf', '2 Capitulo 3.pdf', '3 Capitulo 4.pdf']
+OK    dividir em seções                  200 ZIP/OOXML    15944 B   0.0s ['a_1_1.pdf', 'a_1_2.pdf', 'a_1_3.pdf', 'a_1_4.pdf']
+OK    adicionar anexo                    200 PDF           1845 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    portfólio                          200 PDF           4310 B   0.0s 1 pág. texto='PDF Portfolio\nThis document is a PDF Portfolio con'
+OK    comentários no PDF                 200 PDF           1598 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    extrair imagens                    200 ZIP/OOXML   588967 B   0.1s ['a_page_1_1.png']
+OK    separar fotos digitalizadas        200 PNG         542602 B   0.1s �PNG  IHDRz����IDATx�@�5#��ݍt�4*�vb�����*��� "���Hwǀ��`ll�;������
+OK    girar automático                   200 PDF           1498 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    renomear automático                200 PDF           1498 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    dividir por QR                     200 ZIP/OOXML      654 B   0.5s ['a_1.pdf']
+OK    inverter cores                     200 PDF         206982 B   3.2s 4 pág. texto=''
+OK    efeito de digitalização            200 PDF        2901269 B   2.9s 4 pág. texto=''
+OK    incorporar fontes                  200 PDF           4615 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    mostrar JavaScript                 200 ?               39 B   0.0s PDF 'a.pdf' does not contain Javascript
+OK    desbloquear formulário             200 PDF           1498 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    campos de formulário               200 JSON            27 B   0.0s {"fields":[],"template":{}}
+OK    criar campo de formulário          200 PDF           1967 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    preencher formulário               200 PDF           2018 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    todas as informações               200 JSON          6358 B   0.0s {   "Metadata" : {     "Title" : "Sonda",     "Producer" : "AutosPDF sinteticos"   },   "BasicInfo" : {     "FileSizeInBytes"
+OK    conformidade PDF/A (veraPDF)       200 JSON           479 B   0.0s [{"standard":"not-pdfa","standardName":"Not PDF/A (no PDF/A identification metadata)","validationProfile":null,"validationProfi
+OK    remover assinatura digital         200 PDF           1498 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+FALHA carimbo de tempo RFC 3161          500 JSON            77 B   0.0s {"error":"Job failed: java.net.UnknownHostException: timestamp.digicert.com"}
+OK    e-book>PDF                         200 PDF           6839 B   0.2s 3 pág. texto=''
+OK    listar anexos                      200 JSON           197 B   0.0s [{"filename":"n.txt","size":4,"contentType":"text/plain","description":"Embedded attachment: n.txt","creationDate":"Sun Dec 20 
+OK    extrair anexos                     200 ZIP/OOXML      152 B   0.0s ['n.txt']
+OK    renomear anexo                     200 PDF           1851 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    excluir anexo                      200 PDF           1649 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00'
+OK    adicionar imagem                   200 PDF          21127 B   0.0s 4 pág. texto='Capitulo 1\nValor 1.234,56 CPF 123.456.789-00\n'
+OK    CBZ>PDF                            200 PDF          35529 B   0.0s 4 pág. texto=''
+FALHA PDF>CBR (precisa do rar)           403 JSON           106 B   0.0s {"timestamp":"2026-12-20T16:01:09.683Z","status":403,"error":"Forbidden","path":"/api/v1/convert/pdf/cbr"}
+FALHA endereço da web>PDF                403 JSON           106 B   0.0s {"timestamp":"2026-12-20T16:01:09.688Z","status":403,"error":"Forbidden","path":"/api/v1/convert/url/pdf"}

@@ -1,0 +1,28 @@
+# Prometheus do AutosPDF (OBS-03, ADR 61). Usado por compose.observabilidade.yaml; serve de modelo para um Prometheus
+# que o escritório já tenha.
+#
+# A plataforma publica em /api/v1/metricas (formato de texto do Prometheus) só contagens, sem nomes de arquivos,
+# pessoas, equipes ou organizações. A credencial é uma chave de API de administrador com o escopo "metricas" (e só
+# ele), criada em Conta → Chaves de API e gravada no arquivo abaixo; ela nunca fica neste yml.
+#
+# Vários servidores (ADR 60): qualquer servidor responde pelo conjunto inteiro, porque as séries de cada processo vêm do
+# banco (sinal de vida a cada 15 s). Basta coletar pelo proxy do principal, por exemplo:
+#   scheme: https
+#   static_configs: [{ targets: ["autospdf.escritorio.local:8443"] }]
+#   tls_config: { ca_file: /run/secrets/proxy_ca }   # a raiz do certificado do proxy
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - regras-alerta.yml
+
+scrape_configs:
+  - job_name: autospdf
+    metrics_path: /api/v1/metricas
+    scheme: http                     # rede interna "observabilidade", sem porta publicada; pelo proxy, use https
+    static_configs:
+      - targets: ["plataforma:8000"]
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/prometheus_chave   # segredo do compose (segredos/prometheus_chave.txt)
