@@ -1044,7 +1044,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             if lin is None:
                 ok = None
             else:
-                u = c.execute("SELECT id, ativo FROM usuarios WHERE id = %s", (lin["usuario_id"],)).fetchone()
+                u = c.execute("SELECT id, ativo FROM usuarios WHERE id = %s FOR UPDATE", (lin["usuario_id"],)).fetchone()
                 ok = _sessao_sso(c, "saml", u["id"]) if u and u["ativo"] else False
         if ok is None:
             _auditar_sso("falha", "saml", "bilhete_invalido")
@@ -3091,10 +3091,9 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         """Desfaz a ligação com o provedor (pessoa errada ligada, troca de provedor). O próximo login liga de novo pelo e-mail.
         Encerra as sessões e revoga as chaves de API da conta: a pessoa errada pode ter aberto as duas."""
         with E().banco.conexao() as c:
-            u = _conta_da_organizacao(c, p, usuario_id, "usuario.desligar_identidade")
+            u = _conta_da_organizacao(c, p, usuario_id, "usuario.desligar_identidade", travar=True)
             n = c.execute("DELETE FROM identidades_sso WHERE usuario_id = %s", (u["id"],)).rowcount
-            if n:
-                contas.encerrar_acessos(c, u["id"])
+            contas.encerrar_acessos(c, u["id"])
             _audit(c, p, "usuario.desligar_identidade", "usuario", u["id"], detalhe={"removidas": n})
         return {"removidas": n}
 

@@ -64,6 +64,11 @@ def chaves_ativas(c, usuario_id: uuid.UUID) -> int:
 
 def encerrar_acessos(c, usuario_id: uuid.UUID) -> None:
     """Conta desativada ou com outra identidade: nada do que estava aberto continua valendo."""
+    # A geração também invalida artefatos que já tenham sido lidos por outra transação. O UPDATE trava a conta e
+    # serializa a revogação com a emissão e o consumo dos bilhetes SAML.
+    c.execute("""UPDATE usuarios SET geracao_autenticacao = geracao_autenticacao + 1
+                  WHERE id = %s""", (usuario_id,))
+    c.execute("DELETE FROM bilhetes_sso WHERE usuario_id = %s", (usuario_id,))
     encerrar_sessoes(c, usuario_id)
     revogar_chaves(c, usuario_id)
 

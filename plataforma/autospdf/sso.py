@@ -124,19 +124,35 @@ def registrar_assercao(c, emissor: str, id_assercao: str, expira) -> bool:
 
 def novo_bilhete(c, protocolo: str, usuario_id, navegador_hash: str) -> str:
     bilhete = secrets.token_urlsafe(32)
+    u = c.execute("SELECT geracao_autenticacao FROM usuarios WHERE id = %s FOR UPDATE", (usuario_id,)).fetchone()
+    if u is None:
+        raise ErroSSO("conta_inexistente", "A conta ligada ao provedor não existe.", usuario_id)
     c.execute("DELETE FROM bilhetes_sso WHERE expira_em < now()")
-    c.execute("INSERT INTO bilhetes_sso (bilhete_hash, navegador_hash, usuario_id, protocolo, expira_em) VALUES (%s, %s, %s, %s, %s)",
-              (_hash(bilhete), navegador_hash, usuario_id, protocolo, datetime.now(timezone.utc) + VALIDADE_BILHETE))
+    c.execute("""INSERT INTO bilhetes_sso
+                    (bilhete_hash, navegador_hash, usuario_id, protocolo, geracao_autenticacao, expira_em)
+                 VALUES (%s, %s, %s, %s, %s, %s)""",
+              (_hash(bilhete), navegador_hash, usuario_id, protocolo, u["geracao_autenticacao"],
+               datetime.now(timezone.utc) + VALIDADE_BILHETE))
     return bilhete
 
 
 def consumir_bilhete(c, bilhete: str | None, navegador: str | None) -> dict | None:
     if not bilhete or len(bilhete) > 300:
         return None
-    lin = c.execute("DELETE FROM bilhetes_sso WHERE bilhete_hash = %s RETURNING *", (_hash(bilhete),)).fetchone()
+    bilhete_hash = _hash(bilhete)
+    pendente = c.execute("SELECT usuario_id FROM bilhetes_sso WHERE bilhete_hash = %s", (bilhete_hash,)).fetchone()
+    if pendente is None:
+        return None
+    # A conta é travada antes de apagar o bilhete para manter a mesma ordem de travas da revogação e evitar que uma
+    # sessão seja inserida depois que encerrar_acessos concluiu.
+    u = c.execute("SELECT geracao_autenticacao FROM usuarios WHERE id = %s FOR UPDATE",
+                  (pendente["usuario_id"],)).fetchone()
+    lin = c.execute("DELETE FROM bilhetes_sso WHERE bilhete_hash = %s RETURNING *", (bilhete_hash,)).fetchone()
     if lin is None or lin["expira_em"] < datetime.now(timezone.utc):
         return None
     if not navegador or not hmac.compare_digest(_hash(navegador), lin["navegador_hash"]):
+        return None
+    if u is None or lin["geracao_autenticacao"] != u["geracao_autenticacao"]:
         return None
     return lin
 

@@ -243,6 +243,48 @@ def test_bilhete_so_vale_no_navegador_que_comecou(app, admin, saml):
     assert r.status_code == 400 and _motivo(r) == "invalida"
 
 
+@pytest.mark.parametrize("identidade_ja_ausente", [False, True], ids=["ligada", "ja-ausente"])
+def test_desfazer_login_unico_invalida_bilhete_pendente(app, estado, admin, saml, identidade_ja_ausente):
+    email = _email("bilhete-revogado")
+    conta = _conta(admin, email)
+    saml.pessoa("bilhete-revogado", email=email)
+    nav = TestClient(app)
+    destino = _destino(_acs(nav, saml, "bilhete-revogado"))
+    if identidade_ja_ausente:
+        with estado.banco.conexao() as c:
+            c.execute("DELETE FROM identidades_sso WHERE usuario_id = %s", (conta["id"],))
+    r = admin.delete(f"/api/v1/usuarios/{conta['id']}/login-unico")
+    assert r.status_code == 200 and r.json() == {"removidas": 0 if identidade_ja_ausente else 1}
+    r = nav.get(destino, follow_redirects=False)
+    assert r.status_code == 400 and _motivo(r) == "invalida"
+    assert nav.get("/api/v1/eu").status_code == 401
+    novo = TestClient(app)
+    assert _entrar(novo, saml, "bilhete-revogado").status_code == 200
+    assert novo.get("/api/v1/eu").json()["id"] == conta["id"]
+
+
+def test_bilhete_de_geracao_anterior_nao_abre_sessao(app, estado, admin, saml):
+    email = _email("bilhete-antigo")
+    conta = _conta(admin, email)
+    saml.pessoa("bilhete-antigo", email=email)
+    nav = TestClient(app)
+    destino = _destino(_acs(nav, saml, "bilhete-antigo"))
+    with estado.banco.conexao() as c:
+        antigo = c.execute("SELECT * FROM bilhetes_sso WHERE usuario_id = %s", (conta["id"],)).fetchone()
+    assert admin.delete(f"/api/v1/usuarios/{conta['id']}/login-unico").status_code == 200
+    with estado.banco.conexao() as c:
+        atual = c.execute("SELECT geracao_autenticacao FROM usuarios WHERE id = %s", (conta["id"],)).fetchone()
+        assert atual["geracao_autenticacao"] == antigo["geracao_autenticacao"] + 1
+        c.execute("""INSERT INTO bilhetes_sso
+                        (bilhete_hash, navegador_hash, usuario_id, protocolo, geracao_autenticacao, expira_em)
+                     VALUES (%s, %s, %s, %s, %s, %s)""",
+                  tuple(antigo[k] for k in ("bilhete_hash", "navegador_hash", "usuario_id", "protocolo",
+                                            "geracao_autenticacao", "expira_em")))
+    r = nav.get(destino, follow_redirects=False)
+    assert r.status_code == 400 and _motivo(r) == "invalida"
+    assert nav.get("/api/v1/eu").status_code == 401
+
+
 def test_pedido_sem_assinatura_quando_nao_ha_chave(app, estado, admin, saml):
     estado.config.saml_sp_chave = estado.config.saml_sp_cert = ""
     saml.cert_sp = None
