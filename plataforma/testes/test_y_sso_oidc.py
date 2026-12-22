@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import re
+import threading
 import uuid
 
 import httpx
@@ -122,6 +123,48 @@ def test_primeiro_login_liga_a_conta_pelo_email_verificado(app, estado, admin, o
     entrada = next(a for a in _auditoria(estado, "sessao.entrar") if a["resultado"] == "sucesso")
     assert str(entrada["objeto_id"]) == conta["id"] and entrada["detalhe"]["metodo"] == "oidc"
     assert email not in str(ligacao["detalhe"]) and email not in str(entrada["detalhe"])
+
+
+def test_primeiro_login_nao_e_sobrescrito_por_troca_de_senha_concorrente(app, estado, admin, oidc, monkeypatch):
+    from autospdf import seguranca
+
+    email = _email("race-sso")
+    conta = _conta(admin, email, "Race SSO")
+    oidc.pessoa("race-sso", email=email)
+    comprometida = TestClient(app)
+    entrada = comprometida.post("/api/v1/sessao", json={"email": email, "senha": conta["senha_inicial"]})
+    assert entrada.status_code == 200
+    nova_do_atacante = "senha-race-sso-invasor"
+    chegou_no_hash, continuar = threading.Event(), threading.Event()
+    hash_original = seguranca.hash_senha
+
+    def hash_pausado(senha: str) -> str:
+        if senha == nova_do_atacante:
+            chegou_no_hash.set()
+            assert continuar.wait(10)
+        return hash_original(senha)
+
+    monkeypatch.setattr(seguranca, "hash_senha", hash_pausado)
+    resultado: dict = {}
+    troca = threading.Thread(target=lambda: resultado.setdefault("resposta", comprometida.post(
+        "/api/v1/eu/senha", headers={"X-CSRF-Token": comprometida.cookies["autospdf_csrf"]},
+        json={"atual": conta["senha_inicial"], "nova": nova_do_atacante})), daemon=True)
+    troca.start()
+    assert chegou_no_hash.wait(10)
+    navegador_sso = TestClient(app)
+    try:
+        resposta_sso = _entrar(navegador_sso, oidc, "race-sso")
+        assert resposta_sso.status_code == 200
+    finally:
+        continuar.set()
+    troca.join(10)
+
+    assert not troca.is_alive()
+    assert resultado["resposta"].status_code == 401
+    assert TestClient(app).post("/api/v1/sessao", json={"email": email, "senha": nova_do_atacante}).status_code == 401
+    assert navegador_sso.get("/api/v1/eu").status_code == 200
+    with estado.banco.conexao() as c:
+        assert c.execute("SELECT senha_hash FROM usuarios WHERE id::text = %s", (conta["id"],)).fetchone()["senha_hash"] is None
 
 
 def test_logins_seguintes_usam_o_sujeito_mesmo_com_email_novo(app, admin, oidc):

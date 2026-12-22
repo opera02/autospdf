@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import threading
 
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
@@ -230,6 +231,42 @@ def test_trocar_a_propria_senha_encerra_as_outras_sessoes(app, admin):
     assert r.status_code == 200 and r.json()["sessoes_encerradas"] == 1
     assert c1.get("/api/v1/eu").status_code == 200  # quem trocou continua conectado
     assert c2.get("/api/v1/eu").status_code == 401  # a outra sessão cai
+
+
+def test_redefinicao_concorrente_nao_e_sobrescrita_por_troca_de_senha(app, admin, monkeypatch):
+    from autospdf import seguranca
+
+    conta = admin.post("/api/v1/usuarios", json={"nome": "Race Reset", "email": "race-reset@teste.local"}).json()
+    comprometida, _ = _entrar(app, "race-reset@teste.local", conta["senha_inicial"])
+    nova_do_atacante = "senha-race-do-invasor"
+    chegou_no_hash, continuar = threading.Event(), threading.Event()
+    hash_original = seguranca.hash_senha
+
+    def hash_pausado(senha: str) -> str:
+        if senha == nova_do_atacante:
+            chegou_no_hash.set()
+            assert continuar.wait(10)
+        return hash_original(senha)
+
+    monkeypatch.setattr(seguranca, "hash_senha", hash_pausado)
+    resultado: dict = {}
+    troca = threading.Thread(target=lambda: resultado.setdefault("resposta", comprometida.post(
+        "/api/v1/eu/senha", headers={"X-CSRF-Token": comprometida.cookies["autospdf_csrf"]},
+        json={"atual": conta["senha_inicial"], "nova": nova_do_atacante})), daemon=True)
+    troca.start()
+    assert chegou_no_hash.wait(10)
+    try:
+        redefinida = admin.post(f"/api/v1/usuarios/{conta['id']}/redefinir-senha")
+        assert redefinida.status_code == 200
+    finally:
+        continuar.set()
+    troca.join(10)
+
+    assert not troca.is_alive()
+    assert resultado["resposta"].status_code == 401
+    assert _entrar(app, "race-reset@teste.local", nova_do_atacante)[1].status_code == 401
+    _, entrada = _entrar(app, "race-reset@teste.local", redefinida.json()["senha_inicial"])
+    assert entrada.status_code == 200 and entrada.json()["usuario"]["deve_trocar_senha"] is True
 
 
 def test_administrador_redefine_senha_esquecida(app, admin, contas):

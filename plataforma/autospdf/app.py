@@ -1080,34 +1080,43 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     @app.post("/api/v1/eu/senha")
     def trocar_senha(dados: TrocaSenha, request: Request, p: Principal = Depends(so_sessao)):
-        with E().banco.conexao() as c:
-            u = c.execute("SELECT senha_hash FROM usuarios WHERE id = %s FOR UPDATE", (p.usuario_id,)).fetchone()
-            bloqueada = contas.senha_bloqueada(c, p.usuario_id, contas.ORIGEM_TROCA)
-            certa = not bloqueada and seguranca.conferir_senha(u["senha_hash"], dados.atual)
-            if not certa:
-                _audit(c, p, "conta.trocar_senha", "usuario", p.usuario_id, "negado" if bloqueada else "falha")
-                if not bloqueada:
-                    contas.registrar_falha(c, p.usuario_id, contas.ORIGEM_TROCA)
-            else:
-                contas.esquecer_falhas(c, p.usuario_id, contas.ORIGEM_TROCA)
-        if bloqueada:
-            raise ErroApi(429, "muitas_tentativas", "Muitas tentativas com a senha atual errada. Aguarde alguns minutos e tente de novo.")
-        if not certa:
-            raise ErroApi(400, "senha_incorreta", "A senha atual não confere.")
-        if dados.nova == dados.atual:
-            raise ErroApi(422, "senha_repetida", "A nova senha precisa ser diferente da atual.")
         try:
             h = seguranca.hash_senha(dados.nova)
         except ValueError as ex:
             raise ErroApi(422, "senha_fraca", str(ex).capitalize() + ".") from None
+        token = request.cookies.get(COOKIE_SESSAO, "")
+        erro: ErroApi | None = None
         with E().banco.conexao() as c:
-            c.execute("UPDATE usuarios SET senha_hash = %s, deve_trocar_senha = false, atualizado_em = now() WHERE id = %s",
-                      (h, p.usuario_id))
-            encerradas = contas.encerrar_sessoes(c, p.usuario_id, exceto_token=request.cookies.get(COOKIE_SESSAO))
-            revogadas = contas.revogar_chaves(c, p.usuario_id) if dados.revogar_chaves else 0
-            ativas = contas.chaves_ativas(c, p.usuario_id)
-            _audit(c, p, "conta.trocar_senha", "usuario", p.usuario_id,
-                   detalhe={"sessoes_encerradas": encerradas, "chaves_revogadas": revogadas})
+            u = c.execute("SELECT senha_hash, ativo FROM usuarios WHERE id = %s FOR UPDATE", (p.usuario_id,)).fetchone()
+            sessao_valida = u is not None and u["ativo"] and c.execute(
+                """SELECT 1 FROM sessoes WHERE usuario_id = %s AND token_hash = %s
+                     AND revogada_em IS NULL AND expira_em > now() FOR UPDATE""",
+                (p.usuario_id, seguranca.hash_token(token))).fetchone() is not None
+            if not sessao_valida:
+                erro = ErroApi(401, "nao_autenticado", "Faça login para continuar.")
+            else:
+                bloqueada = contas.senha_bloqueada(c, p.usuario_id, contas.ORIGEM_TROCA)
+                certa = not bloqueada and seguranca.conferir_senha(u["senha_hash"], dados.atual)
+                if not certa:
+                    _audit(c, p, "conta.trocar_senha", "usuario", p.usuario_id, "negado" if bloqueada else "falha")
+                    if not bloqueada:
+                        contas.registrar_falha(c, p.usuario_id, contas.ORIGEM_TROCA)
+                    erro = (ErroApi(429, "muitas_tentativas", "Muitas tentativas com a senha atual errada. Aguarde alguns minutos e tente de novo.")
+                            if bloqueada else ErroApi(400, "senha_incorreta", "A senha atual não confere."))
+                else:
+                    contas.esquecer_falhas(c, p.usuario_id, contas.ORIGEM_TROCA)
+                    if dados.nova == dados.atual:
+                        erro = ErroApi(422, "senha_repetida", "A nova senha precisa ser diferente da atual.")
+                    else:
+                        c.execute("UPDATE usuarios SET senha_hash = %s, deve_trocar_senha = false, atualizado_em = now() WHERE id = %s",
+                                  (h, p.usuario_id))
+                        encerradas = contas.encerrar_sessoes(c, p.usuario_id, exceto_token=token)
+                        revogadas = contas.revogar_chaves(c, p.usuario_id) if dados.revogar_chaves else 0
+                        ativas = contas.chaves_ativas(c, p.usuario_id)
+                        _audit(c, p, "conta.trocar_senha", "usuario", p.usuario_id,
+                               detalhe={"sessoes_encerradas": encerradas, "chaves_revogadas": revogadas})
+        if erro is not None:
+            raise erro
         return {"ok": True, "sessoes_encerradas": encerradas, "chaves_revogadas": revogadas, "chaves_ativas": ativas}
 
     @app.get("/api/v1/diretorio")
