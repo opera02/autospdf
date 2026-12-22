@@ -97,8 +97,44 @@ Para conferir, erre a senha de uma conta de teste cinco vezes num computador: el
 **Com um túnel da Cloudflare na frente do nginx**
 
 - O nginx vê todo mundo como `127.0.0.1`. Troque a linha do endereço por `proxy_set_header X-Forwarded-For $http_cf_connecting_ip;`. Só faça isso se o site for acessível apenas pelo túnel: fora dele, qualquer um pode mandar esse cabeçalho com o endereço que quiser.
-- Nos planos Free e Pro, a Cloudflare recusa envios acima de 100 MB antes de chegarem aqui. Use `AUTOSPDF_MAX_UPLOAD_MB=95` para a pessoa ver a mensagem do AutosPDF.
+- Nos planos Free e Pro, a Cloudflare recusa envios acima de 100 MB antes de chegarem aqui. Use `AUTOSPDF_MAX_UPLOAD_MB=95` e, para PDFs maiores, `AUTOSPDF_MAX_ARQUIVO_MB`, que envia em partes (veja abaixo).
 - O túnel abre o TLS na Cloudflare: os documentos passam por ela. Decida isso antes, com quem responde pelo sigilo.
+
+### Arquivos acima de 100 MB
+
+Há dois limites. `AUTOSPDF_MAX_UPLOAD_MB` é o maior tamanho de **um pedido** e precisa caber no proxy da frente. `AUTOSPDF_MAX_ARQUIVO_MB` é o maior **PDF** aceito: acima do primeiro limite, a tela envia o arquivo em partes de até 50 MB, repete só a parte que falhar e continua depois de uma queda. Vem desligado. Decisão em [`arquitetura.md`](arquitetura.md), ADR 79.
+
+As operações precisam do PDF inteiro na memória. Antes de aumentar o limite, dê memória aos contêineres. Para PDFs de até 600 MB:
+
+```sh
+AUTOSPDF_MAX_ARQUIVO_MB=600
+AUTOSPDF_MEMORIA_NUCLEO=6g          # com menos, o limite do núcleo cai: 5g dá cerca de 500 MB, e 3g, 300 MB
+AUTOSPDF_TMP_NUCLEO=3g              # é memória e conta nos 6g do núcleo
+AUTOSPDF_MEMORIA_TRABALHADOR=4g
+AUTOSPDF_MEMORIA_VERIFICADOR=3g
+AUTOSPDF_TMP_VERIFICADOR=1g
+```
+
+Com o resto nos padrões, os limites somam cerca de 15,5 GB. São tetos: a memória só é usada durante o trabalho. No disco, deixe livre no volume `dados` pelo menos três vezes o maior arquivo, além do que já está guardado: as partes e o arquivo montado existem ao mesmo tempo.
+
+| Com esses valores | Até |
+|---|---|
+| Enviar, ver as páginas, baixar e enviar nova versão | 600 MB |
+| Dividir (nas páginas ou por tamanho), extrair, reordenar, girar e remover páginas, unir (soma dos arquivos), comprimir, OCR, assinar com o token ou com certificado, validar assinaturas, verificar tarjas | 600 MB |
+| As outras operações do núcleo | 300 MB (`AUTOSPDF_MAX_ENTRADAS_MB`) |
+| Perguntar ao assistente de IA, baixar um anexo do PDF, enviar ao Nextcloud, ao Google ou ao Microsoft | 200 MB (metade de `AUTOSPDF_MEMORIA_DOCUMENTOS_MB`) |
+| Edições e revisão de OCR feitas pelo PdfCraft, Office, imagens, envio pelo celular e importação do Nextcloud, do Google e do Microsoft | `AUTOSPDF_MAX_UPLOAD_MB` |
+
+O que passa do limite é recusado antes de começar, e a mensagem diz o tamanho aceito. Com menos memória, a plataforma calcula sozinha um limite menor para cada operação; não é preciso ajustar nada além das variáveis acima. Dois trabalhos grandes que juntos não cabem na memória rodam um depois do outro.
+
+O consumo foi medido com PDFs digitalizados sintéticos de 150 e 300 MB, um trabalho por vez e em sequência, com os contêineres no limite que a conta dá para 300 MB. Para 600 MB, os valores são projeção. Numa instalação de teste, confira com um arquivo do tamanho do seu maior processo antes de liberar o uso. O ambiente Python e o certificado são os da verificação (seção 3):
+
+```sh
+.venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
+  --admin-email admin@exemplo.local --admin-senha-arquivo segredos/admin_senha.txt
+```
+
+O script cria uma conta e um PDF sintético, envia em partes, confere páginas e download, roda nove operações, duas delas também ao mesmo tempo, e confere que nenhum contêiner reiniciou nem perdeu processo por falta de memória. Precisa de disco livre: o dobro do tamanho onde roda e cerca de 15 vezes no servidor. Os arquivos vão para a lixeira da conta de teste e continuam ocupando espaço: use uma instalação que você possa apagar.
 
 ### Caminhos e volumes
 
@@ -212,7 +248,7 @@ Para ver como a máquina se comporta com muitos arquivos de 90 MB e logins ao me
 | Parar / subir | `docker compose stop` / `docker compose up -d` |
 | Atualizar | Ajuste `upstream.lock` (depois de testar), `./scripts/obter-upstream.sh`, `docker compose up -d --build` |
 | Mais capacidade | Aumente `AUTOSPDF_TRABALHADORES` ou rode `docker compose up -d --scale trabalhador=2` |
-| Limites de uso | `AUTOSPDF_MAX_TRABALHOS_ABERTOS` (trabalhos por pessoa, 300) e `AUTOSPDF_MAX_ENTRADAS_MB` (soma dos arquivos de um trabalho, 300). Ao aumentar o segundo, aumente também `AUTOSPDF_MEMORIA_TRABALHADOR`. `AUTOSPDF_MEMORIA_DOCUMENTOS_MB` (400) é quanto de documento a plataforma mantém na memória ao mesmo tempo: ao aumentar esse valor ou `AUTOSPDF_MAX_UPLOAD_MB`, aumente também `AUTOSPDF_MEMORIA_PLATAFORMA`. `AUTOSPDF_DISCO_TEMPORARIO_MB` (4096) limita os envios em andamento e as cópias temporárias, que ficam cifrados no volume `dados`. Sem lugar, o pedido espera alguns segundos e depois responde "O servidor está ocupado com outros arquivos". Os demais estão em [`arquitetura.md`](arquitetura.md), seção 5 |
+| Limites de uso | `AUTOSPDF_MAX_TRABALHOS_ABERTOS` (trabalhos por pessoa, 300) e `AUTOSPDF_MAX_ENTRADAS_MB` (soma dos arquivos de um trabalho, 300). Ao aumentar o segundo, aumente também a memória do trabalhador e do núcleo (seção “Arquivos acima de 100 MB”). `AUTOSPDF_MEMORIA_DOCUMENTOS_MB` (400) é quanto de documento a plataforma mantém na memória ao mesmo tempo: ao aumentar esse valor ou `AUTOSPDF_MAX_UPLOAD_MB`, aumente também `AUTOSPDF_MEMORIA_PLATAFORMA`. `AUTOSPDF_DISCO_TEMPORARIO_MB` (4096) limita os envios em andamento e as cópias temporárias, que ficam cifrados no volume `dados`. Sem lugar, o pedido espera alguns segundos e depois responde "O servidor está ocupado com outros arquivos". Os demais estão em [`arquitetura.md`](arquitetura.md), seção 5 |
 | Memória do núcleo | O `/tmp` do núcleo é memória e conta em `AUTOSPDF_MEMORIA_NUCLEO` (3g). Deixe `AUTOSPDF_TMP_NUCLEO` pelo menos 1,5 GB abaixo dele. **Instalação feita até 2026-12-22:** o `.env` traz `AUTOSPDF_TMP_NUCLEO=4g`; troque por `1536m`. O OCR de arquivos grandes vai em blocos de 20 páginas e não cresce com o arquivo (ADR 77) |
 | Página digitalizada que volta do OCR sem texto | O resultado do OCR diz quais são. **Instalação feita até 2026-12-22:** a borda escura do scanner escondia o texto, sem aviso (ADR 78). A correção está nas duas imagens, com a mesma etiqueta: compile de novo com `docker compose build nucleo plataforma` e suba com `docker compose up -d`. Para conferir: `docker compose exec nucleo cat /usr/local/bin/ocrmypdf-autospdf` mostra `sauvola`. **OCR feito antes disso pode ter perdido texto, e o arquivo não se corrige sozinho.** Refaça a partir do original, sem OCR: em Detalhes → Versões, baixe a versão anterior ao OCR, use "Enviar nova versão" com ela e rode o OCR no modo padrão. Rodar de novo no arquivo já lido só recupera as páginas que ficaram vazias, porque as que já têm algum texto são puladas. Sem o original, use "Refazer tudo (rasteriza)", que transforma todas as páginas em imagem |
 | Comandos agendados (cron) | Entre na pasta do projeto antes: `cd /srv/autospdf && docker compose …`. Os caminhos de `COMPOSE_FILE` no `.env` são relativos à pasta de onde o comando roda, e só `--project-directory` não basta |

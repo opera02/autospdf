@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-22 (primeira instalação num servidor Linux, seção 3.20).
+Última atualização: 2026-12-22 (PDFs de centenas de MB, seção 3.22).
 
 ## 1. Revisões fixadas
 
@@ -29,6 +29,7 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 
 ## 3. Última verificação
 
+- **PDFs de centenas de MB** (seção 3.22), em 2026-12-22: `verificar_arquivo_grande.py` **ok** com 302 MB, com os contêineres no limite calculado, e com 600 MB só no envio, nas páginas e no download; suíte completa **1.609 passed, 1 failed, 16 skipped, 1 xfailed**, e o que falhou passou contra a imagem do núcleo (`pytest-20261222T193339Z-*`).
 - **OCR de páginas com borda escura e aviso das páginas sem texto** (seção 3.21), em 2026-12-22: no servidor, em `4649b5a`, **20/20**, **79/79**, **13/13** e 400 páginas em 380 s; aqui, 15:42–16:00 UTC, suíte completa **1.556 passed, 0 failed, 16 skipped** (`pytest-20261222T154238Z-*`), contando 3 testes repetidos depois de acertar a configuração do contêiner de teste, e OCR de verdade nas imagens novas do núcleo e da plataforma.
 - **Macro de OpenDocument com o nome disfarçado** (PR 10, seção 3.20), em 2026-12-22 14:20–14:31 UTC: suíte completa **1.548 passed, 0 failed, 16 skipped, 1 xfailed** (`pytest-20261222T142021Z-*`). Depois dela mudou só uma frase do guia sobre o token A3, e os testes do guia, de procedência e do Office antigo foram repetidos (82 passed).
 - **OCR de arquivos grandes em blocos** (seção 3.21), em 2026-12-22: suíte completa **1.545 passed, 0 failed, 16 skipped, 1 xfailed** e OCR de verdade em contêiner limitado a 1,3 GB, onde 130 páginas derrubavam o núcleo e agora terminam.
@@ -167,6 +168,44 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado no Docker:** no SVG, o núcleo desenha as letras como traços. O texto aparece, mas a busca e a tarja por termo não o encontram até passar pelo OCR. Agora a tela avisa, e o verificador confere pelo OCR ([`verificacao-funcoes-20261220T184328Z.json`](../relatorios/testes/verificacao-funcoes-20261220T184328Z.json), antes do ajuste).
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
+
+### 3.22 PDFs de centenas de MB (2026-12-22)
+
+Autos digitalizados passam de 100 MB, e um proxy na frente da instalação costuma recusar pedidos desse tamanho. ADR 79.
+
+- **Envio em partes** ([`envios.py`](../plataforma/autospdf/envios.py), [`envio_partes.js`](../plataforma/autospdf/web/envio_partes.js), migração 024): partes de até 50 MB, SHA-256 de cada uma e do arquivo montado, nova tentativa só da parte que falhou, cancelar e continuar depois de uma queda. As partes ficam cifradas, contam na cota e no disco temporário, e as abandonadas saem depois de 2 h.
+- **Dois limites:** `AUTOSPDF_MAX_UPLOAD_MB` é o de um pedido; `AUTOSPDF_MAX_ARQUIVO_MB`, novo e desligado por padrão, é o do PDF. Office, imagens, celular e importação de nuvens continuam no primeiro, e a tela diz qual é.
+- **Nada demora a começar a responder:** a montagem vai para segundo plano depois de 15 s; o download de 300 MB começa em 0,6 s.
+- **O que não cabe é recusado antes de começar** ([`capacidade.py`](../plataforma/autospdf/capacidade.py)), com o tamanho aceito na mensagem. Dois trabalhos grandes que juntos não cabem rodam um depois do outro.
+- **Cópia de segurança, restauração e mudança de destino em blocos:** liam cada objeto inteiro e derrubariam a plataforma com um PDF de 600 MB.
+- **Tabela de memória e do que funciona em cada tamanho:** [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”.
+
+**Medido numa pilha Docker à parte**, com um PDF digitalizado sintético de 302 MB e 156 páginas, passando pelo Caddy, e os contêineres no limite da primeira conta para esse tamanho (núcleo 3.100 MB, trabalhador 1.570 MB, verificador 1.170 MB):
+
+| Operação | Tempo | Pico no núcleo | Pico no trabalhador |
+|---|---|---|---|
+| Enviar (7 partes) e montar | 34 s + 24 s | — | — |
+| Dividir em 3 | 98 s | 2.090 MB | 1.135 MB |
+| Dividir por tamanho | 66 s | 1.714 MB | 1.521 MB |
+| Extrair 100 páginas | 15 s | 1.275 MB | 586 MB |
+| Girar | 13 s | 1.404 MB | 695 MB |
+| Remover uma página | 26 s | 1.754 MB | 939 MB |
+| Comprimir | 82 s | 1.647 MB | 462 MB |
+| Verificar tarjas | 6 s | — | 635 MB (verificador, 941 MB) |
+| Validar assinaturas | 3 s | 1.436 MB | 394 MB |
+| OCR (156 páginas, em blocos) | 494 s | 1.392 MB | 1.128 MB |
+
+- **Achado pelo teste no limite:** a primeira conta do núcleo, feita só com o pico observado, deixava passar 300 MB em 2,3 GB, e o sistema matava o núcleo. O Java ocupa o teto dele antes de limpar, e o `/tmp` soma por cima. A conta agora parte disso.
+- **Achado pedindo dois trabalhos juntos:** o segundo esperou o primeiro, como devia, mas o trabalhador caiu no meio dele e o trabalho recomeçou do zero. O pico (1.533 MB) deixava só 2% de folga. A conta agora deixa uns 15% (1.750 MB para 302 MB de PDF), e três sequências iguais passaram nesse limite.
+- **Verificador reproduzível:** [`verificar_arquivo_grande.py`](../scripts/verificar_arquivo_grande.py) faz o caminho todo numa instalação de teste. Com 302 MB e o limite novo, **ok** em todas as etapas ([relatório](../relatorios/testes/verificacao-arquivo-grande-20261222T192227Z.json)).
+- **Também achado:** no Linux, o trabalhador parado ficava com 860 MB depois de um arquivo grande. Agora devolve, e volta a 50–90 MB.
+- **Assinar com o token**, com uma chave de teste e o núcleo de verdade, fora do Docker: 26 s com 302 MB, 677 MB de pico no processo.
+- **Com 600 MB** ([relatório](../relatorios/testes/verificacao-arquivo-grande-20261222T193218Z.json)): 12 partes em 37 s, montagem em 19 s, as 224 páginas aparecem em até 2 s cada, download igual ao original com o primeiro byte em 1,2 s. As operações não foram rodadas nesse tamanho.
+- **Na tela:** andamento, queda de uma parte (repetiu sozinha), queda longa (“Continuar o envio” mandou só o que faltava), cancelar, desistir, e as mensagens de limite, no computador e em 375 px.
+- **Testes:** [`test_z_envio_em_partes.py`](../plataforma/testes/test_z_envio_em_partes.py) (48) e casos novos em [`test_y_armazenamento_s3.py`](../plataforma/testes/test_y_armazenamento_s3.py) e [`test_verificador_http.py`](../plataforma/testes/test_verificador_http.py).
+- **Suíte completa**, 19:33–19:47 UTC, com o núcleo local: **1.609 passed, 1 failed, 16 skipped, 1 xfailed** (`pytest-20261222T193339Z-*`). O que falhou é o teste da borda escura de scanner (ADR 78): a correção está na imagem do núcleo, e o núcleo local usa o OCR do Windows, sem ela. Contra a imagem com a correção, ele passou, junto com os testes de OCR em blocos e de envio em partes: **93 passed** (`pytest-20261222T193339Z-imagem`). Agora ele é pulado, com o motivo, quando o núcleo não é o da imagem.
+- **Limite da medição:** a pilha à parte usou a imagem do núcleo de 2026-12-18, anterior à correção da borda. O limite de memória do Java vem do `compose.yaml` e era o atual.
+- **Falta** (pendência 20): operações com 600 MB num servidor com a memória recomendada (a máquina de desenvolvimento não tem memória para isso) e assinar com o token físico um arquivo desse tamanho.
 
 ### 3.21 OCR de arquivos grandes (2026-12-22)
 
@@ -536,6 +575,12 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 
 18. **Concluída em 2026-12-21: assinar com o token físico** (só o titular, no terminal dele). Para repetir: `.venv/Scripts/python scripts/testar_token_real.py`. Pede o PIN sem mostrá-lo, tenta uma vez e assina um PDF sintético; recusa se o contador do PIN estiver baixo. É uma assinatura de verdade com o certificado do token. O relatório, sem dados pessoais, fica em `build/token-real/`.
 19. **Token A3 num servidor Linux** (com ela, SIG-06 passa a validado): numa instância de homologação, seguir [`instalacao.md`](instalacao.md), seção 4.3.6, até o `--diagnostico` sem falhas; assinar um PDF sintético por uma conta autorizada; tirar e recolocar o token; reiniciar o servidor.
+20. **PDFs de até 600 MB num servidor com a memória recomendada** (com ela, DOC-10 passa a validado): numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e cerca de 10 GB livres no volume `dados`:
+    ```sh
+    .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
+        --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt
+    ```
+    Depois, com o token ligado, assinar um PDF desse tamanho pela tela (só o titular).
 
 ## 5. Próximas etapas (ordem definida pelo usuário)
 
@@ -559,5 +604,5 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
   Para o login único na tela: `./.venv/Scripts/python scripts/keycloak_teste.py subir` e `dev_local.py --keycloak-teste` (com `--sso-exclusivo`, a senha fica só para a administração); `keycloak_teste.py descer` ao terminar. Com o Keycloak no ar, `test_z_keycloak_real.py` roda na suíte.
   Para o token A3 de teste: `./.venv/Scripts/python scripts/token_teste.py subir` (exige a imagem da plataforma compilada) e `dev_local.py --token-teste`; `token_teste.py descer` ao terminar. Com ele no ar, `test_z_token_softhsm.py` roda na suíte.
   Para o teste com Nextcloud real: `./.venv/Scripts/python scripts/nextcloud_teste.py subir` antes da suíte e `... descer` depois (sem a instância, o teste é pulado).
-  Em seguida: a pendência 2 (certificado digital na tela, feita por uma pessoa, com `scripts/gerar_certificado_teste.py`). A 19 exige o servidor Linux de homologação com o token. A 1 continua no servidor Linux, a 3 os aplicativos OAuth do escritório, a 4 um modelo de IA real e a 6 uma autoridade de tempo escolhida pela administração.
+  Em seguida: a pendência 2 (certificado digital na tela, feita por uma pessoa, com `scripts/gerar_certificado_teste.py`). A 20 (PDF de 600 MB) e a 19 exigem o servidor Linux de homologação, a 19 com o token. A 1 continua no servidor Linux, a 3 os aplicativos OAuth do escritório, a 4 um modelo de IA real e a 6 uma autoridade de tempo escolhida pela administração.
 - **Docker nesta máquina:** `sh scripts/gerar-segredos.sh` (cria os arquivos vazios dos conectores e da chave de IA, mantendo os demais), `docker compose up -d --build` (com a página da web ligada: `docker compose -f compose.yaml -f compose.pagina-web.yaml up -d --build`) e, com os parâmetros da pendência 1 (e `--ca build/caddy-raiz.crt`), `scripts/verificar_implantacao.py`, `scripts/verificar_funcoes.py --registros`, `scripts/verificar_isolamento.py --recriar` e `scripts/verificar_limites.py` (este sem parâmetros).

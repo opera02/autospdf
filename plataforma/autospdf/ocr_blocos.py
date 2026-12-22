@@ -16,7 +16,7 @@ import io
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NullObject, NumberObject, PdfObject
 
-from . import ferramentas_pdf
+from . import ferramentas_pdf, pdf_util
 
 PAGINAS_POR_BLOCO = 20
 PRAZO_SEM_TEXTO_S = 20   # por bloco; medido: menos de 1 s em 20 páginas cheias
@@ -69,20 +69,11 @@ class Blocos:
 
     @_so_nao_separa
     def bloco(self, inicio: int) -> bytes:
-        w = PdfWriter()
-        camadas = _cru(self._leitor.root_object, "/OCProperties")
-        if camadas is not None:   # sem elas o que está oculto apareceria
-            w.root_object[NameObject("/OCProperties")] = camadas.clone(w)
+        w = _caderno(self._leitor)
         for n in range(inicio, min(inicio + PAGINAS_POR_BLOCO, self.total)):
-            origem, nova = self._leitor.pages[n], w.add_blank_page(1, 1)
-            for chave in _DA_PAGINA:
-                valor = _cru(origem, chave)
-                if valor is not None:
-                    nova[NameObject(chave)] = valor.clone(w)
+            nova = _folha(w, self._leitor.pages[n])
             nova[NameObject(_MARCA)] = NumberObject(n + 1)
-            nova[NameObject("/Annots")] = ArrayObject(
-                [w._add_object(_so_aparencia(a, w)) for _, a in _anotacoes(origem) if _desenhada(a) or a.get("/Subtype") == "/Link"]
-                + [w._add_object(_sonda(origem))])
+            nova["/Annots"].append(w._add_object(_sonda(self._leitor.pages[n])))
         return _gravar(w)
 
     @_so_nao_separa
@@ -164,6 +155,38 @@ class Blocos:
             pagina[NameObject("/CropBox")] = ArrayObject([FloatObject(v) for v in _caixa(lida)])
         if restantes:
             pagina[NameObject("/Annots")] = restantes
+
+
+def recortar_paginas(pdf, inicio: int, fim: int) -> bytes:
+    """Um PDF só com as páginas de `inicio` a `fim`, para desenhar: mandar um arquivo de centenas de MB ao núcleo a cada tela
+    não é viável (ADR 79). `pdf`: bytes ou arquivo de acesso direto, de que só se lê o que estas páginas usam."""
+    leitor = PdfReader(pdf_util.como_arquivo(pdf), strict=False)
+    if leitor.is_encrypted:
+        raise ValueError("PDF protegido")
+    w = _caderno(leitor)
+    for n in range(inicio - 1, fim):
+        _folha(w, leitor.pages[n])
+    return _gravar(w)
+
+
+def _caderno(leitor: PdfReader) -> PdfWriter:
+    w = PdfWriter()
+    camadas = _cru(leitor.root_object, "/OCProperties")
+    if camadas is not None:   # sem elas o que está oculto apareceria
+        w.root_object[NameObject("/OCProperties")] = camadas.clone(w)
+    return w
+
+
+def _folha(w: PdfWriter, origem):
+    """Só o que é da página, sem o que levaria ao resto do documento."""
+    nova = w.add_blank_page(1, 1)
+    for chave in _DA_PAGINA:
+        valor = _cru(origem, chave)
+        if valor is not None:
+            nova[NameObject(chave)] = valor.clone(w)
+    nova[NameObject("/Annots")] = ArrayObject(
+        [w._add_object(_so_aparencia(a, w)) for _, a in _anotacoes(origem) if _desenhada(a) or a.get("/Subtype") == "/Link"])
+    return nova
 
 
 # ---------------------------------------------------------------------------- objetos do PDF

@@ -18,6 +18,8 @@ from typing import Any
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject, FloatObject, NullObject, NumberObject, StreamObject
 
+from . import pdf_util
+
 MAX_MARCADORES = 2000
 MAX_PALAVRAS_PAGINA = 20_000
 MAX_PAGINAS_COMPARACAO = 2000
@@ -46,7 +48,7 @@ class ErroPdf(Exception):
 
 def _leitor(dados: bytes) -> PdfReader:
     try:
-        leitor = PdfReader(io.BytesIO(dados), strict=False)
+        leitor = PdfReader(pdf_util.como_arquivo(dados), strict=False)
         if leitor.is_encrypted:
             try:
                 ok = leitor.decrypt("")

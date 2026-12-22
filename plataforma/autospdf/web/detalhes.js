@@ -2,6 +2,7 @@
 // compartilhamento e ações (baixar, nova versão, Nextcloud, excluir com confirmação explícita).
 
 import { $, api, app, avisar, baixarComo, botao, confirmarExplicito, copiar, dialogo, el, esqueleto, estado, executarOperacao, imagemPreguicosa, plural, quando, seloAssinado, seloVerificacao, tamanho } from "./base.js";
+import { enviarPdf } from "./envio_partes.js";
 import { icone } from "./icones.js";
 
 let atual = null; // resposta de GET /arquivos/{id}
@@ -166,8 +167,7 @@ function conteudoVersoes(d) {
     entrada.addEventListener("change", async () => {
       const arq = entrada.files[0]; entrada.value = "";
       if (!arq) return;
-      const f = new FormData(); f.append("arquivo", arq);
-      try { await api("POST", `/api/v1/arquivos/${d.id}/versoes`, f); avisar("Nova versão enviada.", "ok"); await app.carregarArquivos(); app.atualizarTudo(); app.recarregarDetalhes(); }
+      try { if (!(await enviarPdf(arq, { documentoId: d.id }))) return; avisar("Nova versão enviada.", "ok"); await app.carregarArquivos(); app.atualizarTudo(); app.recarregarDetalhes(); }
       catch (e) { avisar(e.message, "erro"); }
     });
     c.append(entrada, botao("Enviar nova versão", { icone: "enviar", classe: "secundario pequeno", onclick: () => entrada.click() }));

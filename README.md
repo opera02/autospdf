@@ -84,11 +84,11 @@ não abra uma issue pública.
 - **Validade jurídica.** A plataforma assina e confere a integridade, mas não garante validade jurídica nem a confiança na cadeia ICP-Brasil.
 - **Conformidade com a LGPD.** Ela depende de como o escritório usa e administra o sistema.
 - **Tarja infalível.** A verificação reduz o risco, mas não substitui a conferência humana.
-- **Paridade total com os planos pagos do Stirling-PDF.** De 104 itens acompanhados, 94 estão validados por teste, 9 parciais e 1 fora do
+- **Paridade total com os planos pagos do Stirling-PDF.** De 105 itens acompanhados, 94 estão validados por teste, 10 parciais e 1 fora do
   escopo (aplicativo de desktop). Veja a [matriz](docs/paridade.csv) e as [lacunas](docs/lacunas.md).
 
 Entre os itens parciais: Google Drive, Microsoft e IA foram testados só com simuladores; a assinatura com token A3 funcionou com um token
-físico no Windows, mas falta repetir num servidor Linux.
+físico no Windows, mas falta repetir num servidor Linux; o envio de PDFs de centenas de MB foi medido até 300 MB, e falta o ensaio com 600.
 
 ## Como funciona
 

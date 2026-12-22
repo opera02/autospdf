@@ -2,6 +2,7 @@
 e backup. O S3 aqui é simulado (testes/s3_simulado.py); o MinIO real fica em test_z_minio_real.py."""
 from __future__ import annotations
 
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -346,3 +347,63 @@ def test_destino_local_mantem_o_layout_de_sempre(tmp_path):
     with pytest.raises(FileNotFoundError):
         d.ler(rel_objeto(oid))
     assert isinstance(Armazenamento(Path(tmp_path), Chaveiro.criar(tmp_path / "c.json")).destino, DestinoLocal)
+
+
+def test_objeto_grande_vai_ao_s3_a_partir_do_disco(banco_vazio, tmp_path, monkeypatch):
+    """O pedido leva o tamanho certo (o S3 recusa envio em pedaços), o mesmo hash e o mesmo conteúdo, também quando repete."""
+    _, banco = banco_vazio
+    monkeypatch.setattr("autospdf.armazenamento._S3_NA_MEMORIA", 100_000)
+    s3 = S3Simulado()
+    s3.falhas = [503]
+    destino = DestinoS3(_cliente(s3), "autospdf/")
+    destino.dir_temp = tmp_path
+    arm = Armazenamento(destino, Chaveiro.criar(tmp_path / "chaves.json"))
+    claro = b"%PDF-1.7 " + bytes(range(256)) * 12_000
+    with banco.conexao() as c:
+        a = arm.gravar(c, claro)
+        assert arm.ler(c, a.id) == claro
+    puts = [p for p in s3.pedidos if p.method == "PUT"]
+    assert len(puts) == 2 and all(p.headers["content-length"] == str(len(claro) + 28) and "transfer-encoding" not in p.headers for p in puts)
+    assert [p.name for p in tmp_path.iterdir()] == ["chaves.json"]
+
+
+def test_copia_de_seguranca_e_mudanca_de_destino_nao_leem_o_objeto_inteiro(banco_vazio, tmp_path, monkeypatch):
+    """Um PDF de centenas de MB não cabe na memória do contêiner em que o backup roda (ADR 79)."""
+    url, banco = banco_vazio
+    ch = Chaveiro.criar(tmp_path / "chaves.json")
+    temporarios = tmp_path / "temporarios"
+    temporarios.mkdir()
+    s3 = S3Simulado()
+    remoto, local = DestinoS3(_cliente(s3), "autospdf/"), DestinoLocal(tmp_path / "dados")
+    remoto.dir_temp = temporarios
+    claro = b"%PDF-1.7 " + bytes(range(256)) * 12_000
+    with banco.conexao() as c:
+        oid = Armazenamento(remoto, ch).gravar(c, claro).id
+
+    def inteiro(*a, **k):
+        raise AssertionError("leu o objeto inteiro para a memória")
+
+    usadas = []
+    original = tempfile.TemporaryFile
+    monkeypatch.setattr(DestinoLocal, "ler", inteiro)
+    monkeypatch.setattr(DestinoS3, "ler", inteiro)
+    monkeypatch.setattr("autospdf.armazenamento.tempfile.TemporaryFile", lambda *a, **k: usadas.append(k.get("dir")) or original(*a, **k))
+    copia = tmp_path / "copia"
+    assert backup.fazer_backup(url, remoto, copia)["objetos"] == 1
+    assert (copia / rel_objeto(oid)).stat().st_size == len(claro) + 28 and not list(copia.rglob("*.parcial"))
+    assert copiar_objetos(banco, ch, remoto, local) == {"objetos": 1, "copiados": 1, "ja_existiam": 0, "conferidos": 1, "ausentes": 0}
+    assert backup.conferir_restauracao(banco, Armazenamento(local, ch))["objetos_conferidos"] == 1
+    assert usadas and set(usadas) == {temporarios} and not list(temporarios.iterdir())
+
+
+def test_destino_s3_da_configuracao_usa_a_pasta_do_disco(monkeypatch, tmp_path):
+    from autospdf import config as mod
+    from autospdf.armazenamento import todos_os_destinos
+
+    segredo = tmp_path / "segredo"
+    segredo.write_text("segredo-de-teste", encoding="utf-8")
+    for nome, valor in {"DIR_DADOS": str(tmp_path / "dados"), "DIR_TEMP": str(tmp_path / "memoria"), "DIR_ENVIOS": str(tmp_path / "disco"),
+                        "ARMAZENAMENTO": "s3", "S3_ENDPOINT": "https://s3.exemplo.com", "S3_BALDE": "balde", "S3_REGIAO": "us-east-1",
+                        "S3_CHAVE_ACESSO": "teste", "S3_SEGREDO_ARQUIVO": str(segredo)}.items():
+        monkeypatch.setenv("AUTOSPDF_" + nome, valor)
+    assert todos_os_destinos(mod.carregar())["padrao"].dir_temp == tmp_path / "disco"

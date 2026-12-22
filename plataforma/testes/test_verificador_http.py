@@ -36,7 +36,7 @@ def verificador(tmp_path_factory):
     porta = _porta_livre()
     tmp = tmp_path_factory.mktemp("verificador-tmp")
     env = {**os.environ, "AUTOSPDF_VERIFICADOR_TOKEN": token, "AUTOSPDF_PDFCRAFT_CLI": PDFCRAFT,
-           "AUTOSPDF_DIR_TEMP": str(tmp), "AUTOSPDF_MAX_UPLOAD_MB": "2", "AUTOSPDF_VERIFICADOR_HOST": "127.0.0.1", "AUTOSPDF_TESSERACT": TESSERACT,
+           "AUTOSPDF_DIR_TEMP": str(tmp), "AUTOSPDF_MAX_UPLOAD_MB": "2", "AUTOSPDF_MAX_ARQUIVO_MB": "6", "AUTOSPDF_VERIFICADOR_HOST": "127.0.0.1", "AUTOSPDF_TESSERACT": TESSERACT,
            "PYTHONPATH": str(RAIZ / "plataforma")}
     # Registros em arquivo: num PIPE que ninguém lê, o serviço trava quando o canal enche.
     registros = open(tmp_path_factory.mktemp("verificador-registros") / "stderr.txt", "w+b")
@@ -57,6 +57,18 @@ def verificador(tmp_path_factory):
     proc.terminate()
     proc.wait(timeout=10)
     registros.close()
+
+
+def test_so_a_verificacao_aceita_arquivo_maior_que_um_pedido(verificador):
+    """As edições guardam várias cópias do arquivo no serviço; a verificação só lê (ADR 79)."""
+    url, token, _, _ = verificador
+    cab = {"X-Verificador-Token": token}
+    corpo = sinteticos.anexo() + b"\n%" + b"x" * (4 * 1024 * 1024)
+    assert httpx.post(f"{url}/auditar", content=corpo, headers=cab, timeout=60).status_code == 200
+    for rota, tamanho in (("/auditar", 7 * 1024 * 1024), ("/campos", 4 * 1024 * 1024)):
+        with socket.create_connection(("127.0.0.1", int(url.rsplit(":", 1)[1])), timeout=10) as s:   # a recusa vem antes do corpo
+            s.sendall(f"POST {rota} HTTP/1.1\r\nHost: x\r\nX-Verificador-Token: {token}\r\nContent-Length: {tamanho}\r\n\r\n".encode())
+            assert b" 413 " in s.recv(200).split(b"\r\n")[0] + b" "
 
 
 def test_quatro_cenarios_via_http(verificador):
@@ -86,7 +98,7 @@ def test_token_e_limites(verificador):
     assert httpx.post(url + "/auditar", content=pdf).status_code == 401
     assert httpx.post(url + "/auditar", content=pdf, headers={"X-Verificador-Token": token[:-1] + "x"}).status_code == 401
     try:  # acima do limite: 413 e conexão encerrada sem ler o corpo (o cliente pode ver só o encerramento)
-        assert httpx.post(url + "/auditar", content=b"x" * (3 * 1024 * 1024), headers={"X-Verificador-Token": token}).status_code == 413
+        assert httpx.post(url + "/auditar", content=b"x" * (7 * 1024 * 1024), headers={"X-Verificador-Token": token}).status_code == 413
     except httpx.ReadError:
         pass
     assert httpx.get(url + "/saude").status_code == 200  # o serviço continua de pé

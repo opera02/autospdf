@@ -60,7 +60,7 @@ class Config:
     url_verificador: str
     url_publica: str
     cookie_seguro: bool
-    max_upload_mb: int
+    max_upload_mb: int                 # um pedido só: um proxy na frente pode ter limite próprio (ADR 79)
     timeout_nucleo_s: int
     timeout_pdfcraft_s: int
     memoria_pdfcraft_mb: int
@@ -75,6 +75,11 @@ class Config:
     versao_pdfcraft: str = ""
     max_trabalhos_abertos: int = 300   # por pessoa: pendentes e em execução
     max_entradas_mb: float = 300       # soma dos arquivos de um trabalho (todos ficam na memória do trabalhador)
+    max_arquivo_mb: int = 0            # um PDF inteiro, enviado em partes (ADR 79); 0 = o mesmo de max_upload_mb
+    memoria_nucleo_mb: int = 0         # o que cada contêiner tem, para recusar antes o que não cabe (capacidade.py); 0 = não se sabe
+    tmp_nucleo_mb: int = 0
+    memoria_trabalhador_mb: int = 0
+    memoria_verificador_mb: int = 0
     nextcloud_url: str = ""           # vazio = integração desligada
     nextcloud_ca: str = ""            # arquivo de CA extra (opcional); o TLS é sempre verificado
     nextcloud_exportar: bool = True   # permite enviar cópias ao Nextcloud (com confirmação a cada envio)
@@ -169,6 +174,20 @@ class Config:
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
 
+    @property
+    def max_arquivo_bytes(self) -> int:
+        return max(self.max_upload_mb, self.max_arquivo_mb) * 1024 * 1024
+
+    @property
+    def max_resultado_bytes(self) -> int:
+        """Teto do que uma operação pode devolver."""
+        return max(4 * self.max_upload_bytes, 2 * self.max_arquivo_bytes)
+
+    @property
+    def max_soma_mb(self) -> float:
+        """Soma das entradas de um trabalho: pelo menos um arquivo do maior tamanho aceito."""
+        return max(self.max_entradas_mb, self.max_arquivo_mb)
+
 
 _MODOS_TLS_BANCO = {"desligado": "", "exigir": "require", "verificar": "verify-full"}
 
@@ -207,6 +226,12 @@ def endereco_codigo_fonte() -> str:
     return url
 
 
+def _mb(nome: str) -> int:
+    """Tamanho como o Docker escreve (1536m, 3g), em MB. Ausente ou ilegível: 0, não se sabe."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([bkmgt]?)b?", (_env(nome, "") or "").strip().lower())
+    return int(float(m[1]) * {"": 1 / 1048576, "b": 1 / 1048576, "k": 1 / 1024, "m": 1, "g": 1024, "t": 1048576}[m[2]]) if m else 0
+
+
 def carregar() -> Config:
     dir_dados = Path(_env("DIR_DADOS", "./dados"))
     return Config(
@@ -220,6 +245,11 @@ def carregar() -> Config:
         url_publica=_env("URL_PUBLICA", "http://localhost:8443").rstrip("/"),
         cookie_seguro=_bool("COOKIE_SEGURO", True),
         max_upload_mb=int(_env("MAX_UPLOAD_MB", "100")),
+        max_arquivo_mb=max(0, int(_env("MAX_ARQUIVO_MB", "") or 0)),
+        memoria_nucleo_mb=_mb("MEMORIA_NUCLEO"),
+        tmp_nucleo_mb=_mb("TMP_NUCLEO"),
+        memoria_trabalhador_mb=_mb("MEMORIA_TRABALHADOR"),
+        memoria_verificador_mb=_mb("MEMORIA_VERIFICADOR"),
         timeout_nucleo_s=int(_env("TIMEOUT_NUCLEO_S", "300")),
         timeout_pdfcraft_s=int(_env("TIMEOUT_PDFCRAFT_S", "60")),
         memoria_pdfcraft_mb=int(_env("MEMORIA_PDFCRAFT_MB", "1024")),

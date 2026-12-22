@@ -64,8 +64,8 @@ def gravar(c, novos: dict, admin_id) -> tuple[dict, dict]:
     return antes, depois
 
 
-def conferir_entrada(pol: dict, dados: bytes) -> None:
-    """Regras de conteúdo da entrada, antes de gravar. Falha fechada: o que não dá para conferir não entra."""
+def conferir_entrada(pol: dict, dados) -> None:
+    """Regras de conteúdo da entrada, antes de gravar (`dados`: bytes ou arquivo de acesso direto). Falha fechada: o que não dá para conferir não entra."""
     if not pol["entrada_recusar_javascript"]:
         return
     try:

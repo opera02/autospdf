@@ -41,10 +41,10 @@ def docker(*args: str) -> str:
                           timeout=60, env={**os.environ, "MSYS_NO_PATHCONV": "1"}).stdout.strip()
 
 
-def estado_dos_conteineres() -> dict:
+def estado_dos_conteineres(servicos: tuple[str, ...] = ("plataforma", "nucleo")) -> dict:
     """O que muda se o processo for morto por falta de memória: a partida, o número de reinícios e o contador do kernel."""
     saida = {}
-    for servico in ("plataforma", "nucleo"):
+    for servico in servicos:
         i = json.loads(docker("inspect", docker("compose", "ps", "-q", servico)))[0]
         eventos = docker("compose", "exec", "-T", servico, "cat", "/sys/fs/cgroup/memory.events")
         mortes = next((int(ln.split()[1]) for ln in eventos.splitlines() if ln.startswith("oom_kill ")), None)

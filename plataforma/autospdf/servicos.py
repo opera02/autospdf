@@ -6,10 +6,11 @@ import base64
 import re
 import unicodedata
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 
 from . import pdf_util
-from .armazenamento import Armazenamento
+from .armazenamento import Armazenamento, Objeto
 from .autorizacao import MEU_PAPEL, PODE_LER, Principal
 
 # Além dos caracteres reservados e de controle, os que mudam a direção do texto: "contrato<RLO>fdp.exe" apareceria como
@@ -50,10 +51,23 @@ def pasta_segura(pasta: str | None) -> str:
     return ("/" + "/".join(limpas))[:500]
 
 
-def _inserir_versao(conexao, arm: Armazenamento, documento_id: uuid.UUID, dados: bytes, *, origem: str,
-                    criado_por: uuid.UUID, trabalho_id: uuid.UUID | None) -> dict:
+@dataclass(frozen=True)
+class Gravado:
+    """Conteúdo que já está no armazenamento (o arquivo montado de um envio em partes) e o que se sabe dele."""
+    objeto: Objeto
+    paginas: int | None
+    assinado: bool
+
+
+def _gravar(conexao, arm: Armazenamento, documento_id: uuid.UUID, dados: bytes) -> Gravado:
     org = conexao.execute("SELECT organizacao_id FROM documentos WHERE id = %s", (documento_id,)).fetchone()["organizacao_id"]
-    obj = arm.gravar(conexao, dados, org)   # objeto na organização do documento (ADR 62): chave, prefixo e cota dela
+    # objeto na organização do documento (ADR 62): chave, prefixo e cota dela
+    return Gravado(arm.gravar(conexao, dados, org), pdf_util.contar_paginas(dados), pdf_util.parece_assinado(dados))
+
+
+def _inserir_versao(conexao, arm: Armazenamento, documento_id: uuid.UUID, dados: bytes | Gravado, *, origem: str,
+                    criado_por: uuid.UUID, trabalho_id: uuid.UUID | None) -> dict:
+    g = dados if isinstance(dados, Gravado) else _gravar(conexao, arm, documento_id, dados)
     numero = conexao.execute(
         "SELECT coalesce(max(numero), 0) + 1 AS n FROM versoes WHERE documento_id = %s", (documento_id,)
     ).fetchone()["n"]
@@ -61,12 +75,11 @@ def _inserir_versao(conexao, arm: Armazenamento, documento_id: uuid.UUID, dados:
     return conexao.execute(
         """INSERT INTO versoes (id, documento_id, numero, blob_id, sha256, tamanho, paginas, assinado, origem, trabalho_id, criado_por)
            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *""",
-        (vid, documento_id, numero, obj.id, obj.sha256, obj.tamanho, pdf_util.contar_paginas(dados),
-         pdf_util.parece_assinado(dados), origem, trabalho_id, criado_por),
+        (vid, documento_id, numero, g.objeto.id, g.objeto.sha256, g.objeto.tamanho, g.paginas, g.assinado, origem, trabalho_id, criado_por),
     ).fetchone()
 
 
-def criar_documento(conexao, arm: Armazenamento, *, dono_id: uuid.UUID, nome: str, pasta: str, dados: bytes,
+def criar_documento(conexao, arm: Armazenamento, *, dono_id: uuid.UUID, nome: str, pasta: str, dados: bytes | Gravado,
                     origem: str = "envio", trabalho_id: uuid.UUID | None = None) -> tuple[dict, dict]:
     did = uuid.uuid4()
     doc = conexao.execute(
@@ -77,7 +90,7 @@ def criar_documento(conexao, arm: Armazenamento, *, dono_id: uuid.UUID, nome: st
     return doc, versao
 
 
-def nova_versao(conexao, arm: Armazenamento, *, documento_id: uuid.UUID, dados: bytes, criado_por: uuid.UUID,
+def nova_versao(conexao, arm: Armazenamento, *, documento_id: uuid.UUID, dados: bytes | Gravado, criado_por: uuid.UUID,
                 origem: str = "envio", trabalho_id: uuid.UUID | None = None) -> dict:
     # Trava a linha do documento para numerar versões sem corrida.
     conexao.execute("SELECT id FROM documentos WHERE id = %s FOR UPDATE", (documento_id,))

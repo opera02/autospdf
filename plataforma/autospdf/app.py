@@ -21,7 +21,8 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from contextlib import asynccontextmanager, contextmanager
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FimDaEspera
+from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 from pathlib import Path
@@ -34,8 +35,8 @@ from pydantic import BaseModel, Field
 
 from starlette.concurrency import run_in_threadpool
 
-from . import celular, limites, memoria, observabilidade, politicas, scim, servidores, sso
-from . import __version__, anexos, auditoria, automacoes, campos_ia, catalogo, certificados, coletor, comentarios, contas, db, divisao, entradas, exportacao, ferramentas_pdf, formularios, ia, imagens, manutencao, nuvens, office, paragrafos, pdf_util, pedidos_assinatura, revisao_ocr, riscos, seguranca, servicos, token_a3, trabalhos
+from . import capacidade, celular, envios, limites, memoria, observabilidade, politicas, scim, servidores, sso
+from . import __version__, anexos, auditoria, automacoes, campos_ia, catalogo, certificados, coletor, comentarios, contas, db, divisao, entradas, exportacao, ferramentas_pdf, formularios, ia, imagens, manutencao, nuvens, ocr_blocos, office, paragrafos, pdf_util, pedidos_assinatura, revisao_ocr, riscos, seguranca, servicos, token_a3, trabalhos
 from .autorizacao import PODE_LER
 from .adaptadores.pdfcraft import FalhaExecucao, PdfCraft
 from .adaptadores import modelo as modelo_ia
@@ -106,6 +107,7 @@ class Estado:
         self.arm.disco = memoria.Orcamento(config.disco_temporario_mb * memoria.MB, espera_s=2.0, fila=fila)
         self.nucleo = memoria.Orcamento(limites.NUCLEO_AO_MESMO_TEMPO, fila=fila)   # o que as telas mandam ao núcleo
         self.um_por_vez = memoria.UmPorVez(fila)
+        self.montador = ThreadPoolExecutor(1, thread_name_prefix="montagem")   # junta as partes de um envio grande, um por vez (ADR 79)
         try:
             self.arm.verificar()
         except Exception as e:  # S3 fora do ar ou credencial recusada: a plataforma sobe e o /pronto aponta o problema
@@ -293,6 +295,17 @@ class AlteraPoliticas(BaseModel):
     saida_exigir_verificacao: bool | None = None
     saida_marca_dagua: bool | None = None
     saida_marca_dagua_texto: str | None = Field(default=None, max_length=politicas.MAX_TEXTO)
+
+
+class NovoEnvio(BaseModel):
+    nome: str = Field(max_length=500)
+    tamanho: int = Field(gt=0)
+    pasta: str = Field(default="/", max_length=500)
+    documento_id: str | None = Field(default=None, max_length=36)
+
+
+class ConclusaoEnvio(BaseModel):
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
 
 
 class NovoEnvioCelular(BaseModel):
@@ -506,6 +519,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         sinal.join(timeout=10)
         if exportador is not None:
             exportador.join(timeout=15)
+        e.montador.shutdown(wait=True, cancel_futures=True)   # o que não começou volta a ser pedido (envios.MONTAGEM_MIN)
         e.banco.fechar()
 
     memoria.envios_no_disco(config.dir_envios or config.dir_temp)
@@ -524,7 +538,9 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     def _corpo_grande(request: Request) -> Response:
         if limites.e_envio(request.method, request.url.path):
-            return _recusa(request, 413, "arquivo_grande", f"O envio excede o limite de {config.max_upload_mb} MB.")
+            extra = f" de uma vez. Arquivos de até {config.max_arquivo_bytes // memoria.MB} MB entram em partes (/api/v1/envios)" \
+                if config.max_arquivo_bytes > config.max_upload_bytes else ""
+            return _recusa(request, 413, "arquivo_grande", f"O envio excede o limite de {config.max_upload_mb} MB{extra}.")
         return _recusa(request, 413, "requisicao_grande", "A requisição é grande demais.")
 
     def _auditar_envio_negado(c, request: Request) -> None:
@@ -649,7 +665,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     @app.exception_handler(trabalhos.ErroTrabalho)
     async def _erro_trabalho(request: Request, e: trabalhos.ErroTrabalho):   # recusas antes de entrar na fila
-        return _erro({"fila_cheia": 429, "entradas_grandes": 413}.get(e.codigo, 422), e.codigo, e.mensagem)
+        return _erro({"fila_cheia": 429, "entradas_grandes": 413, "arquivo_grande_para_operacao": 413}.get(e.codigo, 422), e.codigo, e.mensagem)
+
+    @app.exception_handler(envios.ErroEnvio)
+    async def _erro_envio_partes(request: Request, e: envios.ErroEnvio):
+        return _erro(e.status, e.codigo, e.mensagem, **e.extra)
 
     @app.exception_handler(ErroApi)
     async def _erro_api(request: Request, e: ErroApi):
@@ -1168,6 +1188,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 "equipes": [{"id": str(x["id"]), "nome": x["nome"], "papel": x["papel"]} for x in eqs],
                 "credencial": p.tipo, "escopos": sorted(p.escopos), "versao": __version__,
                 "deve_trocar_senha": u["deve_trocar_senha"], "recursos": {"pagina_web": E().coletor is not None},
+                "envio": {"max_pedido_bytes": config.max_upload_bytes, "max_arquivo_bytes": config.max_arquivo_bytes},
                 "organizacao": {"id": str(u["org_id"]), "nome": u["org_nome"], "principal": u["org_principal"]}}
 
     @app.patch("/api/v1/eu/preferencias")
@@ -1250,7 +1271,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         with E().banco.conexao() as c:
             return politicas.ler(c)
 
-    def _politica_conteudo(p: Principal | None, dados: bytes) -> None:
+    def _politica_conteudo(p: Principal | None, dados) -> None:
         """Regras de conteúdo da entrada, antes de gravar qualquer coisa (PDF vindo de fora da plataforma)."""
         try:
             politicas.conferir_entrada(_politicas(), dados)
@@ -1290,7 +1311,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                                 [("watermarkType", "text"), ("watermarkText", politicas.texto_marca(pol)), ("alphabet", "roman"),
                                  ("customColor", "#808080"), ("opacity", "0.3"), ("rotation", "45"), ("fontSize", "30"),
                                  ("convertPDFToImage", "false")], timeout_s=120)
-        pdf_util.validar_pdf(r.conteudo, config.max_upload_bytes * 4)
+        pdf_util.validar_pdf(r.conteudo, config.max_resultado_bytes)
         return r.conteudo, "aplicada"
 
     @app.get("/api/v1/politicas")
@@ -1370,6 +1391,110 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             corpo["automacao"] = _disparar_pasta(c, p, d, v)
             return corpo
 
+    # ------------------------------------------------------------------ arquivos grandes, em partes (ADR 79)
+    @app.post("/api/v1/envios", status_code=201)
+    def abrir_envio(dados: NovoEnvio, p: Principal = Depends(principal)):
+        """Começa o envio de um PDF maior que o limite de um pedido. Mande as `partes` (de `parte_bytes`; a última é o que sobra), em
+        qualquer ordem, e conclua. Com `documento_id`, o arquivo entra como nova versão dele."""
+        p.exigir_escopo("arquivos:escrever", "documento.enviar")
+        e, documento = E(), None
+        if dados.documento_id:
+            with e.banco.conexao() as c:
+                documento = documento_para_editar(c, p, dados.documento_id, "documento.nova_versao")["id"]
+        reg = envios.abrir(e.banco, e.arm, config, usuario_id=p.usuario_id, organizacao_id=p.organizacao_id, nome=servicos.nome_seguro(dados.nome),
+                           pasta=servicos.pasta_segura(dados.pasta), tamanho=dados.tamanho, documento_id=documento)
+        with e.banco.conexao() as c:
+            return envios.publico(c, reg)
+
+    @app.get("/api/v1/envios/{envio_id}")
+    def ver_envio(envio_id: str, p: Principal = Depends(principal)):
+        p.exigir_escopo("arquivos:escrever", "documento.enviar")
+        with E().banco.conexao() as c:
+            return envios.publico(c, envios.obter(c, p.usuario_id, envio_id))
+
+    @app.post("/api/v1/envios/{envio_id}/partes/{numero}")
+    def receber_parte(envio_id: str, numero: int, parte: UploadFile = File(...), sha256: str = Form(..., max_length=64),
+                      p: Principal = Depends(principal)):
+        """Guarda uma parte. `sha256` é o da parte; se não conferir, ela é recusada e basta mandá-la de novo."""
+        p.exigir_escopo("arquivos:escrever", "documento.enviar")
+        try:
+            dados = parte.file.read(config.max_upload_bytes + 1)
+        finally:
+            parte.file.close()
+        return envios.receber(E().banco, E().arm, usuario_id=p.usuario_id, organizacao_id=p.organizacao_id, envio_id=envio_id, numero=numero,
+                              dados=dados, sha256=sha256)
+
+    @app.post("/api/v1/envios/{envio_id}/concluir")
+    def concluir_envio(envio_id: str, dados: ConclusaoEnvio, p: Principal = Depends(principal)):
+        """Junta as partes e grava o arquivo. Responde 202 com `estado` "montando" se ainda não terminou: consulte o envio até ele
+        mudar. `sha256`, opcional, é o do arquivo inteiro."""
+        p.exigir_escopo("arquivos:escrever", "documento.enviar")
+        e = E()
+        with e.banco.conexao() as c:
+            comecou = envios.comecar_montagem(c, p.usuario_id, envio_id)
+        if comecou:
+            try:
+                e.montador.submit(_montar_envio, p, envio_id, (dados.sha256 or "").lower()).result(timeout=envios.ESPERA_S)
+            except FimDaEspera:
+                pass
+        with e.banco.conexao() as c:
+            corpo = envios.publico(c, envios.obter(c, p.usuario_id, envio_id))
+        return JSONResponse(corpo, status_code=202 if corpo["estado"] == "montando" else 200)
+
+    @app.delete("/api/v1/envios/{envio_id}")
+    def desistir_envio(envio_id: str, p: Principal = Depends(principal)):
+        p.exigir_escopo("arquivos:escrever", "documento.enviar")
+        envios.desistir(E().banco, E().arm, p.usuario_id, envio_id)
+        return {"ok": True}
+
+    def _montar_envio(p: Principal, envio_id: str, sha256: str) -> None:
+        """Fora do pedido, porque juntar, cifrar e conferir centenas de MB pode passar do prazo de um proxy."""
+        e, novo = E(), None
+        with e.banco.conexao() as c:
+            reg = envios.obter(c, p.usuario_id, envio_id)
+        try:
+            with e.banco.conexao() as c:
+                d = documento_para_editar(c, p, str(reg["documento_id"]), "documento.nova_versao") if reg["documento_id"] else None
+                partes, sobras = envios.tomar_partes(c, e.arm, reg["id"])
+                exame = pdf_util.Exame()
+                try:
+                    with closing(envios.blocos(e.arm, partes)) as blocos:   # uma recusa no meio não deixa a parte aberta
+                        novo = e.arm.gravar_blocos(c, exame.passar(blocos), reg["tamanho"], p.organizacao_id)
+                    if sha256 and novo.sha256 != sha256:
+                        raise envios.ErroEnvio(422, "arquivo_corrompido", "O arquivo montado é diferente do que saiu do seu computador. Envie de novo.")
+                    with e.arm.direto(e.arm.registro(c, novo.id)) as arquivo:   # confere o que foi gravado
+                        gravado = servicos.Gravado(novo, pdf_util.contar_paginas(arquivo), exame.assinado)
+                        _politica_conteudo(p, arquivo)
+                    if d is None:
+                        d, v = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=reg["nome"], pasta=reg["pasta"], dados=gravado)
+                    else:
+                        v = servicos.nova_versao(c, e.arm, documento_id=d["id"], dados=gravado, criado_por=p.usuario_id)
+                    _audit(c, p, "documento.enviar" if reg["documento_id"] is None else "documento.nova_versao", "documento", d["id"],
+                           detalhe={"versao": str(v["id"]), "tamanho": v["tamanho"], "sha256": v["sha256"], "partes": len(partes)})
+                    corpo = {"id": str(d["id"]), "nome": d["nome"], "pasta": d["pasta"], "versao_atual": _versao_publica(c, v)}
+                    if reg["documento_id"] is None:
+                        corpo["automacao"] = _disparar_pasta(c, p, d, v)
+                    else:
+                        _politica_pos_entrada(c, p, v)
+                    envios.terminar(c, reg["id"], json.dumps(corpo))
+                except BaseException:
+                    if novo is not None:   # a transação volta atrás, e o objeto ficaria sem dono
+                        e.arm.remover_arquivo(novo.id, novo.prefixo, novo.destino)
+                    raise
+            for oid, prefixo, destino in sobras:
+                e.arm.remover_arquivo(oid, prefixo, destino)
+        except (envios.ErroEnvio, ErroApi, pdf_util.ArquivoInvalido, SemPermissao) as ex:
+            envios.falhar(e.banco, e.arm, reg["id"], getattr(ex, "codigo", "sem_permissao"), ex.mensagem, definitiva=True)
+        except NaoEncontrado:
+            envios.falhar(e.banco, e.arm, reg["id"], "nao_encontrado", "O documento que receberia a nova versão não está mais disponível.", definitiva=True)
+        except CotaExcedida:
+            envios.falhar(e.banco, e.arm, reg["id"], "cota_excedida", "A organização chegou ao limite de armazenamento. Exclua arquivos ou peça "
+                          "mais espaço à administração da instalação.", definitiva=True)
+        except Exception:
+            log.exception("falha ao montar o envio %s", reg["id"])
+            envios.falhar(e.banco, e.arm, reg["id"], "falha_interna", "Não foi possível gravar o arquivo agora. As partes já enviadas foram "
+                          "guardadas: tente de novo em instantes.", definitiva=False)
+
     def _disparar_pasta(c, p: Principal, d: dict, v: dict) -> dict | None:
         """Pasta monitorada (AUT-02): a automação ativa do dono para esta pasta roda sobre o arquivo recém-enviado.
         PDF assinado não é alterado sem decisão explícita; credencial sem permissão de executar operações não dispara.
@@ -1420,7 +1545,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             partes.append((f"imagem-{i:02d}.{img.extensao}", img.dados, img.tipo))
         r = e.stirling.chamar("/api/v1/convert/img/pdf", [], [("fitOption", ajuste), ("colorType", cores), ("autoRotate", "true")],
                               timeout_s=300, anexos=[("fileInput", n, d, t) for n, d, t in partes])
-        pdf_util.validar_pdf(r.conteudo, config.max_upload_bytes * 4)
+        pdf_util.validar_pdf(r.conteudo, config.max_resultado_bytes)
         nome_pdf = servicos.nome_seguro(nome if nome.lower().endswith(".pdf") else nome + ".pdf")
         with e.banco.conexao() as c:
             d, v = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=nome_pdf, pasta=pasta, dados=r.conteudo)
@@ -1503,7 +1628,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 raise
             raise ErroApi(422, "conversao_falhou", "Não foi possível ler este documento: ele pode estar danificado ou usar um "
                                                    "recurso que o conversor não reconhece. Abra no editor, salve de novo e reenvie.") from None
-        pdf_util.validar_pdf(novo, config.max_upload_bytes * 4)
+        pdf_util.validar_pdf(novo, config.max_resultado_bytes)
         with e.banco.conexao() as c:
             d, v = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=servicos.nome_seguro(nome), pasta=pasta, dados=novo)
             _audit(c, p, acao, "documento", d["id"], detalhe={"formato": formato, **detalhe, "versao": str(v["id"])})
@@ -1624,7 +1749,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 anexos_img.append(("fileInput", f"foto-{i:02d}.{img.extensao}", img.dados, img.tipo))
             r = e.stirling.chamar("/api/v1/convert/img/pdf", [], [("fitOption", "maintainAspectRatio"), ("colorType", "color"),
                                                                    ("autoRotate", "true")], timeout_s=300, anexos=anexos_img)
-            pdf_util.validar_pdf(r.conteudo, config.max_upload_bytes * 4)
+            pdf_util.validar_pdf(r.conteudo, config.max_resultado_bytes)
             base = nome.strip() or "Fotos do celular"
             saidas.append((base if base.lower().endswith(".pdf") else base + ".pdf", r.conteudo, len(partes)))
         criados = []
@@ -1718,19 +1843,39 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             _audit(c, p, "versao.baixar", "versao", v["id"])
         return _pdf(conteudo, v["documento_nome"])
 
+    def _conferir_na_memoria(tamanho: int, vezes: int = 2) -> None:
+        maximo = max(config.max_upload_bytes, E().memoria.total // vezes)
+        if tamanho > maximo:   # um pedido maior que o orçamento passa sozinho, mas aqui ele não caberia no contêiner (ADR 79)
+            raise ErroApi(413, "arquivo_grande_para_operacao", f"Este arquivo tem {tamanho // memoria.MB} MB, e esta função aceita até "
+                          f"{maximo // memoria.MB} MB neste servidor. Divida o arquivo e use uma parte.")
+
     @contextmanager
     def _na_memoria(p: Principal, reg: dict, vezes: int = 2):
         """O arquivo inteiro na memória, dentro do orçamento do servidor (ADR 73). Usar fora da conexão do banco, porque pode
         esperar, e largar os bytes ao sair do bloco."""
+        _conferir_na_memoria(reg["tamanho"], vezes)
         with E().memoria.reservar(vezes * reg["tamanho"], p.usuario_id):
             yield E().arm.carregar(reg)
 
     @contextmanager
-    def _para_o_nucleo(p: Principal, reg: dict):
-        """O arquivo aberto para o núcleo desenhar. Ele guarda cada arquivo enquanto trabalha, e cai para todos se receber muitos
-        grandes juntos: também aqui há um limite, com espera."""
+    def _para_o_nucleo(p: Principal, reg: dict, inicio: int, fim: int):
+        """As páginas de `inicio` a `fim` para o núcleo desenhar: o arquivo aberto e onde elas estão nele. Ele guarda cada arquivo
+        enquanto trabalha, e cai para todos se receber muitos grandes juntos: também aqui há um limite, com espera. De um arquivo
+        maior que um pedido, só vão as páginas (ADR 79)."""
+        if reg["tamanho"] > config.max_upload_bytes:
+            try:
+                with E().arm.direto(reg, dono=p.usuario_id) as arquivo:
+                    recorte = ocr_blocos.recortar_paginas(arquivo, inicio, fim)
+            except ErroIntegridade:
+                raise
+            except Exception:   # o pypdf lança de tudo num PDF estranho
+                raise ErroApi(422, "pdf_ilegivel", "Não foi possível separar as páginas deste PDF para mostrar. O arquivo continua guardado e pode "
+                              "ser baixado.") from None
+            with E().nucleo.reservar(len(recorte), p.usuario_id):
+                yield recorte, 1, fim - inicio + 1
+            return
         with E().nucleo.reservar(reg["tamanho"], p.usuario_id), E().arm.abrir(reg, dono=p.usuario_id) as conteudo:
-            yield conteudo.arquivo()
+            yield conteudo.arquivo(), inicio, fim
 
     @app.get("/api/v1/versoes/{versao_id}/miniatura")
     def miniatura(versao_id: str, p: Principal = Depends(principal)):
@@ -1746,7 +1891,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 with e.trava_miniaturas:
                     png = e.miniaturas.get(chave)   # outro pedido pode ter acabado de desenhar
                 if png is None:
-                    with _para_o_nucleo(p, reg) as arquivo:
+                    with _para_o_nucleo(p, reg, 1, 1) as (arquivo, _, _):
                         png = e.stirling.miniatura(arquivo)
                     with e.trava_miniaturas:
                         e.miniaturas[chave] = png
@@ -1773,16 +1918,17 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         if valor is None:
             ler = {"paginas": ferramentas_pdf.info_paginas, "metadados": ferramentas_pdf.metadados,
                    "marcadores": ferramentas_pdf.marcadores, "anexos": anexos.ler}[tipo]
-            valor = _informacao(p, chave, reg, ler)
+            valor = _informacao(p, chave, reg, ler, direto=True)
         return v, valor
 
-    def _informacao(p: Principal, chave: str, reg: dict, ler):
-        """`ler(dados)` com o arquivo inteiro na memória, uma vez só por conteúdo; o resultado fica no cache."""
+    def _informacao(p: Principal, chave: str, reg: dict, ler, direto: bool = False):
+        """`ler(dados)` com o arquivo inteiro na memória, uma vez só por conteúdo; o resultado fica no cache. `direto`: `ler` também
+        aceita um arquivo de acesso direto, e o que é maior que um pedido não vai à memória."""
         e = E()
         with e.um_por_vez.fazendo(chave, p.usuario_id):
             valor = e.cache_info.obter(chave)   # outro pedido pode ter acabado de ler
             if valor is None:
-                with _na_memoria(p, reg) as dados:
+                with e.arm.direto(reg, dono=p.usuario_id) if direto and reg["tamanho"] > config.max_upload_bytes else _na_memoria(p, reg) as dados:
                     valor = ler(dados)
                 e.cache_info.guardar(chave, valor, len(json.dumps(valor)))
         return valor
@@ -1883,8 +2029,8 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                     dpi = max(10, min(200, int(largura * 72 / maior + 0.999)))
                     with e.banco.conexao() as c:
                         reg = e.arm.registro(c, v["blob_id"])
-                    with _para_o_nucleo(p, reg) as arquivo:
-                        imagens = e.stirling.imagens_paginas(arquivo, inicio, fim, dpi)
+                    with _para_o_nucleo(p, reg, inicio, fim) as (arquivo, de, ate):
+                        imagens = e.stirling.imagens_paginas(arquivo, de, ate, dpi)
                     if len(imagens) != fim - inicio + 1:
                         raise ErroNucleo("resposta_invalida", "Não foi possível gerar as imagens das páginas.")
                     for i, img in enumerate(imagens):
@@ -2467,6 +2613,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             reg = e.arm.registro(c, r["blob_id"])
         dono = f"link:{r['id']}"   # o endereço circula: quem o tem divide um lugar só
         if pol["saida_marca_dagua"] and not r["assinado"]:
+            _conferir_na_memoria(reg["tamanho"])
             try:
                 with e.memoria.reservar(2 * reg["tamanho"], dono):
                     marcado, marca = _marca_saida(pol, e.arm.carregar(reg), False)
@@ -2613,7 +2760,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             params = {**params, "_risco_aceito": aceito.aceite}
         versoes = [versao_para_leitura(c, p, vid, f"operacao.{op_id}") for vid in entradas]
         if p.tipo != "sistema":   # a verificação que a política da instalação exige não conta no limite da pessoa
-            trabalhos.conferir_fila(c, e.config, solicitante_id=p.usuario_id, versoes=versoes, chave_idempotencia=chave)
+            trabalhos.conferir_fila(c, e.config, op=op, solicitante_id=p.usuario_id, versoes=versoes, chave_idempotencia=chave)
         if op.id == "aplicar_revisao_ocr":
             _conferir_leitura_ocr(c, p, params, versoes)
         if op.id == "editar_paragrafos":

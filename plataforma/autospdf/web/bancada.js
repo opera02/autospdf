@@ -2,6 +2,7 @@
 // seleção ordenada e o painel "Biblioteca" (pastas, donos, fontes).
 
 import { $, abrirMenu, acompanharTrabalho, api, app, avisar, baixarComo, botao, comAceiteDeRiscos, dialogo, el, esqueleto, estado, imagemPreguicosa, MAX_LOTE, plural, quando, seloAssinado, seloVerificacao, SITUACAO, tamanho, vazio } from "./base.js";
+import { enviarPdf, passaDoLimite, vaiEmPartes } from "./envio_partes.js";
 import { icone } from "./icones.js";
 import { rotuloNuvem } from "./nuvens.js";
 
@@ -577,7 +578,11 @@ app.enviarArquivos = async (arquivos) => {
   if (office.length) await enviarUmAUm(office, "/api/v1/arquivos/de-office", conversao);
   if (documentos.length) await enviarUmAUm(documentos, "/api/v1/arquivos/de-documento", conversao);
   if (imagens.length > MAX_IMAGENS) avisar(`Converta até ${MAX_IMAGENS} imagens por vez (foram escolhidas ${imagens.length}).`, "erro");
-  else if (imagens.length) await converterImagens(imagens);
+  else if (imagens.length) {
+    const recusa = passaDoLimite(imagens.reduce((s, f) => s + f.size, 0), false);
+    if (recusa) avisar(`A soma das imagens ${recusa}`, "erro", { duracao: 10000 });
+    else await converterImagens(imagens);
+  }
 };
 
 // Página da web → PDF (PDF-36, ADR 70). O botão só aparece quando a administração ligou o serviço que abre os endereços.
@@ -606,6 +611,7 @@ async function paginaDaWeb() {
 }
 
 async function enviarUmAUm(arquivos, rota, rotulos) {
+  const pdf = rota === "/api/v1/arquivos";
   const pasta = pastaDeEnvio();
   let ok = 0;
   const iniciadas = [], naoExecutadas = [];
@@ -613,14 +619,18 @@ async function enviarUmAUm(arquivos, rota, rotulos) {
   $("#avisos").append(progresso);
   for (const [i, arq] of arquivos.entries()) {
     progresso.querySelector("p").textContent = `${rotulos.gerundio} ${i + 1} de ${arquivos.length}…`;
-    const mandar = (aceite) => {
+    progresso.hidden = pdf && vaiEmPartes(arq) && arquivos.length === 1; // o envio em partes tem o próprio andamento
+    const mandar = async (aceite) => {
+      if (pdf) return enviarPdf(arq, { pasta });
+      const recusa = passaDoLimite(arq.size, false);
+      if (recusa) throw new Error(`O arquivo ${recusa}`);
       const f = new FormData(); f.append("arquivo", arq); f.append("pasta", pasta);
       if (aceite) f.append("aceite_riscos", aceite);
       return api("POST", rota, f);
     };
     try {
       const r = await comAceiteDeRiscos(arq.name, mandar);
-      if (!r) continue; // a pessoa leu os riscos e desistiu deste arquivo
+      if (!r) continue; // a pessoa desistiu deste arquivo
       ok++;
       if (r && r.avisos && r.avisos.length) avisar(`“${arq.name}”: ${r.avisos.join(" ")}`, "info", { duracao: 15000 });
       const au = r && r.automacao;

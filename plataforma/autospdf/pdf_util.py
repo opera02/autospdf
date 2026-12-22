@@ -11,6 +11,8 @@ import io
 import re
 
 MAGICO = b"%PDF-"
+_NAO_E_PDF = "O arquivo não é um PDF (o conteúdo não corresponde ao formato declarado)."
+_INCOMPLETO = "O PDF parece incompleto ou corrompido (sem marcador de fim de arquivo)."
 
 
 class ArquivoInvalido(Exception):
@@ -20,6 +22,14 @@ class ArquivoInvalido(Exception):
         self.mensagem = mensagem
 
 
+def como_arquivo(dados):
+    """Os leitores aceitam os bytes do PDF ou um arquivo de acesso direto (armazenamento.LeituraDireta)."""
+    if isinstance(dados, (bytes, bytearray, memoryview)):
+        return io.BytesIO(dados)
+    dados.seek(0)
+    return dados
+
+
 def validar_pdf(dados: bytes, max_bytes: int) -> None:
     if not dados:
         raise ArquivoInvalido("arquivo_vazio", "O arquivo está vazio.")
@@ -27,9 +37,9 @@ def validar_pdf(dados: bytes, max_bytes: int) -> None:
         raise ArquivoInvalido("arquivo_grande", f"O arquivo excede o limite de {max_bytes // (1024 * 1024)} MB.")
     # A especificação admite lixo antes do cabeçalho; limitamos a 1024 bytes como os leitores usuais.
     if MAGICO not in dados[:1024]:
-        raise ArquivoInvalido("formato_invalido", "O arquivo não é um PDF (o conteúdo não corresponde ao formato declarado).")
+        raise ArquivoInvalido("formato_invalido", _NAO_E_PDF)
     if b"%%EOF" not in dados[-4096:] and b"%%EOF" not in dados:
-        raise ArquivoInvalido("pdf_incompleto", "O PDF parece incompleto ou corrompido (sem marcador de fim de arquivo).")
+        raise ArquivoInvalido("pdf_incompleto", _INCOMPLETO)
 
 
 def chave_natural(nome: str) -> list:
@@ -49,11 +59,43 @@ def parece_assinado(dados: bytes) -> bool:
     return bool(_SIG.search(dados)) and bool(_TIPO_SIG.search(dados))
 
 
-def contar_paginas(dados: bytes) -> int | None:
+class Exame:
+    """validar_pdf e parece_assinado para um arquivo que passa em blocos (o tamanho já foi conferido)."""
+
+    def __init__(self) -> None:
+        self._comeco, self._resto = b"", b""
+        self._fim = self._intervalo = self._tipo = False
+
+    def passar(self, blocos):
+        for bloco in blocos:
+            if len(self._comeco) < 1024:
+                self._comeco += bytes(bloco[:1024 - len(self._comeco)])
+                if len(self._comeco) == 1024:
+                    self._conferir_comeco()   # logo no primeiro bloco: não é preciso gravar o resto
+            janela = self._resto + bytes(bloco)   # a sobra do bloco anterior: uma marca pode cair na divisa
+            self._fim = self._fim or b"%%EOF" in janela
+            self._intervalo = self._intervalo or bool(_SIG.search(janela))
+            self._tipo = self._tipo or bool(_TIPO_SIG.search(janela))
+            self._resto = janela[-256:]
+            yield bloco
+        self._conferir_comeco()
+        if not self._fim:
+            raise ArquivoInvalido("pdf_incompleto", _INCOMPLETO)
+
+    def _conferir_comeco(self) -> None:
+        if MAGICO not in self._comeco:
+            raise ArquivoInvalido("formato_invalido", _NAO_E_PDF)
+
+    @property
+    def assinado(self) -> bool:
+        return self._intervalo and self._tipo
+
+
+def contar_paginas(dados) -> int | None:
     try:
         from pypdf import PdfReader
 
-        leitor = PdfReader(io.BytesIO(dados), strict=False)
+        leitor = PdfReader(como_arquivo(dados), strict=False)
         if leitor.is_encrypted:
             return None
         return len(leitor.pages)

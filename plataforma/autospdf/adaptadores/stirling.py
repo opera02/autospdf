@@ -9,6 +9,7 @@ achado A-07, reproduzido em teste).
 
 from __future__ import annotations
 
+import io
 import re
 import time
 from dataclasses import dataclass
@@ -68,7 +69,10 @@ class Stirling:
         """anexos: arquivos que não são PDF, como (campo, nome, dados, tipo) — ex.: o PKCS#12 de cert-sign.
         max_resposta: teto próprio da operação; sem ele vale MAX_RESPOSTA ou o dobro do que foi enviado, o que for maior
         (a união de muitos arquivos devolve tanto quanto recebeu)."""
-        partes = [(nome_campo, (nome, dados, "application/pdf")) for nome, dados in arquivos]
+        # Em bytes, o httpx faria mais duas cópias do arquivo para montar o pedido; de um arquivo ele lê em blocos. E o pedido fica num
+        # ciclo de referências depois da resposta: fechar os arquivos solta o conteúdo sem esperar a coleta de lixo.
+        abertos = [io.BytesIO(dados) if isinstance(dados, bytes) else dados for _, dados in arquivos]
+        partes = [(nome_campo, (nome, f, "application/pdf")) for (nome, _), f in zip(arquivos, abertos)]
         partes += [(campo, (nome, dados, tipo)) for campo, nome, dados, tipo in (anexos or [])]
         dados_form: dict[str, list[str]] = {}
         for k, v in (campos.items() if isinstance(campos, dict) else (campos or [])):
@@ -95,6 +99,10 @@ class Stirling:
                                      "do núcleo pode ser pouca para ele.", tecnico=type(e).__name__) from e
                 raise ErroNucleo("nucleo_indisponivel", "O núcleo de processamento está indisponível. Tente novamente em instantes.",
                                  tecnico=type(e).__name__) from e
+            finally:
+                for f, (_, dados) in zip(abertos, arquivos):
+                    if f is not dados:
+                        f.close()
         duracao = int((time.monotonic() - inicio) * 1000)
         if r.status_code >= 400:
             tecnico = corpo[:1200].decode(r.encoding or "utf-8", "replace")[:300]
@@ -113,15 +121,15 @@ class Stirling:
         """Lê em fluxo. Um resultado acima do teto é recusado; o corpo de um erro é apenas cortado."""
         erro = r.status_code >= 400
         limite = MAX_CORPO_ERRO if erro else teto
-        partes, total = [], 0
+        corpo, total = io.BytesIO(), 0
         for bloco in r.iter_bytes():
-            partes.append(bloco)
+            corpo.write(bloco)
             total += len(bloco)
             if total > limite:
                 if erro:
                     break
                 raise ErroNucleo("resultado_excessivo", "O resultado excede o tamanho máximo permitido.", r.status_code)
-        return b"".join(partes)
+        return corpo.getvalue()
 
     # --------------------------------------------------------------- operações usadas
     def unir(self, arquivos: list[tuple[str, bytes]], marcadores: bool, remover_assinaturas: bool) -> Resposta:
@@ -168,7 +176,6 @@ class Stirling:
             return [r.conteudo]
         if not r.conteudo.startswith(b"PK\x03\x04"):
             raise ErroNucleo("resposta_invalida", "Não foi possível gerar a imagem da página.", tecnico=r.tipo)
-        import io
         import zipfile
 
         def numero(nome: str) -> int:

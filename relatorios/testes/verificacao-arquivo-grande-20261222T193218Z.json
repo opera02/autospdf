@@ -1,0 +1,69 @@
+{
+  "quando": "20261222T193218Z",
+  "url": "https://localhost:9444",
+  "mb": 600,
+  "etapas": [
+    {
+      "etapa": "partes enviadas; a que chegou estragada foi recusada e enviada de novo",
+      "ok": true,
+      "partes": 12,
+      "segundos": 37,
+      "parte_mais_lenta_s": 3.5
+    },
+    {
+      "etapa": "arquivo montado, com o tamanho e o SHA-256 do original; a resposta veio em menos de 60 s",
+      "ok": true,
+      "resposta_s": 14.3,
+      "montagem_s": 19.4,
+      "erro": null
+    },
+    {
+      "etapa": "as 224 páginas aparecem",
+      "ok": true,
+      "segundos": {
+        "lista de páginas": 0.4,
+        "primeira página": 2.1,
+        "última página": 1.2
+      }
+    },
+    {
+      "etapa": "download igual ao original, e começa em menos de 60 s",
+      "ok": true,
+      "primeiro_byte_s": 1.2,
+      "total_s": 11.2
+    },
+    {
+      "etapa": "nenhum contêiner reiniciou ou perdeu processo por falta de memória",
+      "ok": true,
+      "plataforma": {
+        "partida": "2026-12-22T19:29:15.675186818Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      },
+      "trabalhador": {
+        "partida": "2026-12-22T19:29:30.094345153Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      },
+      "nucleo": {
+        "partida": "2026-12-22T19:28:39.189686122Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      },
+      "verificador": {
+        "partida": "2026-12-22T19:28:39.178825229Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      }
+    },
+    {
+      "etapa": "pico de memória de cada contêiner desde a partida, em MB (o cache de disco conta e enche até o limite)",
+      "ok": true,
+      "plataforma": 1024,
+      "trabalhador": 100,
+      "nucleo": 1365,
+      "verificador": 59
+    }
+  ],
+  "resultado": "ok"
+}

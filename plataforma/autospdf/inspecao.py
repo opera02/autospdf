@@ -21,7 +21,7 @@ from pypdf import PdfReader
 from pypdf.errors import LimitReachedError
 from pypdf.generic import IndirectObject
 
-from . import servicos
+from . import pdf_util, servicos
 from .adaptadores.stirling import ErroNucleo
 from .ferramentas_pdf import ErroPdf
 
@@ -37,7 +37,7 @@ SIM_NAO = {True: "Sim", False: "Não", None: "—"}
 
 def _ler(dados: bytes) -> PdfReader:
     try:
-        return PdfReader(io.BytesIO(dados))
+        return PdfReader(pdf_util.como_arquivo(dados))
     except Exception as e:  # noqa: BLE001
         raise ErroPdf("pdf_ilegivel", "Não foi possível ler o PDF.") from e
 

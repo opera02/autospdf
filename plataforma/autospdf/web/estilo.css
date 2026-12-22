@@ -942,6 +942,10 @@ dialog.dialogo-revisao .dialogo-corpo { flex: 1; min-height: 0; display: flex; }
 .aviso-ok > .icone { color: var(--c-success); }
 .aviso-erro { border-color: color-mix(in srgb, var(--c-danger) 45%, var(--c-border)); }
 .aviso-erro > .icone { color: var(--c-danger); }
+.envio-corpo { flex: 1; min-width: 0; display: grid; gap: 0.5rem; padding-right: 0.375rem; }
+.envio-corpo p { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.envio-acoes { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.envio-acoes:empty { display: none; }
 @keyframes entrar { from { opacity: 0; transform: translateY(0.5rem); } }
 
 /* ================================================================ telas menores */

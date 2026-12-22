@@ -25,11 +25,11 @@ from pathlib import Path
 import psycopg
 
 from . import __version__
-from .armazenamento import PADRAO, DestinoLocal, rel_objeto
+from .armazenamento import PADRAO, DestinoLocal, copiar_objeto, rel_objeto
 
 FORMATO = "autospdf-backup/1"
 # Ordem compatível com as chaves estrangeiras (pais antes dos filhos).
-TABELAS = ["organizacoes", "usuarios", "equipes", "membros_equipe", "chaves_api", "configuracoes", "blobs", "documentos", "versoes",
+TABELAS = ["organizacoes", "usuarios", "equipes", "membros_equipe", "chaves_api", "configuracoes", "blobs", "documentos", "versoes", "envios", "envio_partes",
            "derivacoes", "compartilhamentos", "verificacoes_tarja", "trabalhos", "auditoria", "conexoes_nextcloud",
            "certificados", "automacoes", "comentarios", "auditoria_exportacoes", "auditoria_ancoras", "conexoes_nuvem", "pedidos_assinatura",
            "pedido_signatarios", "envios_celular", "envio_celular_documentos", "identidades_sso", "tokens_scim",
@@ -40,7 +40,7 @@ FORA_DA_COPIA = {"sessoes", "autorizacoes_nuvem", "ia_propostas", "fluxos_sso", 
 
 
 # Tabelas criadas por migrações posteriores à primeira entrega: uma cópia antiga pode não tê-las.
-OPCIONAIS = {"organizacoes", "conexoes_nextcloud", "certificados", "automacoes", "comentarios", "auditoria_exportacoes", "auditoria_ancoras", "conexoes_nuvem",
+OPCIONAIS = {"organizacoes", "envios", "envio_partes", "conexoes_nextcloud", "certificados", "automacoes", "comentarios", "auditoria_exportacoes", "auditoria_ancoras", "conexoes_nuvem",
              "pedidos_assinatura", "pedido_signatarios", "envios_celular", "envio_celular_documentos", "identidades_sso", "tokens_scim",
              "token_certificados", "token_autorizacoes"}
 _CONSULTA_ORDENADA = {"comentarios": "(SELECT * FROM comentarios ORDER BY criado_em, id)"}
@@ -121,16 +121,13 @@ def fazer_backup(url_banco: str, objetos, destino: Path) -> dict:
     faltam = sorted({d for _, _, d in blobs} - set(origens))
     if faltam:
         raise ErroBackup(f"há objetos nos destinos {', '.join(faltam)}, que não estão configurados aqui (AUTOSPDF_DESTINOS_ARQUIVO)")
-    ausentes = []
+    ausentes, copia = [], DestinoLocal(destino)
     for oid, prefixo, nome_destino in blobs:
         rel = rel_objeto(oid)
         try:
-            bruto = origens[nome_destino].ler(prefixo + rel)
+            copiar_objeto(origens[nome_destino], prefixo + rel, copia, rel)
         except FileNotFoundError:
             ausentes.append(oid)
-            continue
-        (destino / rel).parent.mkdir(parents=True, exist_ok=True)
-        (destino / rel).write_bytes(bruto)
     if ausentes:
         raise ErroBackup(f"{len(ausentes)} objeto(s) referenciado(s) no banco não existem no armazenamento; cópia incompleta")
     arquivos = {str(p.relative_to(destino)).replace(os.sep, "/"): _sha256(p)
@@ -234,7 +231,7 @@ def restaurar(url_banco: str, objetos, origem: Path, limpar_instalacao_nova: boo
         prefixo, nome_destino = lugares.get(rel.rsplit("/", 1)[1][:32], ("", PADRAO))
         destino_objetos = destinos[nome_destino]
         if not destino_objetos.existe(prefixo + rel):
-            destino_objetos.gravar(prefixo + rel, (origem / rel).read_bytes())
+            copiar_objeto(DestinoLocal(origem), rel, destino_objetos, prefixo + rel)
             copiados += 1
     return {"tabelas": manifesto["tabelas"], "objetos_copiados": copiados}
 
@@ -246,6 +243,6 @@ def conferir_restauracao(banco, arm) -> dict:
     with banco.conexao() as c:
         ids = [r["id"] for r in c.execute("SELECT id FROM blobs").fetchall()]
         for oid in ids:
-            arm.ler(c, oid)
+            arm.abrir(arm.registro(c, oid)).fechar()   # em blocos: abrir confere tudo
         cadeia = auditoria.verificar_cadeia(c)
     return {"objetos_conferidos": len(ids), "auditoria": cadeia}

@@ -134,6 +134,7 @@ def servir(porta: int = 8090, host: str | None = None) -> None:
     if len(token) < 24:
         sys.exit("AUTOSPDF_VERIFICADOR_TOKEN(_ARQUIVO) ausente ou curto demais")
     limite = int(os.environ.get("AUTOSPDF_MAX_UPLOAD_MB", "100")) * 1024 * 1024
+    limite_auditar = max(limite, int(os.environ.get("AUTOSPDF_MAX_ARQUIVO_MB") or 0) * 1024 * 1024)   # só lê: não guarda cópias (ADR 79)
     pc = PdfCraft(os.environ.get("AUTOSPDF_PDFCRAFT_CLI", "pdfcraft-cli"), Path(os.environ.get("AUTOSPDF_DIR_TEMP", "/tmp/verificador")),
                   int(os.environ.get("AUTOSPDF_TIMEOUT_PDFCRAFT_S", "60")), int(os.environ.get("AUTOSPDF_MEMORIA_PDFCRAFT_MB", "1024")),
                   tesseract=os.environ.get("AUTOSPDF_TESSERACT", ""), tessdata=os.environ.get("AUTOSPDF_TESSDATA", ""),
@@ -178,7 +179,7 @@ def servir(porta: int = 8090, host: str | None = None) -> None:
                 self.close_connection = True
                 self._descartar(min(max(n, 0), limite))
                 return self._json(recusa[0], {"erro": recusa[1]})
-            if n <= 0 or n > limite + _ROTAS[self.path]:
+            if n <= 0 or n > (limite_auditar if self.path == "/auditar" else limite) + _ROTAS[self.path]:
                 self.close_connection = True  # não lê o corpo: recusa e encerra a conexão
                 return self._json(413, {"erro": "tamanho_invalido"})
             if self.path == "/auditar":
@@ -359,8 +360,10 @@ class ClienteVerificador:
         try:
             with observabilidade.filho("POST /auditar", "cliente", {"autospdf.componente": "verificador", "url.path": "/auditar",
                                                                     "http.request.method": "POST"}) as tr:
-                r = httpx.post(f"{self.url}/auditar", content=dados, timeout=self.timeout_s,
-                               headers={"X-Verificador-Token": self.token, "Content-Type": "application/pdf", **observabilidade.cabecalhos()})
+                blocos = (dados[i:i + 1024 * 1024] for i in range(0, len(dados), 1024 * 1024))   # em bytes, o httpx copiaria o arquivo inteiro
+                r = httpx.post(f"{self.url}/auditar", content=blocos, timeout=self.timeout_s,
+                               headers={"X-Verificador-Token": self.token, "Content-Type": "application/pdf", "Content-Length": str(len(dados)),
+                                        **observabilidade.cabecalhos()})
                 tr.atributo("http.response.status_code", r.status_code)
             r.raise_for_status()
             d = r.json()

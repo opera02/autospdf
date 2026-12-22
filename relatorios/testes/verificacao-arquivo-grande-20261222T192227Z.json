@@ -1,0 +1,159 @@
+{
+  "quando": "20261222T192227Z",
+  "url": "https://localhost:9444",
+  "mb": 302,
+  "etapas": [
+    {
+      "etapa": "partes enviadas; a que chegou estragada foi recusada e enviada de novo",
+      "ok": true,
+      "partes": 7,
+      "segundos": 28,
+      "parte_mais_lenta_s": 5.6
+    },
+    {
+      "etapa": "arquivo montado, com o tamanho e o SHA-256 do original; a resposta veio em menos de 60 s",
+      "ok": true,
+      "resposta_s": 14.3,
+      "montagem_s": 21.5,
+      "erro": null
+    },
+    {
+      "etapa": "as 113 páginas aparecem",
+      "ok": true,
+      "segundos": {
+        "lista de páginas": 0.2,
+        "primeira página": 1.3,
+        "última página": 0.3
+      }
+    },
+    {
+      "etapa": "download igual ao original, e começa em menos de 60 s",
+      "ok": true,
+      "primeiro_byte_s": 0.5,
+      "total_s": 5.6
+    },
+    {
+      "etapa": "dividir em 302 MB, sem recomeçar",
+      "ok": true,
+      "estado": "concluido",
+      "segundos": 78,
+      "tentativas": 1,
+      "erro": null
+    },
+    {
+      "etapa": "dividir_tamanho em 302 MB, sem recomeçar",
+      "ok": true,
+      "estado": "concluido",
+      "segundos": 93,
+      "tentativas": 1,
+      "erro": null
+    },
+    {
+      "etapa": "reorganizar_paginas em 302 MB, sem recomeçar",
+      "ok": true,
+      "estado": "concluido",
+      "segundos": 3,
+      "tentativas": 1,
+      "erro": null
+    },
+    {
+      "etapa": "remover_paginas em 302 MB, sem recomeçar",
+      "ok": true,
+      "estado": "concluido",
+      "segundos": 13,
+      "tentativas": 1,
+      "erro": null
+    },
+    {
+      "etapa": "girar em 302 MB, sem recomeçar",
+      "ok": true,
+      "estado": "concluido",
+      "segundos": 12,
+      "tentativas": 1,
+      "erro": null
+    },
+    {
+      "etapa": "comprimir em 302 MB, sem recomeçar",
+      "ok": true,
+      "estado": "concluido",
+      "segundos": 18,
+      "tentativas": 1,
+      "erro": null
+    },
+    {
+      "etapa": "verificar_tarjas em 302 MB, sem recomeçar",
+      "ok": true,
+      "estado": "concluido",
+      "segundos": 8,
+      "tentativas": 1,
+      "erro": null
+    },
+    {
+      "etapa": "validar_assinaturas em 302 MB, sem recomeçar",
+      "ok": true,
+      "estado": "concluido",
+      "segundos": 3,
+      "tentativas": 1,
+      "erro": null
+    },
+    {
+      "etapa": "ocr em 302 MB, sem recomeçar",
+      "ok": true,
+      "estado": "concluido",
+      "segundos": 95,
+      "tentativas": 1,
+      "erro": null,
+      "paginas_conferidas": 6,
+      "com_o_texto_certo": 6
+    },
+    {
+      "etapa": "dois trabalhos grandes pedidos juntos terminam, sem recomeçar",
+      "ok": true,
+      "dividir": {
+        "estado": "concluido",
+        "segundos": 54,
+        "tentativas": 1,
+        "erro": null
+      },
+      "dividir_tamanho": {
+        "estado": "concluido",
+        "segundos": 142,
+        "tentativas": 1,
+        "erro": null
+      }
+    },
+    {
+      "etapa": "nenhum contêiner reiniciou ou perdeu processo por falta de memória",
+      "ok": true,
+      "plataforma": {
+        "partida": "2026-12-22T19:08:06.400175319Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      },
+      "trabalhador": {
+        "partida": "2026-12-22T19:08:12.430065075Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      },
+      "nucleo": {
+        "partida": "2026-12-22T18:33:12.701667404Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      },
+      "verificador": {
+        "partida": "2026-12-22T19:08:05.828214265Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      }
+    },
+    {
+      "etapa": "pico de memória de cada contêiner desde a partida, em MB",
+      "ok": true,
+      "plataforma": 725,
+      "trabalhador": 1751,
+      "nucleo": 2126,
+      "verificador": 981
+    }
+  ],
+  "resultado": "ok"
+}

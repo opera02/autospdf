@@ -157,15 +157,16 @@ class ClienteS3:
             return self._servidor, f"/{self.cfg.balde}{sufixo}"
         return f"{self.cfg.balde}.{self._servidor}", sufixo or "/"
 
-    def _pedir(self, metodo: str, chave: str | None, corpo: bytes = b"", limite: int | None = None, saida=None) -> tuple[int, bytes]:
-        """`saida`: arquivo que recebe o objeto de um GET, em vez de ele voltar inteiro na memória."""
+    def _pedir(self, metodo: str, chave: str | None, corpo=b"", limite: int | None = None, saida=None) -> tuple[int, bytes]:
+        """`saida`: arquivo que recebe o objeto de um GET, em vez de ele voltar inteiro na memória. `corpo`: bytes ou um arquivo,
+        que é lido em blocos."""
         servidor, caminho = self._alvo(chave)
         try:
             self._conferir_endereco()
         except OSError as e:
             raise ErroS3(0, "DNS", metodo, "sem conexão com o S3 (o endpoint não foi resolvido)") from e
         url = f"{self._esquema}://{servidor}{caminho}"
-        hash_corpo = hashlib.sha256(corpo).hexdigest()
+        hash_corpo, tamanho = _resumo(corpo)
         ultimo: ErroS3 | None = None
         for tentativa in range(_TENTATIVAS):
             if tentativa:
@@ -175,7 +176,10 @@ class ClienteS3:
             cab["authorization"] = assinar_v4(metodo, caminho, {}, cab, hash_corpo, self.cfg.chave_acesso, self.cfg.segredo,
                                               self.cfg.regiao, quando)
             try:
-                with self._http.stream(metodo, url, headers=cab, content=corpo if metodo == "PUT" else None) as r:
+                conteudo = corpo if isinstance(corpo, bytes) else _blocos(corpo)
+                if metodo == "PUT" and conteudo is not corpo:   # sem o tamanho o envio sairia em pedaços, que o S3 recusa
+                    cab["content-length"] = str(tamanho)
+                with self._http.stream(metodo, url, headers=cab, content=conteudo if metodo == "PUT" else None) as r:
                     if r.status_code in _TEMPORARIOS:
                         ultimo = ErroS3(r.status_code, _codigo(r.read()[:4096]), metodo, "o S3 está indisponível no momento")
                         continue
@@ -205,7 +209,8 @@ class ClienteS3:
     def _falha(self, metodo: str, status: int, corpo: bytes) -> ErroS3:
         return ErroS3(status, _codigo(corpo) or ("Redirecionamento" if 300 <= status < 400 else "Erro"), metodo)
 
-    def gravar(self, chave: str, dados: bytes) -> None:
+    def gravar(self, chave: str, dados) -> None:
+        """`dados`: bytes ou um arquivo aberto para leitura."""
         status, corpo = self._pedir("PUT", chave, dados)
         if status >= 300:
             raise self._falha("PUT", status, corpo)
@@ -253,6 +258,20 @@ class ClienteS3:
 
     def fechar(self) -> None:
         self._http.close()
+
+
+def _blocos(arquivo):
+    arquivo.seek(0)
+    while bloco := arquivo.read(1024 * 1024):
+        yield bloco
+
+
+def _resumo(corpo) -> tuple[str, int]:
+    h, n = hashlib.sha256(), 0
+    for bloco in (corpo,) if isinstance(corpo, bytes) else _blocos(corpo):
+        h.update(bloco)
+        n += len(bloco)
+    return h.hexdigest(), n
 
 
 def _codigo(corpo: bytes) -> str:

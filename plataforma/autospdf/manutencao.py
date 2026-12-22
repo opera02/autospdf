@@ -3,6 +3,7 @@
 - Resultados: exportações (Word, imagens, texto...) e relatórios (comparação, assinaturas) ficam guardados cifrados
   para quem pediu baixar depois. Passado o prazo (AUTOSPDF_RETENCAO_RESULTADOS_DIAS, padrão 30; 0 desliga), o objeto
   é apagado e o trabalho fica marcado como expirado. Versões de documentos nunca são apagadas aqui.
+- Envios em partes abandonados (ADR 79): as partes que chegaram são apagadas.
 - Auditoria: com AUTOSPDF_RETENCAO_AUDITORIA_DIAS > 0 (padrão 0, guarda tudo), os registros mais antigos que o prazo
   e que já saíram inteiros numa exportação concluída são removidos, com âncora (ver auditoria.podar).
 
@@ -17,7 +18,7 @@ import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from . import auditoria
+from . import auditoria, envios
 
 log = logging.getLogger("autospdf.manutencao")
 
@@ -80,6 +81,7 @@ def aplicar_retencao_auditoria(banco, dias: int, *, agora: datetime | None = Non
 
 def executar(banco, arm, config, *, agora: datetime | None = None) -> dict:
     return {
+        "envios": envios.limpar_abandonados(banco, arm),
         "resultados": limpar_resultados(banco, arm, config.retencao_resultados_dias, agora=agora),
         "auditoria": aplicar_retencao_auditoria(banco, config.retencao_auditoria_dias, agora=agora),
     }

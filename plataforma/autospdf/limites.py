@@ -33,7 +33,7 @@ JSON_ANEXOS = 22 * 1024 * 1024
 
 # Rotas que recebem arquivo (multipart). Uma rota nova de envio entra aqui (há um teste que confere).
 ENVIOS = re.compile(r"/api/v1/(?:arquivos(?:/(?:de-imagens|de-office|de-documento))?|arquivos/[^/]+/versoes"
-                    r"|celular/[^/]+/arquivos|certificados)")
+                    r"|envios/[^/]+/partes/[^/]+|celular/[^/]+/arquivos|certificados)")
 
 
 def e_envio(metodo: str, caminho: str) -> bool:

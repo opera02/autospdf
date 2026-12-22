@@ -7,9 +7,12 @@ pede para tentar de novo: alguns arquivos grandes ao mesmo tempo não podem derr
 
 from __future__ import annotations
 
+import ctypes
+import gc
 import io
 import os
 import secrets
+import sys
 import tempfile
 import threading
 from contextlib import contextmanager
@@ -22,6 +25,17 @@ from .armazenamento import ErroIntegridade
 MB = 1024 * 1024
 ISENTO = MB          # até aqui não há reserva: o número de pedidos simultâneos já limita a soma
 TENTAR_DEPOIS_S = 5  # Retry-After da recusa
+
+
+def devolver_ao_sistema() -> None:
+    """Depois de um arquivo grande. Os leitores de PDF têm ciclos de referências, e no Linux o que o Python solta fica com o
+    alocador: sem isto, um trabalhador parado continuava com 860 MB depois de dividir um PDF de 300 MB."""
+    gc.collect()
+    if sys.platform == "linux":
+        try:
+            ctypes.CDLL(None).malloc_trim(0)
+        except (OSError, AttributeError):   # outra biblioteca C: fica como estava
+            pass
 
 
 class Ocupado(Exception):
