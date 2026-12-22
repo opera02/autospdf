@@ -13,6 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from autospdf import seguranca
 from sso_simulado import OIDCSimulado
 
 CAMPOS = ("oidc_emissor", "oidc_client_id", "oidc_client_secret", "oidc_nome", "oidc_exigir_email_verificado",
@@ -328,20 +329,46 @@ def test_login_com_senha_so_para_administracao_quando_exclusivo(app, estado, adm
     assert r.status_code == 200   # acesso de emergência da administração
 
 
-def test_administracao_ve_e_desfaz_a_ligacao(app, estado, admin, oidc):
+def test_administracao_ve_e_desfaz_a_ligacao(app, estado, admin, oidc, pdfs, monkeypatch):
     email = _email("nina")
     conta = _conta(admin, email)
     oidc.pessoa("nina", email=email)
-    assert _entrar(TestClient(app), oidc, "nina").status_code == 200
+    nina = TestClient(app)
+    assert _entrar(nina, oidc, "nina").status_code == 200
     u = next(x for x in admin.get("/api/v1/usuarios").json()["usuarios"] if x["id"] == conta["id"])
     assert u["login_unico"] == ["oidc"] and u["tem_senha"] is False
+    monkeypatch.setattr(estado.config, "exigir_verificacao_link", False)
+    h = {"X-CSRF-Token": nina.cookies["autospdf_csrf"]}
+    doc = nina.post("/api/v1/arquivos", headers=h, files={"arquivo": ("sso.pdf", pdfs["anexo.pdf"], "application/pdf")})
+    assert doc.status_code == 201, doc.text
+    link = nina.post(f"/api/v1/arquivos/{doc.json()['id']}/compartilhamentos", headers=h, json={"tipo": "link"})
+    assert link.status_code == 201, link.text
+    outro_doc = admin.enviar("administracao.pdf", pdfs["anexo.pdf"])
+    outro = admin.post(f"/api/v1/arquivos/{outro_doc.json()['id']}/compartilhamentos", json={"tipo": "link"})
+    assert outro.status_code == 201, outro.text
+    anonimo = TestClient(app)
+    assert anonimo.get(link.json()["url"]).status_code == 200
+    assert anonimo.get(outro.json()["url"]).status_code == 200
     r = admin.delete(f"/api/v1/usuarios/{conta['id']}/login-unico")
     assert r.status_code == 200 and r.json() == {"removidas": 1}
-    assert _auditoria(estado, "usuario.desligar_identidade")[0]["detalhe"] == {"removidas": 1}
+    assert anonimo.get(link.json()["url"]).status_code == 404
+    assert anonimo.get(outro.json()["url"]).status_code == 200
+    assert _auditoria(estado, "usuario.desligar_identidade")[0]["detalhe"] == {"removidas": 1, "links_revogados": 1}
     u = next(x for x in admin.get("/api/v1/usuarios").json()["usuarios"] if x["id"] == conta["id"])
     assert u["login_unico"] == []
+    token_atrasado = f"atrasado-{uuid.uuid4()}"
     with estado.banco.conexao() as c:
         assert c.execute("SELECT count(*) AS n FROM identidades_sso WHERE usuario_id = %s", (conta["id"],)).fetchone()["n"] == 0
+        c.execute("""INSERT INTO compartilhamentos
+                     (id, documento_id, tipo, link_hash, versao_id, expira_em, criado_por, papel)
+                     VALUES (%s, %s, 'link', %s, %s, now() + interval '1 hour', %s, 'leitor')""",
+                  (uuid.uuid4(), doc.json()["id"], seguranca.hash_token(token_atrasado),
+                   doc.json()["versao_atual"]["id"], conta["id"]))
+    assert anonimo.get(f"/l/{token_atrasado}").status_code == 200
+    assert admin.delete(f"/api/v1/usuarios/{conta['id']}/login-unico").json() == {"removidas": 0}
+    assert anonimo.get(f"/l/{token_atrasado}").status_code == 404
+    assert anonimo.get(outro.json()["url"]).status_code == 200
+    assert _auditoria(estado, "usuario.desligar_identidade")[0]["detalhe"] == {"removidas": 0, "links_revogados": 1}
 
 
 def test_arquivos_vazios_da_implantacao_deixam_o_login_unico_desligado(tmp_path, monkeypatch):

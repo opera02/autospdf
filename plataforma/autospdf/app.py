@@ -3089,13 +3089,13 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     @app.delete("/api/v1/usuarios/{usuario_id}/login-unico")
     def desligar_login_unico(usuario_id: str, p: Principal = Depends(admin_na_interface)):
         """Desfaz a ligação com o provedor (pessoa errada ligada, troca de provedor). O próximo login liga de novo pelo e-mail.
-        Encerra as sessões e revoga as chaves de API da conta: a pessoa errada pode ter aberto as duas."""
+        Revoga também toda credencial durável que a pessoa errada possa ter criado ou guardado."""
         with E().banco.conexao() as c:
             u = _conta_da_organizacao(c, p, usuario_id, "usuario.desligar_identidade")
             n = c.execute("DELETE FROM identidades_sso WHERE usuario_id = %s", (u["id"],)).rowcount
-            if n:
-                contas.encerrar_acessos(c, u["id"])
-            _audit(c, p, "usuario.desligar_identidade", "usuario", u["id"], detalhe={"removidas": n})
+            encerrados = contas.encerrar_acessos_comprometidos(c, u["id"])
+            _audit(c, p, "usuario.desligar_identidade", "usuario", u["id"],
+                   detalhe={"removidas": n, "links_revogados": encerrados["links"]})
         return {"removidas": n}
 
     @app.post("/api/v1/usuarios", status_code=201)

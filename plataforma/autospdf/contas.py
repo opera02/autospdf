@@ -62,10 +62,21 @@ def chaves_ativas(c, usuario_id: uuid.UUID) -> int:
                          AND (expira_em IS NULL OR expira_em > now())""", (usuario_id,)).fetchone()["n"]
 
 
-def encerrar_acessos(c, usuario_id: uuid.UUID) -> None:
+def encerrar_acessos(c, usuario_id: uuid.UUID) -> dict[str, int]:
     """Conta desativada ou com outra identidade: nada do que estava aberto continua valendo."""
-    encerrar_sessoes(c, usuario_id)
-    revogar_chaves(c, usuario_id)
+    return {"sessoes": encerrar_sessoes(c, usuario_id), "chaves_api": revogar_chaves(c, usuario_id)}
+
+
+def encerrar_acessos_comprometidos(c, usuario_id: uuid.UUID) -> dict[str, int]:
+    """Revoga, de forma repetível, as credenciais que alguém ligado por engano à conta pode ter guardado."""
+    encerrados = encerrar_acessos(c, usuario_id)
+    encerrados["bilhetes_sso"] = c.execute("DELETE FROM bilhetes_sso WHERE usuario_id = %s", (usuario_id,)).rowcount
+    encerrados["tokens_scim"] = revogar_tokens_scim(c, usuario_id)
+    encerrados["links"] = c.execute(
+        """UPDATE compartilhamentos SET revogado_em = now()
+             WHERE criado_por = %s AND tipo = 'link' AND revogado_em IS NULL
+               AND (expira_em IS NULL OR expira_em > now())""", (usuario_id,)).rowcount
+    return encerrados
 
 
 def revogar_tokens_scim(c, usuario_id: uuid.UUID) -> int:

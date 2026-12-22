@@ -631,7 +631,7 @@ async function paginaUsuarios(barra, conteudo) {
   };
   const desfazerLoginUnico = async (u) => {
     const ok = await confirmarExplicito({ titulo: "Desfazer login único",
-      mensagem: `A ligação de ${u.nome} com o provedor de login será desfeita. As sessões abertas serão encerradas e as chaves de API da conta, revogadas. No próximo login único, a conta é ligada de novo pelo e-mail confirmado pelo provedor. Use quando a pessoa errada foi ligada ou quando o provedor mudou.`,
+      mensagem: `A ligação de ${u.nome} com o provedor de login será desfeita. Sessões, envios pelo celular, chaves de API, tokens SCIM e links externos criados pela conta serão revogados. No próximo login único, a conta é ligada de novo pelo e-mail confirmado pelo provedor. Use quando a pessoa errada foi ligada ou quando o provedor mudou.`,
       caixa: "Confirmo que a ligação desta conta com o provedor deve ser desfeita.", acao: "Desfazer", perigo: true });
     if (!ok) return;
     try { await api("DELETE", `/api/v1/usuarios/${u.id}/login-unico`); avisar("Ligação com o provedor desfeita.", "ok"); listar(); }
