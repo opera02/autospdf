@@ -74,6 +74,7 @@ def _erro(status: int, codigo: str, mensagem: str, **extra) -> JSONResponse:
 class Estado:
     def __init__(self, config: Config) -> None:
         self.config = config
+        self.limite_login = contas.LimiteLogin()
         config.dir_dados.mkdir(parents=True, exist_ok=True)
         config.dir_temp.mkdir(parents=True, exist_ok=True)
         db.migrar(config.url_banco)
@@ -814,31 +815,34 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         email = dados.email.strip().lower()
         erro: ErroApi | None = None
         token = ""
-        # Numa transação só: a contagem de falhas e a auditoria ficam gravadas mesmo com erro, e uma troca de senha simultânea
-        # espera a trava da conta, então a sessão aberta aqui também é encerrada por ela.
-        with e.banco.conexao() as c:
-            u = c.execute("SELECT * FROM usuarios WHERE email = %s FOR UPDATE", (email,)).fetchone()
-            origem = contas.origem_de(request.client.host if request.client else None, u["id"]) if u else ""
-            # Conta bloqueada, senha errada e conta inexistente respondem igual e gastam o mesmo tempo: a resposta não revela
-            # quais e-mails têm conta. A auditoria e a lista de usuários mostram o bloqueio à administração.
-            certa = seguranca.conferir_senha(u["senha_hash"] if u else None, dados.senha)
-            if u and contas.senha_bloqueada(c, u["id"], origem):
-                _audit(c, None, "sessao.entrar", "usuario", u["id"], "negado", {"motivo": "bloqueado"})
-                erro = _credenciais_invalidas()
-            elif not (certa and u is not None and u["ativo"]):
-                if u:
-                    contas.registrar_falha(c, u["id"], origem)
-                _audit(c, None, "sessao.entrar", "usuario", u["id"] if u else None, "falha", {"motivo": "credenciais"})
-                erro = _credenciais_invalidas()
-            elif not sso.senha_permitida(config, u["papel"]):  # só depois da senha certa: nada revela o tipo da conta
-                _audit(c, None, "sessao.entrar", "usuario", u["id"], "negado", {"motivo": "senha_desativada"})
-                erro = ErroApi(403, "login_senha_desativado", "Entre pelo login único do escritório. A senha só vale para a administração.")
-            else:
-                contas.esquecer_falhas(c, u["id"], origem)
-                token = _abrir_sessao(c, u["id"], "senha")
-                _audit(c, None, "sessao.entrar", "usuario", u["id"], "sucesso", {"metodo": "senha"}, canal="web")
-        if erro:
-            raise erro
+        with e.limite_login.tentativa(request.client.host if request.client else None) as tentativa:
+            if not tentativa:
+                raise _credenciais_invalidas()
+            # Numa transação só: a contagem de falhas e a auditoria ficam gravadas mesmo com erro, e uma troca de senha
+            # simultânea espera a trava da conta, então a sessão aberta aqui também é encerrada por ela.
+            with e.banco.conexao() as c:
+                u = c.execute("SELECT * FROM usuarios WHERE email = %s FOR UPDATE", (email,)).fetchone()
+                origem = contas.origem_de(request.client.host if request.client else None, u["id"]) if u else ""
+                # As tentativas admitidas têm trabalho uniforme; quando o limite anterior recusa, ele também independe do e-mail.
+                certa = seguranca.conferir_senha(u["senha_hash"] if u else None, dados.senha)
+                if u and contas.senha_bloqueada(c, u["id"], origem):
+                    _audit(c, None, "sessao.entrar", "usuario", u["id"], "negado", {"motivo": "bloqueado"})
+                    erro = _credenciais_invalidas()
+                elif not (certa and u is not None and u["ativo"]):
+                    if u:
+                        contas.registrar_falha(c, u["id"], origem)
+                    _audit(c, None, "sessao.entrar", "usuario", u["id"] if u else None, "falha", {"motivo": "credenciais"})
+                    erro = _credenciais_invalidas()
+                elif not sso.senha_permitida(config, u["papel"]):  # só depois da senha certa: nada revela o tipo da conta
+                    _audit(c, None, "sessao.entrar", "usuario", u["id"], "negado", {"motivo": "senha_desativada"})
+                    erro = ErroApi(403, "login_senha_desativado", "Entre pelo login único do escritório. A senha só vale para a administração.")
+                else:
+                    contas.esquecer_falhas(c, u["id"], origem)
+                    token = _abrir_sessao(c, u["id"], "senha")
+                    _audit(c, None, "sessao.entrar", "usuario", u["id"], "sucesso", {"metodo": "senha"}, canal="web")
+            if erro:
+                raise erro
+            tentativa.confirmar_sucesso()
         csrf = seguranca.novo_token()
         resp = JSONResponse({"usuario": {"id": str(u["id"]), "nome": u["nome"], "papel": u["papel"],
                                          "deve_trocar_senha": u["deve_trocar_senha"]}, "csrf": csrf})

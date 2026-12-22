@@ -10,6 +10,7 @@ import io
 import re
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -176,9 +177,10 @@ def test_sugestao_de_campos_nao_procura_o_nome_livre_do_zero():
 
 def test_bloqueio_de_login_nao_revela_se_a_conta_existe(app, admin, monkeypatch):
     """Conta bloqueada, senha errada e conta inexistente respondem igual e fazem o mesmo trabalho com a senha."""
-    from autospdf import seguranca
+    from autospdf import contas, seguranca
     u = _conta(app, admin, "existe")
     c, vistas = TestClient(app), []
+    monkeypatch.setattr(app.state.st["e"], "limite_login", contas.LimiteLogin(maximo_origem=100, maximo_global=100))
     original = seguranca.conferir_senha
     monkeypatch.setattr(seguranca, "conferir_senha", lambda h, s: vistas.append(1) or original(h, s))
 
@@ -191,3 +193,68 @@ def test_bloqueio_de_login_nao_revela_se_a_conta_existe(app, admin, monkeypatch)
     assert da_conta == de_ninguem and da_conta[0][0] == 401 and len(vistas) == 16
     assert "15 minutos" in da_conta[0][1]["erro"]["mensagem"]
     assert admin.get("/api/v1/auditoria?limite=30").json()["registros"][0]["acao"]   # o motivo real fica só na auditoria
+
+
+def test_login_inexistente_para_antes_do_banco_argon2_e_auditoria(app, estado, monkeypatch):
+    """As janelas por origem e global recusam cedo e mantêm a resposta uniforme sem crescer a auditoria."""
+    from autospdf import contas, seguranca
+    monkeypatch.setattr(estado, "limite_login", contas.LimiteLogin(maximo_origem=2, maximo_global=4))
+    conferidas = []
+    monkeypatch.setattr(seguranca, "conferir_senha", lambda h, s: conferidas.append(h) or False)
+
+    def auditorias():
+        with estado.banco.conexao() as c:
+            return c.execute("SELECT count(*) AS n FROM auditoria WHERE acao = 'sessao.entrar'").fetchone()["n"]
+
+    antes = auditorias()
+    c = TestClient(app)
+    respostas = [c.post("/api/v1/sessao", json={"email": "ninguem@teste.local", "senha": "errada-errada"}) for _ in range(6)]
+    assert all(r.status_code == 401 and r.json() == respostas[0].json() for r in respostas)
+    assert len(conferidas) == 2 and auditorias() - antes == 2   # as quatro recusas excedentes não chegam aos três recursos
+
+    global_ = contas.LimiteLogin(maximo_origem=2, maximo_global=3)
+    permitidas = []
+    for endereco in ("198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4"):
+        with global_.tentativa(endereco) as tentativa:
+            permitidas.append(bool(tentativa))
+    assert permitidas == [True, True, True, False]   # trocar a origem não contorna o teto global
+
+
+def test_login_valido_nao_gasta_franquia(app, estado, admin, monkeypatch):
+    """O sucesso libera a reserva para logins legítimos seguintes da mesma origem."""
+    from autospdf import contas
+    u = _conta(app, admin, "login-valido")
+    monkeypatch.setattr(estado, "limite_login", contas.LimiteLogin(maximo_origem=1, maximo_global=1))
+    for _ in range(2):
+        r = TestClient(app).post("/api/v1/sessao", json={"email": u.email, "senha": u.senha})
+        assert r.status_code == 200
+
+
+def test_login_concorrente_deixa_conexao_para_pedido_autenticado(app, estado, admin, monkeypatch):
+    """Só uma conferência de senha ocupa recursos; outra origem é recusada antes do banco."""
+    from autospdf import contas, seguranca
+    monkeypatch.setattr(estado, "limite_login", contas.LimiteLogin(maximo_origem=100, maximo_global=100, simultaneos=1))
+    entrou, soltar, conferidas = threading.Event(), threading.Event(), []
+
+    def conferir(hash_, senha):
+        conferidas.append(hash_)
+        entrou.set()
+        assert soltar.wait(5)
+        return False
+
+    monkeypatch.setattr(seguranca, "conferir_senha", conferir)
+    primeira = []
+    abuso = TestClient(app)
+    fio = threading.Thread(target=lambda: primeira.append(abuso.post(
+        "/api/v1/sessao", json={"email": "ninguem-lento@teste.local", "senha": "errada-errada"})), daemon=True)
+    fio.start()
+    assert entrou.wait(5)
+    try:
+        recusada = TestClient(app).post(
+            "/api/v1/sessao", json={"email": "ninguem-2@teste.local", "senha": "errada-errada"})
+        assert recusada.status_code == 401
+        assert admin.get("/api/v1/usuarios").status_code == 200   # usa o banco enquanto o Argon2 simulado está preso
+    finally:
+        soltar.set()
+        fio.join(5)
+    assert primeira[0].status_code == 401 and len(conferidas) == 1
