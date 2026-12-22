@@ -4,8 +4,9 @@ O formato vem do conteúdo, não só da extensão. Pacotes (Office Open XML e Op
 contados aqui, antes do núcleo: o tamanho declarado no ZIP é dado do remetente. O núcleo, por sua vez, retira as referências
 externas do pacote antes de converter. Os formatos binários de 97-2003 têm o contêiner e a senha conferidos aqui.
 
-`Documento.macro` diz se o arquivo traz macro: quem chama só converte com o aceite de riscos (riscos.py, ADR 67). Nada aqui
-nem no núcleo executa macro, e o projeto VBA sai do pacote antes de o núcleo recebê-lo.
+`Documento.macro` diz se o pacote OOXML trazia macro: quem chama só converte com o aceite de riscos (riscos.py, ADR 67).
+O projeto VBA sai do pacote antes de o núcleo recebê-lo. OpenDocument e formatos antigos com macro são recusados, porque
+não há remoção segura para esses recipientes.
 """
 from __future__ import annotations
 
@@ -126,7 +127,7 @@ def _pacote(ext: str, dados: bytes, max_expandido: int) -> Documento:
     formato, tipo_macro = _COM_MACRO.get(ext, (ext, ""))
     with abrir_pacote(ext, dados, max_expandido) as z:
         nomes = set(z.namelist())
-        macro = bool(tipo_macro) or any(_PARTE_MACRO.search(n) for n in nomes)
+        macro = bool(tipo_macro) or any(_PARTE_MACRO.search(_igual(n)) for n in nomes)
         _conferir_tipo(formato, z, nomes, f"{_MACRO}{tipo_macro}+xml" if tipo_macro else "")
         if formato in _OOXML:
             indices = [n for n in z.namelist() if n == _TIPOS or n.lower().endswith(".rels")]
@@ -136,6 +137,8 @@ def _pacote(ext: str, dados: bytes, max_expandido: int) -> Documento:
             macro = macro or any(_TIPO_DE_MACRO.search(e.get("ContentType") or e.get("Type") or "") for raiz in indices.values() for e in raiz.iter(etree.Element))
             if macro:
                 dados = _sem_vba(z, indices, formato)
+        elif macro:
+            raise _macro_sem_remocao()
     return Documento(formato, dados, macro)
 
 
@@ -197,6 +200,10 @@ def _com_senha() -> OfficeInvalido:
     return OfficeInvalido("O documento está protegido por senha. Retire a senha no editor e envie de novo.")
 
 
+def _macro_sem_remocao() -> OfficeInvalido:
+    return OfficeInvalido("Não é possível remover com segurança a macro deste formato. Salve uma cópia sem macro e envie de novo.")
+
+
 def _e_pacote_com_senha(dados: bytes) -> bool:
     try:
         return "EncryptedPackage" in ole2.Ole2(dados).raiz
@@ -232,7 +239,9 @@ def _antigo(ext: str, dados: bytes, max_expandido: int) -> Documento:
         raise OfficeInvalido(f"O conteúdo do arquivo não é .{ext} válido.") from None
     if senha:
         raise _com_senha()
-    return Documento(formato, dados, macro or macro_interna)
+    if macro or macro_interna:
+        raise _macro_sem_remocao()
+    return Documento(formato, dados)
 
 
 def _word(d: bytes, arq: ole2.Ole2) -> tuple[bool, bool]:

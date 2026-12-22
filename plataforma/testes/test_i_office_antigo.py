@@ -1,5 +1,5 @@
-"""Office 97-2003 (DOC, XLS, PPT) e arquivos com macro → PDF. A macro é recusada por padrão e só passa com a declaração de
-aceite de riscos da própria pessoa, na interface; em nenhum caso ela é executada (ADR 67)."""
+"""Office 97-2003 (DOC, XLS, PPT) e arquivos com macro → PDF. Só OOXML pode seguir após a remoção da macro e a declaração
+de aceite; OpenDocument e formatos antigos com macro são recusados porque não têm remoção segura (ADR 67)."""
 
 from __future__ import annotations
 
@@ -151,15 +151,19 @@ MACRO_4 = _trocar(sinteticos.xlsm([["a"]]), (b"vbaProject.bin", b"folha9.xml"), 
                   (b"application/vnd.ms-office.vbaProject", b"application/octet-stream"),
                   (b"application/vnd.ms-excel.sheet.macroEnabled.main+xml", b"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"))
 
-COM_MACRO = [
+COM_MACRO_OOXML = [
     ("a.docx", sinteticos.acrescentar_zip(_trocar(sinteticos.docx("a"), (b"</Types>", b'<Override PartName="/word/embeddings/p.xlsm" '
                                           b'ContentType="application/vnd.ms-excel.sheet.macroEnabled.12"/></Types>')), {"word/embeddings/p.xlsm": sinteticos.xlsm([["a"]])})),
     ("a.docm", OUTRO_NOME), ("a.docx", SO_RELACAO), ("a.docx", SO_TIPO), ("a.xlsx", MACRO_4),
     ("a.docm", sinteticos.docm("a")), ("a.xlsm", sinteticos.xlsm([["a"]])), ("a.pptm", sinteticos.pptm("a")),
     ("a.docx", sinteticos.acrescentar_zip(sinteticos.docx("a"), {"word/vbaProject.bin": b"x"})),
     ("a.xlsx", sinteticos.acrescentar_zip(sinteticos.xlsx([["a"]]), {"xl/macrosheets/sheet1.xml": b"<x/>"})),
+]
+
+MACRO_SEM_REMOCAO = [
     ("a.odt", sinteticos.acrescentar_zip(sinteticos.odt("a"), {"Basic/Standard/Modulo.xml": b"<x/>"})),
     ("a.odt", sinteticos.acrescentar_zip(sinteticos.odt("a"), {"Scripts/python/x.py": b"x"})),
+    ("a.odt", sinteticos.acrescentar_zip(sinteticos.odt("a"), {"B%61sic/Standard/Modulo.xml": b"<x/>"})),
     ("a.doc", sinteticos.doc_antigo("a", pastas=("Macros",))),
     ("a.xls", sinteticos.ole2({"Workbook": _biff(_planilha(0))}, ("_VBA_PROJECT_CUR",))),
     ("a.xls", sinteticos.ole2({"Workbook": _biff(_planilha(1))})),            # macro do Excel 4.0, sem projeto VBA
@@ -167,9 +171,15 @@ COM_MACRO = [
 ]
 
 
-@pytest.mark.parametrize("nome, dados", COM_MACRO)
-def test_macro_e_reconhecida_em_todos_os_formatos(nome, dados):
+@pytest.mark.parametrize("nome, dados", COM_MACRO_OOXML)
+def test_macro_ooxml_e_reconhecida_para_remocao(nome, dados):
     assert office.validar(nome, dados).macro
+
+
+@pytest.mark.parametrize("nome, dados", MACRO_SEM_REMOCAO)
+def test_macro_sem_remocao_segura_e_recusada(nome, dados):
+    with pytest.raises(office.OfficeInvalido, match="remover com segurança"):
+        office.validar(nome, dados)
 
 
 @pytest.mark.parametrize("nome, dados", [
@@ -193,7 +203,6 @@ def test_macro_e_recusada_por_padrao_e_a_resposta_traz_a_declaracao(contas, esta
                                          "word.template.macroEnabledTemplate.main"), "Modelo com macro"),
     ("Cálculo.xlsm", sinteticos.xlsm([["Custas iniciais", 150]]), "Custas iniciais"),
     ("Sustentação.pptm", sinteticos.pptm("Tese da defesa"), "Tese da defesa"),
-    ("Contrato.doc", sinteticos.doc_antigo("Cláusula primeira", pastas=("Macros",)), "Cláusula primeira"),
 ], ids=lambda v: v if isinstance(v, str) and "." in v else "")
 def test_com_aceite_a_macro_nao_roda_e_o_conteudo_vira_pdf(contas, estado, nome, dados, esperado):
     ana = contas["ana"]
@@ -205,6 +214,14 @@ def test_com_aceite_a_macro_nao_roda_e_o_conteudo_vira_pdf(contas, estado, nome,
         a = c.execute("SELECT ator_id, detalhe FROM auditoria WHERE acao = 'risco.aceitar' AND objeto_id = %s", (r.json()["id"],)).fetchone()
     assert str(a["ator_id"]) == ana.id and a["detalhe"]["aceite"] == ACEITE and len(a["detalhe"]["origem_sha256"]) == 64
     assert nome.split(".")[0] not in str(a["detalhe"])
+
+
+@pytest.mark.parametrize("nome, dados", MACRO_SEM_REMOCAO)
+def test_aceite_nao_envia_macro_sem_remocao_ao_conversor(contas, estado, monkeypatch, nome, dados):
+    monkeypatch.setattr(estado.stirling, "chamar", lambda *a, **k: pytest.fail("macro não removida não pode ir ao conversor"))
+    r = _enviar(contas["ana"], nome, dados, aceite_riscos=ACEITE)
+    assert r.status_code == 422 and r.json()["erro"]["codigo"] == "formato_invalido"
+    assert "remover com segurança" in r.json()["erro"]["mensagem"]
 
 
 def test_o_projeto_vba_nao_vai_ao_conversor(contas, estado, monkeypatch):
