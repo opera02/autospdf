@@ -2,7 +2,7 @@
 // navegador), navegar pelas pastas, importar PDFs para "Meus arquivos" e desconectar. Fica oculta quando
 // o servidor não oferece a integração ou ela está desabilitada.
 
-import { api, app, avisar, botao, confirmarExplicito, el, estado, quando, tamanho, vazio } from "./base.js";
+import { api, app, avisar, botao, confirmarExplicito, el, esqueleto, estado, quando, tamanho, vazio } from "./base.js";
 import { icone } from "./icones.js";
 
 let caminho = "/";
@@ -84,7 +84,7 @@ async function desenharNavegador(conteudo, nc) {
     catch (e) { avisar(e.message, "erro"); }
   } });
   const destino = estado.pasta && estado.pasta !== "/" ? estado.pasta : "/";
-  const lista = el("div", { class: "lista-nextcloud", "aria-live": "polite" }, el("div", { class: "carregando" }, el("span", { class: "girando" }), el("span", { texto: "Carregando…" })));
+  const lista = el("div", { class: "lista-nextcloud", "aria-live": "polite" }, esqueleto());
   conteudo.replaceChildren(el("div", { class: "vista-nextcloud" },
     cabecalho("Nextcloud", el("span", { class: "sutil", texto: nc.usuario ? `Conectado como ${nc.usuario}` : "Conectado" }),
       botao("Atualizar", { icone: "atualizar", soIcone: true, classe: "fantasma", onclick: () => ir(caminho) }), desconectar),

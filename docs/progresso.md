@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-22 (revisão automática externa, seção 3.18).
+Última atualização: 2026-12-22 (revisão da interface, seção 3.19).
 
 ## 1. Revisões fixadas
 
@@ -28,6 +28,8 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 | — | Portabilidade em servidor Linux nativo (sem Docker Desktop) | **pendente** | Ver seção 4, item 1 |
 
 ## 3. Última verificação
+
+- **Revisão da interface** (seção 3.19), em 2026-12-22 11:22–11:34 UTC: suíte completa **1.506 passed, 0 failed, 16 skipped, 1 xfailed** e medição das telas sem problemas. A imagem do Docker ainda não foi recompilada com ela.
 
 - **Correções da revisão automática externa** (seção 3.18), em 2026-12-22 07:30–07:55 UTC: suíte completa **1.471 passed, 0 failed, 8 skipped, 1 xfailed**; no Docker, com a imagem final e a atualização a partir da versão anterior, `verificar_implantacao.py` **20/20**, `verificar_funcoes.py --registros` **79/79**, `verificar_isolamento.py --recriar` **13/13** e `verificar_carga.py` **8/8**. Relatórios e limites na seção 3.18.
 
@@ -160,6 +162,28 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado no Docker:** no SVG, o núcleo desenha as letras como traços. O texto aparece, mas a busca e a tarja por termo não o encontram até passar pelo OCR. Agora a tela avisa, e o verificador confere pelo OCR ([`verificacao-funcoes-20261220T184328Z.json`](../relatorios/testes/verificacao-funcoes-20261220T184328Z.json), antes do ajuste).
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
+
+### 3.19 Revisão da interface (2026-12-22)
+
+Pedido: revisar o front-end usando guias de design (impeccable, awesome-design-md e taste-skill) e as bibliotecas Material UI, daisyUI e Chakra UI como referência. ADR 75 e regras em [`design.md`](design.md). A tecnologia não mudou, e nada foi copiado das referências. A organização do Stirling e o azul do AutosPDF continuam.
+
+| Antes | Agora |
+|---|---|
+| 27 tamanhos de letra, vários abaixo de 12 px | 5 tamanhos, o menor de 12 px |
+| 92 ferramentas numa lista só, com 85 descrições cortadas | Favoritas, Recomendadas e grupos recolhíveis; a descrição aparece na busca e na ferramenta aberta |
+| "Não verificado" em todos os cartões e verde em toda situação normal | Só a exceção aparece; o normal é neutro |
+| Códigos internos na auditoria (ação, autor, canal, objeto) | Tudo em português, inclusive no filtro |
+| No celular, a tabela de Usuários mostrava 2 colunas | Cada linha vira um bloco com todas as colunas |
+| Alvos de 19 a 22 px | No mínimo 24 px, e maiores em tela de toque |
+| Texto "Carregando…" | Esqueleto no formato do que vem |
+| Três botões por conta em Usuários e caixa nativa do navegador | Menu "⋮" e confirmação da própria tela |
+
+- **Novo no servidor:** `PATCH /api/v1/eu/preferencias` aceita `favoritas` (até 24, só nomes do catálogo; 422 `favoritas_invalidas` no resto). Sem migração.
+- **Testes:** [`test_interface_visual.py`](../plataforma/testes/test_interface_visual.py) (novo) confere letras, cores, contraste nos dois temas, rótulos da auditoria e a lista de ferramentas; `test_favoritas_ficam_na_conta_e_so_aceitam_ferramentas_do_catalogo` cobre a gravação.
+- **Na tela** (contas e arquivos sintéticos): capturas [`49`](../relatorios/interface/49-ferramentas-e-selecao.jpg), [`50`](../relatorios/interface/50-ferramenta-e-gaveta-escuro.jpg), [`51`](../relatorios/interface/51-auditoria-em-portugues.jpg), [`52`](../relatorios/interface/52-ferramentas-no-celular.jpg) e [`53`](../relatorios/interface/53-usuarios-no-celular.jpg).
+- **Medido na tela**, com um medidor de contraste, tamanho de letra, alvo de clique e estouro horizontal: 25 telas em 1440, 768 e 390 px, nos temas claro e escuro, e o painel das 92 ferramentas em 1440 px (claro e escuro) e em 390 px (claro). Nenhum problema na versão final e nenhum erro no console.
+- **Suíte completa**: em 2026-12-22 11:22–11:34 UTC, no Windows 11 com Python 3.12.10, núcleo Stirling 3.6.2 em `127.0.0.1:8180` e `pdfcraft-cli 0.23.1`: **1.506 passed, 0 failed, 16 skipped, 1 xfailed**, em 2 partes paralelas (679 s) mais o fluxo principal sozinho (`pytest-20261222T112258Z-*` em [`relatorios/testes/`](../relatorios/testes/)). Pulados por estarem fora do ar: 5 do Keycloak, 5 do MinIO, 3 do token de teste e 1 do Nextcloud; mais 2 de ligação simbólica, que o Windows não deixa criar. O xfail é o mesmo de antes. Uma frase de ajuda em `paineis.js` mudou com a suíte em andamento; por isso os testes da interface e do código-fonte foram repetidos no fim (115 passed).
+- **Não repetido:** a conferência no Docker. A mudança fica na interface e em um campo de preferência; a imagem precisa ser recompilada para levar a tela nova. A medição não substitui o teste com leitor de tela nem o uso num celular físico.
 
 ### 3.18 Problemas apontados por uma revisão automática externa (2026-12-22)
 

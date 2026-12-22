@@ -2,7 +2,7 @@
 // importar para "Meus arquivos" e enviar cópias (com confirmação). Os tokens ficam no servidor; o navegador só guarda a
 // posição da navegação. Cada provedor só aparece quando o administrador o habilitou.
 
-import { api, app, avisar, botao, confirmarExplicito, dialogo, el, estado, quando, tamanho, vazio } from "./base.js";
+import { api, app, avisar, botao, confirmarExplicito, dialogo, el, esqueleto, estado, quando, tamanho, vazio } from "./base.js";
 import { icone } from "./icones.js";
 
 const ROTULO_CURTO = { google: "Google Drive", microsoft: "OneDrive" };
@@ -144,7 +144,7 @@ async function desenharNavegador(conteudo, p) {
   const nav = estadoNav(p.id);
   const redesenhar = () => desenharNavegador(conteudo, p);
   const destino = estado.pasta && estado.pasta !== "/" ? estado.pasta : "/";
-  const lista = el("div", { class: "lista-nextcloud", "aria-live": "polite" }, el("div", { class: "carregando" }, el("span", { class: "girando" }), el("span", { texto: "Carregando…" })));
+  const lista = el("div", { class: "lista-nextcloud", "aria-live": "polite" }, esqueleto());
   const topo = el("div", { class: "linha-unidade" });
   conteudo.replaceChildren(el("div", { class: "vista-nextcloud" },
     cabecalho(p.nome, el("span", { class: "sutil", texto: p.conta ? `Conectado como ${p.conta}` : "Conectado" }),
@@ -213,7 +213,7 @@ async function exportar(d, p) {
     cx.addEventListener("change", atualizarBotao);
     const desenhar = async () => {
       topo.replaceChildren();
-      lista.replaceChildren(el("div", { class: "carregando" }, el("span", { class: "girando" }), el("span", { texto: "Carregando…" })));
+      lista.replaceChildren(esqueleto());
       try {
         const unidades = await carregarUnidades(p, nav);
         topo.append(el("label", { class: "campo-linha" }, el("span", { class: "rotulo", texto: "Unidade" }), seletorUnidade(nav, unidades, desenhar)),

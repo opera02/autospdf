@@ -3,7 +3,7 @@
 // catálogo de operações e execução nos arquivos selecionados (1 arquivo = um trabalho; 2+ = lote).
 // Parâmetros sigilosos salvos voltam do servidor como "••••": nunca são exibidos nem reenviados assim.
 
-import { $, abrirMenu, api, app, avisar, botao, confirmarExplicito, el, estado, executarLote, executarOperacao, MAX_LOTE,
+import { $, abrirMenu, api, app, avisar, botao, confirmarExplicito, el, esqueleto, estado, executarLote, executarOperacao, MAX_LOTE,
   nomeDocumento, nomeOperacao, operacao, plural, resumoLote, SITUACAO, revelarFase } from "./base.js";
 import { icone, iconeOperacao } from "./icones.js";
 
@@ -96,7 +96,7 @@ app.atualizarSelecaoAutomacao = () => {
 async function preencherAutomacoes(lista) {
   if (!lista) return;
   if (!dados) {
-    lista.replaceChildren(el("p", { class: "ajuda", texto: "Carregando automações…" }));
+    lista.replaceChildren(esqueleto("linhas", 3));
     await carregarAutomacoes();
     if (!lista.isConnected) return;
   }

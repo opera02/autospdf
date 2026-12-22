@@ -172,7 +172,7 @@ function desenharTrilho() {
   const grupo = el("div", { class: "trilho-grupo" });
   for (const s of SECOES) if (!s.admin || estado.eu.papel === "admin") grupo.append(itemTrilho(s));
   const escuro = app.temaAtual() === "dark";
-  const tema = el("button", { type: "button", class: "trilho-item", "aria-pressed": escuro ? "true" : "false",
+  const tema = el("button", { type: "button", class: "trilho-item so-no-computador", "aria-pressed": escuro ? "true" : "false",
     title: escuro ? "Usar tema claro" : "Usar tema escuro", "aria-label": "Tema escuro", onclick: () => app.definirTema(escuro ? "light" : "dark") },
   el("span", { class: "trilho-icone" }, icone(escuro ? "sol" : "lua", 20)), el("span", { class: "trilho-rotulo", texto: "Tema", "aria-hidden": "true" }));
   const iniciais = (estado.eu.nome || "?").split(/\s+/).filter((x) => /\p{L}/u.test(x[0] || "")).slice(0, 2).map((x) => x[0].toUpperCase()).join("") || "?";

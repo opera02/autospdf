@@ -5,6 +5,9 @@ import { $, api, app, avisar, baixarComo, baixarResultado, botao, comAceiteDeRis
 import { icone, iconeOperacao } from "./icones.js";
 
 const ORDEM_GRUPOS = ["Organizar", "Layout da página", "Editar", "Formulários", "Anexos", "Segurança", "Revisão", "Assinatura", "Otimizar", "Converter", "Automação", "Avançado"];
+// Atalhos do topo da lista, como as recomendadas do Stirling. O que a pessoa favoritar sai daqui e vai para "Favoritas".
+const RECOMENDADAS = ["unir", "dividir", "organizar_paginas", "comprimir", "ocr", "pdf_para_word", "tarjar_texto", "assinar_certificado"];
+const CHAVE_GRUPOS = "autospdf.grupos";
 // Ferramenta "Automatizar" (como o Automate do Stirling): não é uma operação do catálogo; a execução usa executar_automacao.
 export const ID_AUTOMATIZAR = "automatizar";
 const AUTOMATIZAR = { id: ID_AUTOMATIZAR, nome: "Automatizar", grupo: "Automação",
@@ -33,9 +36,38 @@ const CAMPO_DO_ERRO = { senha_certificado_incorreta: "senha_certificado", certif
 const naWeb = (op) => !Array.isArray(op.canais) || op.canais.includes("web");
 
 let busca = "";
+let gruposAbertos = lerGruposAbertos(); // nomes dos grupos abertos neste navegador; começam recolhidos
 let execucao = null;   // { opId, fase, trabalho, erro, confirmacao, sinal, params }
 let leitores = [];     // [{ nome, ler }] do formulário aberto
 let marcadores = { doc: null, itens: [], carregado: false, origem: "" };
+
+// ------------------------------------------------------------------ favoritas e grupos
+function lerGruposAbertos() {
+  try { const g = JSON.parse(localStorage.getItem(CHAVE_GRUPOS)); return new Set(Array.isArray(g) ? g : []); }
+  catch { return new Set(); }
+}
+function guardarGruposAbertos() {
+  try { localStorage.setItem(CHAVE_GRUPOS, JSON.stringify([...gruposAbertos])); } catch { /* modo privado */ }
+}
+
+/** Ferramentas que a pessoa vê na lista (fora as internas e as de outros canais). */
+const naLista = () => (estado.operacoes.length ? [...estado.operacoes, AUTOMATIZAR].filter((op) => naWeb(op) && !OCULTAS_NA_LISTA.has(op.id)) : []);
+const favoritas = () => ((estado.eu && estado.eu.preferencias && estado.eu.preferencias.favoritas) || []);
+
+/** Estrela que põe ou tira a ferramenta das favoritas da conta. `aoMudar` redesenha quem a mostra. */
+function botaoFavorita(op, aoMudar) {
+  const marcada = favoritas().includes(op.id);
+  return botao(`Favoritar ${op.nome}`, { icone: "estrela", soIcone: true, classe: "fantasma pequeno favoritar", "aria-pressed": marcada ? "true" : "false",
+    titulo: marcada ? "Tirar das favoritas" : "Pôr nas favoritas", onclick: async () => {
+      const antes = favoritas();
+      const existentes = new Set(naLista().map((x) => x.id)); // uma ferramenta que saiu do catálogo não volta para o servidor
+      const depois = marcada ? antes.filter((x) => x !== op.id) : [...antes, op.id];
+      const gravar = (lista) => { estado.eu.preferencias = { ...estado.eu.preferencias, favoritas: lista }; aoMudar(); };
+      gravar(depois);
+      try { await api("PATCH", "/api/v1/eu/preferencias", { favoritas: depois.filter((x) => existentes.has(x)) }); }
+      catch (e) { gravar(antes); avisar(e.message, "erro"); }
+    } });
+}
 
 // ------------------------------------------------------------------ painel
 app.painelFerramentas = (painel) => {
@@ -59,7 +91,7 @@ function desenharLista(painel) {
   entrada.addEventListener("input", () => { busca = entrada.value; preencherLista(lista); });
   entrada.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter") {
-      const primeiro = lista.querySelector(".item-ferramenta:not([aria-disabled=true])");
+      const primeiro = busca.trim() && lista.querySelector(".item-ferramenta:not([aria-disabled=true])");
       if (primeiro) { ev.preventDefault(); primeiro.click(); }
     } else if (ev.key === "ArrowDown") {
       const primeiro = lista.querySelector(".item-ferramenta"); if (primeiro) { ev.preventDefault(); primeiro.focus(); }
@@ -67,7 +99,7 @@ function desenharLista(painel) {
   });
   lista.addEventListener("keydown", (ev) => {
     if (!["ArrowDown", "ArrowUp"].includes(ev.key)) return;
-    const itens = [...lista.querySelectorAll(".item-ferramenta")];
+    const itens = [...lista.querySelectorAll(".item-ferramenta, .grupo-cabeca")].filter((x) => x.offsetParent); // sem os grupos fechados
     const i = itens.indexOf(document.activeElement);
     if (i < 0) return;
     ev.preventDefault();
@@ -83,9 +115,10 @@ function desenharLista(painel) {
 function preencherLista(lista) {
   lista.replaceChildren();
   const grupos = new Map();
-  const todas = estado.operacoes.length ? [...estado.operacoes, AUTOMATIZAR] : [];
+  const todas = naLista();
+  const procurando = !!busca.trim();
   for (const op of todas) {
-    if (!naWeb(op) || OCULTAS_NA_LISTA.has(op.id) || !correspondem(op, busca)) continue;
+    if (!correspondem(op, busca.trim())) continue;
     if (!grupos.has(op.grupo)) grupos.set(op.grupo, []);
     grupos.get(op.grupo).push(op);
   }
@@ -94,15 +127,57 @@ function preencherLista(lista) {
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b, "pt-BR");
   });
   if (!nomes.length) { lista.append(vazio(estado.operacoes.length ? "Nenhuma ferramenta encontrada." : "O catálogo de operações não pôde ser carregado.", "busca")); return; }
+  const linhas = (id, ops, detalhada) => el("ul", { class: "grupo-ferramentas", id: "lista-" + id, "aria-labelledby": id }, ops.map((op) => linhaFerramenta(op, id, detalhada)));
+  const idGrupo = (g) => "grupo-" + g.normalize("NFD").replace(/[^\w]/g, "");
+  if (procurando) {
+    for (const g of nomes) lista.append(el("h3", { class: "secao-painel", id: idGrupo(g), texto: g }), linhas(idGrupo(g), grupos.get(g), true));
+    return;
+  }
+  // Sem busca: primeiro os atalhos, depois todas as ferramentas em grupos recolhíveis.
+  const porId = new Map(todas.map((op) => [op.id, op]));
+  const minhas = favoritas().filter((id) => porId.has(id));
+  const sugeridas = RECOMENDADAS.filter((id) => porId.has(id) && !minhas.includes(id));
+  for (const [id, titulo, ids] of [["atalhos-favoritas", "Favoritas", minhas], ["atalhos-recomendadas", "Recomendadas", sugeridas]])
+    if (ids.length) lista.append(el("h3", { class: "secao-painel", id, texto: titulo }), linhas(id, ids.map((x) => porId.get(x))));
+  const tudoAberto = nomes.every((g) => gruposAbertos.has(g));
+  lista.append(el("div", { class: "secao-painel-linha" }, el("h3", { class: "secao-painel", texto: "Todas as ferramentas" }),
+    botao(tudoAberto ? "Fechar todos" : "Abrir todos", { classe: "fantasma mini", id: "abrir-grupos", onclick: () => {
+      gruposAbertos = new Set(tudoAberto ? [] : nomes);
+      guardarGruposAbertos(); preencherLista(lista);
+      $("#abrir-grupos").focus();
+    } })));
   for (const g of nomes) {
-    const id = "grupo-" + g.normalize("NFD").replace(/[^\w]/g, "");
-    const ul = el("ul", { class: "grupo-ferramentas", "aria-labelledby": id });
-    for (const op of grupos.get(g)) ul.append(el("li", {}, itemFerramenta(op)));
-    lista.append(el("h3", { class: "secao-painel", id, texto: g }), ul);
+    const id = idGrupo(g);
+    const ul = linhas(id, grupos.get(g));
+    ul.hidden = !gruposAbertos.has(g);
+    const cabeca = el("button", { type: "button", class: "grupo-cabeca", id, "aria-expanded": String(!ul.hidden), "aria-controls": ul.id, onclick: () => {
+      ul.hidden = !ul.hidden;
+      cabeca.setAttribute("aria-expanded", String(!ul.hidden));
+      if (ul.hidden) gruposAbertos.delete(g); else gruposAbertos.add(g);
+      guardarGruposAbertos();
+      $("#abrir-grupos span").textContent = nomes.every((x) => gruposAbertos.has(x)) ? "Fechar todos" : "Abrir todos";
+    } }, icone("direita", 14), el("span", { texto: g }), el("span", { class: "nav-contagem", texto: String(grupos.get(g).length) }));
+    lista.append(el("h4", { class: "titulo-grupo" }, cabeca), ul);
   }
 }
 
-function itemFerramenta(op) {
+/** Linha da lista: a ferramenta e, ao lado (nunca dentro do botão), a estrela. */
+function linhaFerramenta(op, lugar, detalhada) {
+  const li = el("li", { class: "linha-ferramenta", dados: { op: op.id, lugar } }, itemFerramenta(op, detalhada));
+  li.append(botaoFavorita(op, () => {
+    const lista = $("#lista-ferramentas");
+    if (!lista) return; // já abriu outra tela
+    const rolagem = lista.scrollTop, tinhaFoco = lista.contains(document.activeElement);
+    preencherLista(lista);
+    lista.scrollTop = rolagem;
+    if (!tinhaFoco) return;
+    const alvo = lista.querySelector(`[data-op="${op.id}"][data-lugar="${lugar}"] .favoritar`) || lista.querySelector(`[data-op="${op.id}"] .favoritar`);
+    (alvo && alvo.offsetParent ? alvo : $("#busca-ferramentas")).focus({ preventScroll: true });
+  }));
+  return li;
+}
+
+function itemFerramenta(op, detalhada) {
   const indisponivel = op.disponivel === false;
   const b = el("button", { type: "button", class: "item-ferramenta", "aria-disabled": indisponivel ? "true" : null,
     title: indisponivel ? "Indisponível neste servidor (componente desativado)." : op.descricao,
@@ -112,7 +187,7 @@ function itemFerramenta(op) {
     } });
   b.append(el("span", { class: "icone-ferramenta" }, icone(iconeOperacao(op.id), 18)),
     el("span", { class: "texto-ferramenta" }, el("span", { class: "nome-ferramenta", texto: op.nome }),
-      el("span", { class: "descricao-ferramenta", texto: indisponivel ? "Indisponível neste servidor" : op.descricao })));
+      detalhada || indisponivel ? el("span", { class: "descricao-ferramenta", texto: indisponivel ? "Indisponível neste servidor" : op.descricao }) : null));
   return b;
 }
 
@@ -174,6 +249,13 @@ function desenharOpcoes(painel, op) {
     botao("Voltar às ferramentas", { icone: "voltar", soIcone: true, classe: "fantasma", id: "voltar-ferramentas", onclick: fecharFerramenta }),
     el("span", { class: "icone-ferramenta" }, icone(iconeOperacao(op.id), 18)),
     el("h2", { class: "painel-titulo", texto: op.nome }));
+  const estrela = (focar) => {
+    const nova = botaoFavorita(op, () => estrela(true));
+    const velha = cab.querySelector(".favoritar");
+    if (velha) velha.replaceWith(nova); else cab.append(nova);
+    if (focar) nova.focus();
+  };
+  estrela(false);
   const corpo = el("div", { class: "painel-rolagem" });
   corpo.append(el("p", { class: "descricao-op", texto: op.descricao }));
   if (op.observacao) corpo.append(el("p", { class: "ajuda", texto: op.observacao }));

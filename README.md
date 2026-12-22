@@ -5,7 +5,7 @@ português do Brasil. Os documentos não saem da sua rede, a menos que você lig
 
 [![Licença: AGPL-3.0](https://img.shields.io/badge/licen%C3%A7a-AGPL--3.0-blue)](LICENSE)
 
-![Tela principal do AutosPDF, com a lista de ferramentas à esquerda e os arquivos à direita](relatorios/interface/10-bancada-estilo-stirling.jpg)
+![Tela principal do AutosPDF, com a lista de ferramentas à esquerda e os arquivos à direita](relatorios/interface/49-ferramentas-e-selecao.jpg)
 
 O AutosPDF junta a parte de código aberto do [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF) (MIT), que faz as
 operações de PDF, e o [PdfCraft](https://github.com/storytold/pdfcraft) (MIT/Apache-2.0), que verifica tarjas e trata texto. Em
@@ -110,7 +110,7 @@ flowchart LR
 | `nucleo/` | Imagem do núcleo Stirling-PDF, compilada só da parte MIT |
 | `implantacao/`, `compose*.yaml` | Proxy, observabilidade e variações da instalação |
 | `scripts/` | Instalação, verificação e desenvolvimento |
-| `docs/` | [Arquitetura e decisões](docs/arquitetura.md), [análise técnica](docs/analise.md), [andamento](docs/progresso.md) |
+| `docs/` | [Arquitetura e decisões](docs/arquitetura.md), [análise técnica](docs/analise.md), [sistema visual](docs/design.md), [andamento](docs/progresso.md) |
 | `relatorios/` | Resultados dos testes, capturas de tela e SBOM |
 
 ## Contribuir

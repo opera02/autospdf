@@ -161,3 +161,21 @@ def test_metricas_prometheus_so_para_administracao(app, admin, contas, pdfs, exe
     assert "Cliente Secreto" not in texto and "ana@" not in texto  # sem nomes de arquivos nem pessoas
     for linha in texto.splitlines():  # formato de exposição válido: comentário ou "nome{rótulos} valor"
         assert linha.startswith("#") or len(linha.rsplit(" ", 1)) == 2 and float(linha.rsplit(" ", 1)[1]) >= 0, linha
+
+
+def test_favoritas_ficam_na_conta_e_so_aceitam_ferramentas_do_catalogo(contas):
+    ana, bruno = contas["ana"], contas["bruno"]
+    rota = "/api/v1/eu/preferencias"
+    r = ana.patch(rota, json={"favoritas": ["unir", "comprimir", "unir"]})
+    assert r.status_code == 200 and r.json()["preferencias"]["favoritas"] == ["unir", "comprimir"]  # sem repetir, na ordem dada
+    assert ana.get("/api/v1/eu").json()["preferencias"]["favoritas"] == ["unir", "comprimir"]
+    assert "favoritas" not in bruno.get("/api/v1/eu").json()["preferencias"]  # é de cada pessoa
+
+    for ruim in ("unir", {"unir": 1}, ["nao_existe"], [["unir"]], [1], ["unir"] * 200):
+        assert ana.patch(rota, json={"favoritas": ruim}).status_code == 422, ruim
+    assert ana.get("/api/v1/eu").json()["preferencias"]["favoritas"] == ["unir", "comprimir"]  # a recusa não apaga as anteriores
+
+    assert ana.patch(rota, json={"tema": "dark"}).status_code == 200
+    guardadas = ana.get("/api/v1/eu").json()["preferencias"]
+    assert guardadas["tema"] == "dark" and guardadas["favoritas"] == ["unir", "comprimir"]
+    assert ana.patch(rota, json={"favoritas": []}).json()["preferencias"]["favoritas"] == []

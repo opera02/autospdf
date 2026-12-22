@@ -150,6 +150,15 @@ export function seloAssinado() {
   return s;
 }
 
+// ------------------------------------------------------------------ carregando
+/** Espaço reservado com o formato do que vem ("cartoes" ou "linhas"). Só aparece se a resposta demorar (estilo.css). */
+export function esqueleto(tipo = "linhas", quantos = tipo === "cartoes" ? 8 : 5) {
+  const traco = () => el("span", { class: "esqueleto-traco" });
+  const itens = Array.from({ length: quantos }, () => (tipo === "cartoes" ? el("div", { class: "esqueleto-cartao" }, traco(), traco(), traco()) : traco()));
+  return el("div", { class: "esqueleto", "aria-busy": "true" }, el("span", { class: "sr-only", texto: "Carregando…" }),
+    el("div", { class: "esqueleto-" + tipo, "aria-hidden": "true" }, itens));
+}
+
 // ------------------------------------------------------------------ avisos (toasts)
 export function avisar(texto, tipo = "info", { duracao = 6000 } = {}) {
   const area = $("#avisos");

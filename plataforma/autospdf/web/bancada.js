@@ -1,7 +1,7 @@
 // Bancada (workbench): barra com troca de vistas, grade de arquivos, envio por arrastar e soltar,
 // seleção ordenada e o painel "Biblioteca" (pastas, donos, fontes).
 
-import { $, abrirMenu, acompanharTrabalho, api, app, avisar, baixarComo, botao, comAceiteDeRiscos, dialogo, el, estado, imagemPreguicosa, MAX_LOTE, plural, quando, seloAssinado, seloVerificacao, SITUACAO, tamanho, vazio } from "./base.js";
+import { $, abrirMenu, acompanharTrabalho, api, app, avisar, baixarComo, botao, comAceiteDeRiscos, dialogo, el, esqueleto, estado, imagemPreguicosa, MAX_LOTE, plural, quando, seloAssinado, seloVerificacao, SITUACAO, tamanho, vazio } from "./base.js";
 import { icone } from "./icones.js";
 import { rotuloNuvem } from "./nuvens.js";
 
@@ -254,8 +254,9 @@ app.desenharBarra = (barra) => {
   barra.replaceChildren();
   const vistas = el("div", { class: "vistas", role: "tablist", "aria-label": "Vista da bancada" });
   const lista = [...VISTAS];
-  if (estado.secao === "arquivos" && estado.nextcloud && estado.nextcloud.habilitado) lista.push({ id: "nextcloud", rotulo: "Nextcloud", icone: "nuvem" });
-  if (estado.secao === "arquivos") for (const n of estado.nuvens || []) lista.push({ id: "nuvem-" + n.id, rotulo: rotuloNuvem(n.id), icone: "nuvem" });
+  // Nextcloud, Google Drive e Microsoft se escolhem em "Fontes", no painel; aqui só aparece a que está aberta.
+  if (estado.vista === "nextcloud") lista.push({ id: "nextcloud", rotulo: "Nextcloud", icone: "nuvem" });
+  if (String(estado.vista).startsWith("nuvem-")) lista.push({ id: estado.vista, rotulo: rotuloNuvem(estado.vista.slice(6)), icone: "nuvem" });
   for (const v of lista) {
     const ativo = estado.vista === v.id;
     const b = el("button", { type: "button", role: "tab", class: "vista-botao" + (ativo ? " ativo" : ""), "aria-selected": ativo ? "true" : "false", title: v.rotulo,
@@ -273,11 +274,7 @@ app.desenharBarra = (barra) => {
     meio.append(el("div", { class: "campo-busca" }, icone("busca", 16), busca));
   }
   const fim = el("div", { class: "barra-fim" });
-  fim.append(el("span", { class: "contador-selecao", id: "contador-selecao", "aria-live": "polite" }));
-  if (estado.vista === "arquivos") {
-    fim.append(botao("Selecionar todos os arquivos da lista", { icone: "selecionar-todos", soIcone: true, classe: "fantasma", onclick: app.selecionarTodos }),
-      botao("Limpar seleção", { icone: "limpar-selecao", soIcone: true, classe: "fantasma", onclick: app.limparSelecao }));
-  }
+  if (estado.vista !== "arquivos") fim.append(contadorSelecao()); // na lista de arquivos ele fica junto do título (desenharGrade)
   if (estado.escopo !== "compartilhados") {
     if (estado.eu && estado.eu.recursos && estado.eu.recursos.pagina_web) fim.append(botao("Página da web em PDF", { icone: "link", soIcone: true, classe: "fantasma", onclick: paginaDaWeb }));
     fim.append(botao("Enviar do celular", { icone: "celular", soIcone: true, classe: "fantasma", onclick: () => app.enviarDoCelular() }),
@@ -302,9 +299,13 @@ function ajustarBarra(barra) {
   }
 }
 
+const contadorSelecao = () => el("span", { class: "contador-selecao", id: "contador-selecao", "aria-live": "polite" });
+
 function atualizarContadorBarra() {
   const c = $("#contador-selecao");
   if (c) c.textContent = selecionandoTodos ? "Selecionando…" : estado.selecao.length ? plural(estado.selecao.length, "selecionado", "selecionados") : "";
+  const limpar = $("#limpar-selecao");
+  if (limpar) limpar.hidden = !estado.selecao.length;
 }
 
 // ------------------------------------------------------------------ vistas
@@ -325,7 +326,10 @@ function desenharGrade(conteudo) {
   let titulo = TITULO_ESCOPO[estado.escopo];
   if (estado.escopo === "meus" && estado.pasta) titulo += " · " + estado.pasta;
   if (estado.escopo === "compartilhados" && estado.dono) titulo += " · de " + estado.dono.nome;
-  conteudo.append(el("div", { class: "cabecalho-vista" }, el("h1", { texto: titulo }), el("span", { class: "sutil", id: "conta-arquivos", role: "status" })));
+  const acoes = el("div", { class: "acoes-grade" }, contadorSelecao(),
+    botao("Limpar seleção", { icone: "limpar-selecao", classe: "fantasma pequeno", id: "limpar-selecao", onclick: () => { app.limparSelecao(); const t = $("#selecionar-todos"); if (t) t.focus(); } }));
+  conteudo.append(el("div", { class: "cabecalho-vista" }, el("h1", { texto: titulo }), el("span", { class: "sutil", id: "conta-arquivos", role: "status" }), acoes));
+  atualizarContadorBarra();
   const chave = chaveAtual();
   if (chave !== estado.listaDe) { // a lista em memória é de outra seção, pasta, dono ou busca
     if (erroLista && erroLista.consulta === chave) {
@@ -334,7 +338,7 @@ function desenharGrade(conteudo) {
       return;
     }
     esvaziarLista();
-    conteudo.append(el("div", { class: "carregando" }, el("span", { class: "girando", "aria-hidden": "true" }), el("span", { texto: "Carregando…" })));
+    conteudo.append(esqueleto("cartoes"));
     if (carregandoDe !== chave) trocarLista();
     return;
   }
@@ -347,6 +351,7 @@ function desenharGrade(conteudo) {
     else conteudo.append(areaSoltar(false));
     return;
   }
+  acoes.append(botao("Selecionar todos", { icone: "selecionar-todos", classe: "fantasma pequeno", id: "selecionar-todos", titulo: "Selecionar todos os arquivos da lista", onclick: app.selecionarTodos }));
   const grade = el("div", { class: "grade-arquivos", id: "grade-arquivos", role: "list", "aria-label": titulo });
   if (estado.escopo !== "compartilhados") grade.append(cartaoAdicionar());
   for (const a of estado.arquivos) grade.append(cartaoArquivo(a));
@@ -411,6 +416,12 @@ function cartaoAdicionar() {
   return c;
 }
 
+/** Só o que muda uma decisão: assinatura e resultado da verificação. "Não verificada" é o normal e fica nos detalhes. */
+function selosDoCartao(v) {
+  const verificada = v.verificacao && v.verificacao.estado !== "nao_verificada";
+  return el("div", { class: "cartao-selos" }, verificada ? seloVerificacao(v.verificacao, true) : null, v.assinado ? seloAssinado() : null);
+}
+
 function cartaoArquivo(a) {
   const v = a.versao_atual;
   const pos = app.posicaoSelecao(a.id);
@@ -437,7 +448,7 @@ function cartaoArquivo(a) {
     el("div", { class: "cartao-texto" },
       el("button", { type: "button", class: "cartao-nome", title: a.nome, onclick: () => app.abrirDetalhes(a.id) }, el("span", { texto: a.nome })),
       el("span", { class: "cartao-meta", texto: meta, title: `Criado em ${quando(a.criado_em)}` })),
-    el("div", { class: "cartao-selos" }, seloVerificacao(v.verificacao, true), v.assinado ? seloAssinado() : null));
+    selosDoCartao(v));
   return c;
 }
 

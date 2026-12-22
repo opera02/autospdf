@@ -67,6 +67,19 @@ class ErroApi(Exception):
         self.status, self.codigo, self.mensagem, self.extra = status, codigo, mensagem, extra or {}
 
 
+MAX_FAVORITAS = 24
+
+
+def _favoritas(pedidas: Any) -> list[str]:
+    """Ferramentas favoritas da conta: ids do catálogo da interface, na ordem escolhida e sem repetir. "automatizar" é da tela."""
+    validas = {o.id for o in catalogo.OPERACOES.values() if "web" in o.canais} | {"automatizar"}
+    if not isinstance(pedidas, list) or len(pedidas) > MAX_FAVORITAS:
+        raise ErroApi(422, "favoritas_invalidas", f"Envie uma lista com até {MAX_FAVORITAS} ferramentas favoritas.")
+    if not all(isinstance(x, str) and x in validas for x in pedidas):
+        raise ErroApi(422, "favoritas_invalidas", "Há uma ferramenta que não existe neste servidor entre as favoritas.")
+    return list(dict.fromkeys(pedidas))
+
+
 def _erro(status: int, codigo: str, mensagem: str, **extra) -> JSONResponse:
     return JSONResponse({"erro": {"codigo": codigo, "mensagem": mensagem, **extra}}, status_code=status)
 
@@ -1161,6 +1174,8 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     def preferencias(dados: dict[str, Any], p: Principal = Depends(so_sessao)):
         permitidas = {"tema", "visualizacao", "ordenacao"}
         limpas = {k: v for k, v in dados.items() if k in permitidas and isinstance(v, (str, int, bool)) and len(str(v)) <= 50}
+        if "favoritas" in dados:
+            limpas["favoritas"] = _favoritas(dados["favoritas"])
         with E().banco.conexao() as c:
             c.execute("UPDATE usuarios SET preferencias = preferencias || %s::jsonb, atualizado_em = now() WHERE id = %s",
                       (json.dumps(limpas), p.usuario_id))

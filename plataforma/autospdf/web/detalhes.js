@@ -1,17 +1,18 @@
 // Gaveta de detalhes do arquivo (lado direito): resumo, verificação de tarjas, versões, metadados,
 // compartilhamento e ações (baixar, nova versão, Nextcloud, excluir com confirmação explícita).
 
-import { $, api, app, avisar, baixarComo, botao, confirmarExplicito, copiar, dialogo, el, estado, executarOperacao, imagemPreguicosa, plural, quando, seloAssinado, seloVerificacao, tamanho } from "./base.js";
+import { $, api, app, avisar, baixarComo, botao, confirmarExplicito, copiar, dialogo, el, esqueleto, estado, executarOperacao, imagemPreguicosa, plural, quando, seloAssinado, seloVerificacao, tamanho } from "./base.js";
 import { icone } from "./icones.js";
 
 let atual = null; // resposta de GET /arquivos/{id}
 
 app.abrirDetalhes = async (docId) => {
   const g = $("#gaveta");
+  const mesma = estado.gaveta === docId && !g.hidden; // ao recarregar, o que está na tela fica até a resposta chegar
   estado.gaveta = docId;
   g.hidden = false;
   $("#app").classList.add("com-gaveta");
-  g.replaceChildren(el("div", { class: "carregando" }, el("span", { class: "girando" }), el("span", { texto: "Carregando detalhes…" })));
+  if (!mesma) g.replaceChildren(cabecalho("Detalhes"), el("div", { class: "gaveta-rolagem" }, esqueleto("linhas", 8)));
   app.atualizarCartoes && app.atualizarCartoes();
   try { [atual] = await Promise.all([api("GET", "/api/v1/arquivos/" + docId), app.garantirArquivos([docId]).catch(() => {})]); }
   catch (e) { g.replaceChildren(cabecalho("Detalhes"), el("p", { class: "erro gaveta-erro", texto: e.message })); return; }
@@ -63,7 +64,9 @@ function desenhar() {
   linha("Dono", d.sou_dono ? "Você" : (lista && lista.dono) || "Outra pessoa");
   if (!d.sou_dono && d.meu_papel) linha("Seu acesso", `${PAPEL[d.meu_papel] || d.meu_papel}: ${AJUDA_PAPEL[d.meu_papel] || ""}`);
   linha("Criado em", quando(d.criado_em));
-  const selos = el("div", { class: "linha-selos" }, seloVerificacao(v.verificacao), v.assinado ? seloAssinado() : null);
+  // "Não verificada" já aparece na seção logo abaixo, com o botão de verificar.
+  const verificada = v.verificacao && v.verificacao.estado !== "nao_verificada";
+  const selos = el("div", { class: "linha-selos" }, verificada ? seloVerificacao(v.verificacao) : null, v.assinado ? seloAssinado() : null);
   const acoes = el("div", { class: "linha-botoes" },
     botao("Visualizar", { icone: "olho", classe: "secundario pequeno", onclick: () => {
       estado.ativo = d.id; estado.versaoVisualizada = null; estado.vista = "visualizador";
@@ -94,7 +97,7 @@ function desenhar() {
   // Versões
   rolagem.append(secao(`Versões (${d.versoes.length})`, conteudoVersoes(d), { aberta: d.versoes.length > 1 }));
   // Metadados
-  const meta = el("div", { class: "metadados" }, el("p", { class: "ajuda", texto: "Carregando…" }));
+  const meta = el("div", { class: "metadados" }, esqueleto("linhas", 3));
   const secMeta = secao("Metadados do PDF", meta, { aberta: false });
   rolagem.append(secMeta);
   carregarMetadados(v, meta, secMeta);
@@ -105,7 +108,7 @@ function desenhar() {
   rolagem.append(secAnexos);
   app.montarAnexos(v, areaAnexos, secAnexos);
   // Pedidos de assinatura (SIG-04)
-  const areaPedidos = el("div", { class: "pedidos-arquivo" }, el("p", { class: "ajuda", texto: "Carregando…" }));
+  const areaPedidos = el("div", { class: "pedidos-arquivo" }, esqueleto("linhas", 2));
   rolagem.append(secao("Pedidos de assinatura", areaPedidos, { aberta: false, id: "secao-pedidos" }));
   app.montarPedidos(d, areaPedidos);
   // Compartilhamento

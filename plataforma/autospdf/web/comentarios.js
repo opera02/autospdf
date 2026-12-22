@@ -2,7 +2,7 @@
 // Quem tem acesso ao arquivo lê os comentários; dono, editor e comentarista também comentam (DOC-09). O servidor decide o que
 // cada pessoa pode resolver ou excluir.
 
-import { $, api, app, avisar, botao, confirmarExplicito, el, plural, quando } from "./base.js";
+import { $, api, app, avisar, botao, confirmarExplicito, el, esqueleto, plural, quando } from "./base.js";
 import { icone } from "./icones.js";
 
 const MAX_TEXTO = 4000;
@@ -12,7 +12,7 @@ let podeResponder = true;
 
 /** Preenche `alvo` com os comentários de `d` (resposta de GET /arquivos/{id}); `aoContar(n)` recebe os que estão em aberto. */
 app.montarComentarios = async (d, alvo, aoContar = () => {}) => {
-  alvo.replaceChildren(el("p", { class: "ajuda", texto: "Carregando…" }));
+  alvo.replaceChildren(esqueleto("linhas", 2));
   let itens;
   try { itens = (await api("GET", `/api/v1/arquivos/${d.id}/comentarios`)).comentarios; }
   catch (e) { alvo.replaceChildren(el("p", { class: "erro", texto: e.message })); return; }

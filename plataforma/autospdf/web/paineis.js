@@ -1,7 +1,7 @@
 // Seções de página inteira: Atividade (trabalhos e histórico), Conta (perfil, senha, chaves de API,
 // aparência, sobre) e Administração (usuários, equipes, auditoria, configurações).
 
-import { api, app, avisar, baixarComo, baixarResultado, botao, resultadoDisponivel, confirmarExplicito, copiar, el, estado, nomeOperacao, plural, quando, resumoLote, resumoTrabalho as resumoResultado, ROTULO_VERIF, SITUACAO, tamanho, vazio } from "./base.js";
+import { api, app, avisar, baixarComo, baixarResultado, botao, resultadoDisponivel, confirmarExplicito, copiar, el, esqueleto, abrirMenu, estado, nomeOperacao, plural, quando, resumoLote, resumoTrabalho as resumoResultado, ROTULO_VERIF, SITUACAO, tamanho, vazio } from "./base.js";
 import { icone } from "./icones.js";
 
 const subpagina = { atividade: "trabalhos", conta: "perfil", admin: "usuarios" };
@@ -31,11 +31,15 @@ function pagina(conteudo, ...partes) {
 const cartao = (titulo, ...filhos) => el("section", { class: "cartao-config" }, titulo ? el("h2", { texto: titulo }) : null, ...filhos);
 
 function tabela(colunas, linhas, { legenda, numericas = [] } = {}) {
-  const t = el("table", { class: "tabela" });
+  const t = el("table", { class: "tabela empilhavel", role: "table" }); // papéis explícitos: no celular as linhas viram blocos (estilo.css)
   if (legenda) t.append(el("caption", { class: "sr-only", texto: legenda }));
-  t.append(el("thead", {}, el("tr", {}, ...colunas.map((c, i) => el("th", { scope: "col", texto: c, class: numericas.includes(i) ? "numero" : null })))));
-  const tb = el("tbody");
-  for (const l of linhas) tb.append(l);
+  t.append(el("thead", { role: "rowgroup" }, el("tr", { role: "row" }, ...colunas.map((c, i) => el("th", { scope: "col", role: "columnheader", texto: c, class: numericas.includes(i) ? "numero" : null })))));
+  const tb = el("tbody", { role: "rowgroup" });
+  for (const l of linhas) {
+    l.setAttribute("role", "row");
+    [...l.children].forEach((c, i) => { c.setAttribute("role", "cell"); c.dataset.rotulo = colunas[i] || ""; });
+    tb.append(l);
+  }
   t.append(tb);
   return el("div", { class: "tabela-rolagem" }, t);
 }
@@ -144,7 +148,7 @@ const ROTULO_ACAO = {
   "documento.listar": "Listagem de arquivos", "versao.baixar": "Download", "versao.miniatura": "Miniatura", "versao.verificacoes": "Consulta de verificações",
   "trabalho.criar": "Operação solicitada", "trabalho.cancelar": "Operação cancelada", "trabalho.concluir": "Operação concluída",
   "compartilhamento.criar": "Compartilhamento criado", "compartilhamento.revogar": "Compartilhamento revogado", "compartilhamento.listar": "Consulta de compartilhamentos",
-  "link.baixar": "Download por link externo", "chave_api.criar": "Chave de API criada", "chave_api.revogar": "Chave de API revogada",
+  "link.baixar": "Download por link externo", "chave_api.criar": "Chave de API criada", "chave_api.revogar": "Chave de API revogada", "chave_api.metricas": "Chave de métricas usada fora do permitido",
   "usuario.criar": "Usuário criado", "usuario.criar_admin_inicial": "Administrador inicial criado", "usuario.alterar": "Usuário alterado", "usuario.redefinir_senha": "Senha redefinida pela administração",
   "equipe.criar": "Equipe criada", "equipe.adicionar_membro": "Membro adicionado à equipe", "equipe.remover_membro": "Membro removido da equipe",
   "conta.trocar_senha": "Troca de senha", "conta.gerir": "Gestão da conta", "auditoria.exportar": "Exportação da auditoria",
@@ -181,17 +185,41 @@ const ROTULO_ACAO = {
   "organizacao.novo_admin": "Administração da organização recuperada",
   "scim.usuario_criar": "Conta criada pelo provedor (SCIM)", "scim.usuario_alterar": "Conta alterada pelo provedor (SCIM)",
   "scim.usuario_excluir": "Conta excluída pelo provedor (SCIM)", "scim.equipe_criar": "Equipe criada pelo provedor (SCIM)",
+  "auditoria.podar": "Registros antigos retirados depois de exportados", "auditoria.ler": "Consulta da auditoria",
+  "automacao.criar": "Automação criada", "automacao.alterar": "Automação alterada", "automacao.remover": "Automação excluída",
+  "automacao.disparar": "Automação disparada por envio na pasta", "automacao.executar": "Automação executada", "automacao.ler": "Consulta de automação", "automacao.listar": "Consulta de automações",
+  "certificado.importar": "Certificado cadastrado", "certificado.usar": "Uso de certificado", "certificado.listar": "Consulta de certificados",
+  "ia.propor": "Ação proposta pela IA", "ia.executar": "Proposta da IA autorizada", "ia.perguntar": "Pergunta à IA sobre um arquivo", "ia.classificar": "Classificação pela IA",
+  "manutencao.limpar_resultados": "Resultados vencidos apagados", "mcp.listar_arquivos": "Listagem de arquivos (MCP)", "metricas.ler": "Consulta de métricas",
+  "token.confirmar": "Certificado do token confirmado", "trabalho.arquivo": "Download de resultado", "trabalho.falhou": "Operação com falha",
+  "trabalho.ler": "Consulta de operação", "trabalho.listar": "Listagem de operações", "lote.ler": "Consulta de lote", "mcp.consultar_trabalho": "Consulta de operação (MCP)", "trabalho.executar": "Operação executada", "trabalho.publicar": "Resultado gravado",
+  "usuario.criar_admin": "Administrador criado", "versao.ler": "Consulta de versão", "versao.baixar_anexo": "Download de anexo do PDF",
+  "versao.campos": "Consulta de campos do formulário", "versao.campos_sugeridos": "Detecção de campos", "envio_celular.ler": "Consulta de envio pelo celular",
+  "pedido_assinatura.ler": "Consulta de pedido de assinatura", "pedido_assinatura.listar": "Consulta de pedidos de assinatura",
   "scim.equipe_alterar": "Equipe alterada pelo provedor (SCIM)", "scim.equipe_excluir": "Equipe removida pelo provedor (SCIM)",
 };
+const ROTULO_AUTOR = { usuario: "Usuário", anonimo: "Sem login", sistema: "Sistema", scim: "Provedor (SCIM)" };
+const ROTULO_OBJETO = {
+  documento: "Arquivo", versao: "Versão", trabalho: "Trabalho", usuario: "Usuário", equipe: "Equipe", organizacao: "Organização",
+  compartilhamento: "Compartilhamento", chave_api: "Chave de API", certificado: "Certificado", token_certificado: "Certificado do token", token_scim: "Token SCIM",
+  automacao: "Automação", envio_celular: "Envio pelo celular", pedido_assinatura: "Pedido de assinatura", ia_proposta: "Proposta da IA",
+  comentario: "Comentário", politica: "Política", auditoria: "Auditoria",
+};
+const CANAL = { web: "Interface web", api: "API", mcp: "MCP", sistema: "Sistema", celular: "Celular", link: "Link externo", scim: "SCIM", cli: "Servidor (comando)" };
 const ROTULO_RESULTADO = { sucesso: "Sucesso", negado: "Negado", falha: "Falha" };
 // As integrações são registradas como "integracao.<provedor>.<ação>".
 const rotuloAcao = (a) => ROTULO_ACAO[a] || ROTULO_ACAO[a.replace(/^integracao\./, "")] || (a.startsWith("operacao.") ? "Operação: " + nomeOperacao(a.slice(9)) : a);
 
+const nomeAutor = (a, nomes) => (a.ator_tipo === "usuario" && a.ator_id && (nomes.get(a.ator_id) || a.ator_id.slice(0, 8))) || ROTULO_AUTOR[a.ator_tipo] || a.ator_tipo;
+const nomeObjeto = (a) => (a.objeto_tipo ? ROTULO_OBJETO[a.objeto_tipo] || a.objeto_tipo : "");
+
 function linhaAuditoria(a, nomes) {
-  const objeto = a.objeto_tipo ? `${a.objeto_tipo} ${String(a.objeto_id || "").slice(0, 8)}` : "";
+  const objeto = el("td", { texto: nomeObjeto(a) });
+  const pessoa = a.objeto_tipo === "usuario" && nomes && nomes.get(a.objeto_id);
+  if (pessoa) objeto.append(` ${pessoa}`);
+  else if (a.objeto_tipo && a.objeto_id) objeto.append(" ", el("span", { class: "mono sutil", texto: String(a.objeto_id).slice(0, 8), title: String(a.objeto_id) }));
   return el("tr", {}, td(quando(a.em)), el("td", { title: a.acao, texto: rotuloAcao(a.acao) }),
-    nomes ? td(a.ator_tipo === "scim" ? "Provedor (SCIM)" : a.ator_id ? (nomes.get(a.ator_id) || a.ator_id.slice(0, 8)) : a.ator_tipo) : null,
-    td(a.canal), td(objeto, { class: "mono" }),
+    nomes ? td(nomeAutor(a, nomes)) : null, td(CANAL[a.canal] || a.canal), objeto,
     el("td", {}, el("span", { class: "selo selo-resultado-" + a.resultado, texto: ROTULO_RESULTADO[a.resultado] || a.resultado })));
 }
 
@@ -269,7 +297,7 @@ function selosCertificado(c) {
   const bloqueadoAte = c.bloqueado_ate && new Date(c.bloqueado_ate) > new Date() ? c.bloqueado_ate : null;
   if (c.expirado) selos.append(el("span", { class: "selo selo-indicios", texto: "Expirado" }));
   else if (c.ainda_nao_valido) selos.append(el("span", { class: "selo selo-inconclusiva", texto: "Ainda não válido" }));
-  else selos.append(el("span", { class: "selo selo-sem_indicios", texto: "Dentro da validade" }));
+  else selos.append(el("span", { class: "selo selo-normal", texto: "Dentro da validade" }));
   if (c.autoassinado) selos.append(el("span", { class: "selo selo-inconclusiva", texto: "Autoassinado",
     title: "Não foi emitido por uma autoridade certificadora: não identifica o titular perante terceiros." }));
   if (bloqueadoAte) selos.append(el("span", { class: "selo selo-indicios", texto: `Bloqueado até ${quando(bloqueadoAte)}`,
@@ -372,7 +400,7 @@ async function paginaCertificados(barra, conteudo) {
 
 // ------------------------------------------------------------------ token A3 do servidor (SIG-06): titular e autorizados
 function cartaoTokenDaConta() {
-  const corpo = el("div", { "aria-live": "polite" }, el("p", { class: "ajuda", texto: "Carregando…" }));
+  const corpo = el("div", { "aria-live": "polite" }, esqueleto("linhas", 3));
   const carregar = async () => {
     let r, dir = { usuarios: [] };
     try { r = await api("GET", "/api/v1/token/certificados"); } catch (e) { corpo.replaceChildren(el("p", { class: "erro", texto: e.message })); return; }
@@ -471,7 +499,7 @@ async function paginaChaves(barra, conteudo) {
       el("label", { class: "campo" }, el("span", { class: "rotulo", texto: "Nome da chave" }), el("input", { name: "nome", required: true, maxlength: "100", placeholder: "ex.: Integração do sistema de prazos" })),
       el("label", { class: "campo" }, el("span", { class: "rotulo", texto: "Validade" }), validade)),
     escopos, erro, botao("Criar chave", { icone: "chave", classe: "primario", tipo: "submit" }));
-  const lista = el("div");
+  const lista = el("div", {}, esqueleto());
   const listar = async () => {
     const d = await api("GET", "/api/v1/chaves-api").catch((e) => { avisar(e.message, "erro"); return null; });
     if (!d) return;
@@ -513,7 +541,7 @@ function paginaAparencia(barra, conteudo) {
     r.addEventListener("change", () => app.definirTema(v));
     seg.append(el("label", { class: "segmento", for: r.id }, r, icone(ic, 16), el("span", { texto: rot })));
   }
-  pagina(conteudo, cartao("Tema", el("p", { class: "ajuda", texto: "A escolha fica salva neste navegador. O botão “Tema” no trilho lateral alterna rapidamente." }), seg));
+  pagina(conteudo, cartao("Tema", el("p", { class: "ajuda", texto: "A escolha fica salva neste navegador. No computador, o botão “Tema” do trilho lateral alterna rapidamente." }), seg));
 }
 
 function paginaSobre(barra, conteudo) {
@@ -571,7 +599,7 @@ async function paginaOrganizacoes(barra, conteudo) {
       campo("Nome", { name: "nome", required: true, maxlength: "200" }), campo("E-mail", { name: "email", type: "email", required: true, maxlength: "320" })),
     el("p", { class: "ajuda", texto: "Para uma organização sem nenhuma conta de administração ativa: cria outra, com senha provisória. Se só a senha se perdeu, quem opera o servidor gera outra com “autospdf redefinir-senha”." }),
     erroRec, botao("Criar conta de administração", { icone: "mais", classe: "secundario", tipo: "submit" }));
-  const lista = el("div");
+  const lista = el("div", {}, esqueleto());
   // residência dos dados (ADR 63): o destino vem do arquivo de destinos da instalação; segredos e caminhos não chegam aqui
   const rotuloDestino = (d) => d.nome === "padrao" ? "Padrão da instalação" + (d.tipo === "s3" ? ` (S3 ${d.regiao || ""} ${d.balde || ""})` : " (disco)")
     : `${d.nome}: ` + (d.tipo === "s3" ? `S3 ${d.regiao || ""}, balde ${d.balde || ""}${d.prefixo ? ", prefixo " + d.prefixo : ""}` : "disco");
@@ -592,7 +620,10 @@ async function paginaOrganizacoes(barra, conteudo) {
           const v = cota.value.trim();
           const mudanca = { cota_bytes: v ? Math.round(Number(v) * MB) : null };
           if (destino.value !== o.destino) {
-            if (!confirm(`Os arquivos novos de ${o.nome} passam a ir para “${destino.value}”. Os que já existem continuam onde estão até a administração rodar autospdf mover-organizacao. Continuar?`)) return;
+            const ok = await confirmarExplicito({ titulo: "Mudar onde ficam os arquivos",
+              mensagem: `Os arquivos novos de ${o.nome} passam a ir para “${destino.value}”. Os que já existem continuam onde estão até a administração do servidor rodar autospdf mover-organizacao.`,
+              caixa: "Confirmo a mudança de destino dos arquivos novos.", acao: "Mudar destino" });
+            if (!ok) return;
             mudanca.destino = destino.value;
           }
           try { await api("PATCH", "/api/v1/organizacoes/" + o.id, mudanca); avisar("Organização salva.", "ok"); listar(); }
@@ -639,7 +670,7 @@ async function paginaUsuarios(barra, conteudo) {
       el("label", { class: "campo" }, el("span", { class: "rotulo", texto: "E-mail" }), el("input", { name: "email", type: "email", required: true, maxlength: "320" })),
       el("label", { class: "campo" }, el("span", { class: "rotulo", texto: "Papel" }), papel)),
     erro, botao("Criar usuário", { icone: "mais", classe: "primario", tipo: "submit" }));
-  const lista = el("div");
+  const lista = el("div", {}, esqueleto());
   const mostrarSenha = (titulo, r) => {
     criada.replaceChildren(el("div", { class: "segredo" }, el("p", { class: "segredo-titulo", texto: titulo }), el("code", { texto: r.senha_inicial }),
       el("p", { class: "ajuda", texto: r.aviso }), botao("Copiar senha", { icone: "copiar", classe: "secundario pequeno", onclick: () => copiar(r.senha_inicial, "Senha copiada.") })));
@@ -677,6 +708,30 @@ async function paginaUsuarios(barra, conteudo) {
       : (u.tem_senha ? null : "Ainda não entrou pelo login único e não tem senha: entra quando o provedor confirmar o e-mail.");
     return td(texto, { title: dica });
   };
+  const mudarPapel = async (u) => {
+    try { avisarTokensSCIM(await api("PATCH", "/api/v1/usuarios/" + u.id, { papel: u.papel === "admin" ? "usuario" : "admin" })); listar(); } catch (e) { avisar(e.message, "erro"); }
+  };
+  const mudarSituacao = async (u) => {
+    if (u.ativo) {
+      const ok = await confirmarExplicito({ titulo: "Desativar usuário", mensagem: `${u.nome} perderá o acesso: sessões abertas e chaves de API serão revogadas, os links externos dos arquivos dessa pessoa param de abrir`
+          + `${u.papel === "admin" ? " e os tokens SCIM que ela gerou deixam de valer" : ""}.`,
+        caixa: "Confirmo a desativação desta conta.", acao: "Desativar", perigo: true });
+      if (!ok) return;
+    }
+    try { avisarTokensSCIM(await api("PATCH", "/api/v1/usuarios/" + u.id, { ativo: !u.ativo })); estado.diretorio = null; listar(); } catch (e) { avisar(e.message, "erro"); }
+  };
+  /** Ações de uma conta num menu "⋮". Na própria conta só cabe desfazer o login único. */
+  const menuDaConta = (u, eu) => {
+    const itens = [];
+    if (u.login_unico && u.login_unico.length) itens.push({ rotulo: "Desfazer login único…", icone: "link", acao: () => desfazerLoginUnico(u) });
+    if (!eu) {
+      itens.push({ rotulo: u.papel === "admin" ? "Tornar usuário comum" : "Tornar administrador", icone: u.papel === "admin" ? "usuario" : "escudo", acao: () => mudarPapel(u) });
+      if (u.ativo) itens.push({ rotulo: "Redefinir senha…", icone: "cadeado", acao: () => redefinirSenha(u) });
+      itens.push("-", { rotulo: u.ativo ? "Desativar…" : "Reativar", icone: u.ativo ? "fechar" : "check", perigo: u.ativo, acao: () => mudarSituacao(u) });
+    }
+    return itens.length ? botao(`Ações da conta de ${u.nome}`, { icone: "mais-opcoes", soIcone: true, classe: "fantasma pequeno", "aria-haspopup": "menu", "aria-expanded": "false",
+      onclick: (ev) => abrirMenu(ev.currentTarget, itens, { rotulo: `Ações da conta de ${u.nome}` }) }) : null;
+  };
   const listar = async () => {
     let us;
     try { us = (await api("GET", "/api/v1/usuarios")).usuarios; } catch (e) { lista.replaceChildren(el("p", { class: "erro", texto: e.message })); return; }
@@ -684,23 +739,9 @@ async function paginaUsuarios(barra, conteudo) {
       const eu = u.id === estado.eu.id;
       return el("tr", { class: u.ativo ? "" : "inativa" }, td(u.nome + (eu ? " (você)" : "")), td(u.email),
         td(u.papel === "admin" ? "Administrador" : "Usuário"), acesso(u),
-        el("td", {}, el("span", { class: "selo " + (u.ativo ? (u.bloqueado ? "selo-inconclusiva" : "selo-sem_indicios") : "selo-nao_verificada"),
+        el("td", {}, el("span", { class: "selo " + (u.ativo ? (u.bloqueado ? "selo-inconclusiva" : "selo-normal") : "selo-nao_verificada"),
           texto: u.ativo ? (u.bloqueado ? "Bloqueado temporariamente" : "Ativo") : "Desativado" })),
-        el("td", { class: "acoes-celula" }, u.login_unico && u.login_unico.length
-          ? botao("Desfazer login único", { classe: "fantasma pequeno", onclick: () => desfazerLoginUnico(u) }) : null, eu ? null : [
-          botao(u.papel === "admin" ? "Tornar usuário" : "Tornar administrador", { classe: "fantasma pequeno", onclick: async () => {
-            try { avisarTokensSCIM(await api("PATCH", "/api/v1/usuarios/" + u.id, { papel: u.papel === "admin" ? "usuario" : "admin" })); listar(); } catch (e) { avisar(e.message, "erro"); }
-          } }),
-          u.ativo ? botao("Redefinir senha", { classe: "fantasma pequeno", onclick: () => redefinirSenha(u) }) : null,
-          botao(u.ativo ? "Desativar" : "Reativar", { classe: "fantasma pequeno" + (u.ativo ? " perigo-texto" : ""), onclick: async () => {
-            if (u.ativo) {
-              const ok = await confirmarExplicito({ titulo: "Desativar usuário", mensagem: `${u.nome} perderá o acesso: sessões abertas e chaves de API serão revogadas, os links externos dos arquivos dessa pessoa param de abrir`
-                  + `${u.papel === "admin" ? " e os tokens SCIM que ela gerou deixam de valer" : ""}.`,
-                caixa: "Confirmo a desativação desta conta.", acao: "Desativar", perigo: true });
-              if (!ok) return;
-            }
-            try { avisarTokensSCIM(await api("PATCH", "/api/v1/usuarios/" + u.id, { ativo: !u.ativo })); estado.diretorio = null; listar(); } catch (e) { avisar(e.message, "erro"); }
-          } })]));
+        el("td", { class: "acoes-celula" }, menuDaConta(u, eu)));
     }), { legenda: "Usuários" }));
   };
   form.addEventListener("submit", async (ev) => {
@@ -734,7 +775,7 @@ async function paginaAcesso(barra, conteudo) {
     el("a", { href: "/api/v1/sso/saml/metadados", target: "_blank", rel: "noopener", texto: "/api/v1/sso/saml/metadados" })) : null;
 
   const criado = el("div", { "aria-live": "polite" });
-  const lista = el("div");
+  const lista = el("div", {}, esqueleto());
   const listar = async () => {
     const d = await api("GET", "/api/v1/scim/tokens").catch((e) => { avisar(e.message, "erro"); return null; });
     if (!d) return;
@@ -843,14 +884,14 @@ async function paginaAuditoria(barra, conteudo) {
   } });
   barraTitulo(barra, "Auditoria", verificar, el("span", { class: "grupo-exportar" }, formato, exportar));
   const filtro = el("input", { type: "search", placeholder: "Filtrar por ação, pessoa, canal, resultado…", "aria-label": "Filtrar registros" });
-  const corpoTabela = el("div");
+  const corpoTabela = el("div", {}, esqueleto());
   const mais = botao("Carregar mais", { classe: "secundario", onclick: () => carregar() });
   let registros = [];
   let nomes = new Map();
   try { nomes = new Map((await api("GET", "/api/v1/usuarios")).usuarios.map((u) => [u.id, u.nome])); } catch { /* segue sem nomes */ }
   const desenhar = () => {
     const f = filtro.value.trim().toLocaleLowerCase("pt-BR");
-    const vis = f ? registros.filter((a) => [a.acao, rotuloAcao(a.acao), a.canal, a.resultado, nomes.get(a.ator_id) || "", a.objeto_tipo || ""].join(" ").toLocaleLowerCase("pt-BR").includes(f)) : registros;
+    const vis = f ? registros.filter((a) => [a.acao, rotuloAcao(a.acao), a.canal, CANAL[a.canal] || "", ROTULO_RESULTADO[a.resultado] || a.resultado, nomeAutor(a, nomes), nomeObjeto(a), nomes.get(a.objeto_id) || "", a.objeto_id || ""].join(" ").toLocaleLowerCase("pt-BR").includes(f)) : registros;
     corpoTabela.replaceChildren(vis.length ? tabela(["Quando", "Ação", "Quem", "Canal", "Objeto", "Resultado"], vis.map((a) => linhaAuditoria(a, nomes)), { legenda: "Registros de auditoria" })
       : el("p", { class: "ajuda", texto: "Nenhum registro." }));
   };
@@ -881,7 +922,7 @@ async function paginaAuditoria(barra, conteudo) {
 
 // Uso (USO-02): só contagens e volumes; não há cota nem crédito.
 const PERIODOS = [["7", "Últimos 7 dias"], ["30", "Últimos 30 dias"], ["90", "Últimos 90 dias"], ["366", "Último ano"]];
-const CANAL = { web: "Interface web", api: "API", mcp: "MCP", sistema: "Sistema" };
+
 let periodoUso = "30";
 
 function duracao(s) {
@@ -971,7 +1012,7 @@ async function paginaToken(barra, conteudo) {
     }
     return el("tr", {}, td(c.titular), td(c.emissor), td(quando(c.valido_ate)), td(c.algoritmo), el("td", {}, acao));
   });
-  const situacaoCad = (c) => c.confirmado ? el("span", { class: "selo selo-sem_indicios", texto: "Confirmado" })
+  const situacaoCad = (c) => c.confirmado ? el("span", { class: "selo selo-normal", texto: "Confirmado" })
     : el("div", {}, el("span", { class: "selo selo-inconclusiva", texto: c.exige_operador ? "Aguarda o operador do servidor" : "Aguarda o titular" }),
       c.exige_operador ? el("details", {}, el("summary", { texto: "Como confirmar" }),
         el("p", { class: "ajuda", texto: "Quem tem acesso ao servidor confere de quem é o certificado e roda:" }),
