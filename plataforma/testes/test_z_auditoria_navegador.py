@@ -71,7 +71,7 @@ globalThis.fetch = async (caminho, opcoes) => {
 const { app, api, estado } = await import(new URL("base.js", web));
 let cargas = 0, naCarga = null, subpaginas = { conta: "perfil" }, leitura = null;
 const desenhadas = [];
-Object.assign(app, { detectarIA: async () => {}, painelFerramentas() { desenhadas.push("ferramentas"); }, painelBiblioteca() { desenhadas.push("biblioteca"); },
+Object.assign(app, { detectarIA: async () => {}, retomarTransferencias() {}, painelFerramentas() { desenhadas.push("ferramentas"); }, painelBiblioteca() { desenhadas.push("biblioteca"); },
   secaoConta() { desenhadas.push("conta:" + subpaginas.conta); }, secaoAdmin() { desenhadas.push("admin"); },
   carregarArquivos: async () => { cargas++; naCarga = { escopo: estado.escopo, pasta: estado.pasta, dono: estado.dono, selecao: estado.selecao.map((s) => s.documento_id), ativo: estado.ativo }; },
   subpaginas: (novas) => { if (novas) subpaginas = novas; return subpaginas; }, leitura: (nova) => { if (nova) leitura = nova; return leitura; },

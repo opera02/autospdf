@@ -15,9 +15,9 @@ import time
 from itertools import accumulate
 from typing import Any
 
-from pypdf import PdfReader, PdfWriter
+from pypdf import PageObject, PdfReader, PdfWriter
 from pypdf.errors import LimitReachedError
-from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, IndirectObject, NameObject, NullObject, NumberObject, StreamObject
+from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, IndirectObject, NameObject, NullObject, NumberObject, StreamObject, read_object
 
 from . import pdf_util
 
@@ -145,6 +145,38 @@ def abrir_sem_conferir(dados) -> PdfReader:
     leitor = PdfReader(pdf_util.como_arquivo(dados), strict=True)
     leitor.strict = False
     return leitor
+
+
+def _leitor_direto(arquivo) -> PdfReader:
+    """O mesmo que `_leitor`, para um arquivo de acesso direto: sem percorrer o arquivo, se ele permite."""
+    try:
+        leitor = abrir_sem_conferir(arquivo)
+        if not leitor.is_encrypted:
+            return leitor
+    except Exception:   # defeito que só a leitura tolerante contorna
+        pass
+    return _leitor(arquivo)
+
+
+_CABECALHO = 64 * 1024
+_INICIO_DO_OBJETO = re.compile(rb"\s*\d+\s+\d+\s+obj\s*")
+_FIM_DO_DICIONARIO = re.compile(rb">>\s*stream(\r\n|\n|\r)")
+
+
+def so_o_dicionario(ref: IndirectObject) -> tuple[DictionaryObject, int]:
+    """O dicionário de um fluxo e onde o conteúdo dele começa no arquivo. O pypdf traz o conteúdo junto, e ele pode ter centenas
+    de MB. Lança se o objeto não é um fluxo ou não está onde o índice diz."""
+    leitor = ref.pdf
+    inicio = leitor.xref[ref.generation][ref.idnum]
+    leitor.stream.seek(inicio)
+    trecho = leitor.stream.read(_CABECALHO)
+    abre, fecha = _INICIO_DO_OBJETO.match(trecho), _FIM_DO_DICIONARIO.search(trecho)
+    if not abre or not fecha:
+        raise ValueError("objeto fora do lugar")
+    dicionario = read_object(io.BytesIO(trecho[abre.end():fecha.start() + 2] + b"\n"), leitor)
+    if not isinstance(dicionario, DictionaryObject):
+        raise ValueError("fluxo sem dicionário")
+    return dicionario, inicio + fecha.end()
 
 
 def _onde(leitor: PdfReader, pagina) -> list[int] | None:
@@ -315,45 +347,68 @@ def texto_por_pagina(dados: bytes, *, max_paginas: int | None = None, max_caract
                      max_conteudo: int | None = None, prazo_s: float | None = None, estrita: bool = False) -> list[str]:
     """Texto de cada página. Passar de um limite é erro (`texto_extenso`), nunca texto pela metade; sem indicação, valem os
     limites do módulo. A página que o leitor não entende sai vazia, ou é erro na leitura `estrita`."""
-    max_paginas = max_paginas or MAX_PAGINAS_TEXTO
-    max_caracteres = max_caracteres or MAX_CARACTERES_TEXTO
-    max_conteudo_pagina = max_conteudo_pagina or MAX_CONTEUDO_PAGINA
-    max_conteudo = max_conteudo or MAX_CONTEUDO_TEXTO
-    fim = time.monotonic() + (prazo_s or PRAZO_TEXTO_S)
+    textos = Textos(dados, max_paginas=max_paginas, max_caracteres=max_caracteres, max_conteudo_pagina=max_conteudo_pagina,
+                    max_conteudo=max_conteudo, prazo_s=prazo_s, estrita=estrita)
+    return [textos[i] for i in range(len(textos))]
 
-    def extenso(motivo: str) -> ErroPdf:
-        return ErroPdf("texto_extenso", f"Não foi possível ler o texto deste PDF: {motivo}. Divida o arquivo e tente com uma parte.")
 
-    def conferir_prazo(*_: Any) -> None:
-        if time.monotonic() > fim:
-            raise extenso("a leitura demorou demais")
+def _extenso(motivo: str) -> ErroPdf:
+    return ErroPdf("texto_extenso", f"Não foi possível ler o texto deste PDF: {motivo}. Divida o arquivo e tente com uma parte.")
 
-    leitor = _leitor(dados)
-    if len(leitor.pages) > max_paginas:
-        raise extenso(f"ele tem mais de {max_paginas} páginas")
-    textos: list[str] = []
-    conteudo = caracteres = na_pagina = 0
-    formularios: list = []
 
-    def contar(texto: str, *_: Any) -> None:
-        nonlocal na_pagina
-        na_pagina += len(texto or "")
+class Textos:
+    """O texto das páginas, lido quando pedido: quem precisa de duas não espera por três mil. Os limites são os de `texto_por_pagina`
+    e somam o que já foi lido. As imagens não são lidas; de um arquivo de acesso direto, com `onde` (info_paginas), as outras páginas
+    também não."""
 
-    def a_cada_comando(comando: bytes, *_: Any) -> None:
-        conferir_prazo()
-        if caracteres + na_pagina > max_caracteres:   # um desenho chamado mil vezes repete o texto mil vezes
-            raise extenso("o texto é grande demais")
-        if comando == b"Do":
-            _largar(formularios)
+    def __init__(self, dados, *, onde: list[list[int]] | None = None, max_paginas: int | None = None, max_caracteres: int | None = None,
+                 max_conteudo_pagina: int | None = None, max_conteudo: int | None = None, prazo_s: float | None = None, estrita: bool = False) -> None:
+        self._direto = not isinstance(dados, bytes)
+        self._max_caracteres = max_caracteres or MAX_CARACTERES_TEXTO
+        self._max_conteudo_pagina = max_conteudo_pagina or MAX_CONTEUDO_PAGINA
+        self._max_conteudo = max_conteudo or MAX_CONTEUDO_TEXTO
+        self._fim = time.monotonic() + (prazo_s or PRAZO_TEXTO_S)
+        self._estrita, self._conteudo, self._caracteres = estrita, 0, 0
+        self._leitor = _leitor_direto(dados) if self._direto else _leitor(dados)
+        self._onde = onde if self._direto and not self._leitor.is_encrypted else None
+        self._sabidas: dict[tuple[int, int], bool] = {}
+        max_paginas = max_paginas or MAX_PAGINAS_TEXTO
+        if len(self) > max_paginas:
+            raise _extenso(f"ele tem mais de {max_paginas} páginas")
 
-    for p in leitor.pages:
-        na_pagina = 0
+    def __len__(self) -> int:
+        return len(self._onde) if self._onde else len(self._leitor.pages)
+
+    def _conferir_prazo(self) -> None:
+        if time.monotonic() > self._fim:
+            raise _extenso("a leitura demorou demais")
+
+    def _pagina(self, indice: int) -> PageObject:
+        return sem_imagens(pagina_em(self._leitor, self._onde[indice]) if self._onde else self._leitor.pages[indice], self._leitor, self._sabidas)
+
+    def __getitem__(self, indice: int) -> str:
+        if not 0 <= indice < len(self):
+            raise IndexError(indice)
+        na_pagina, formularios = 0, []
+
+        def contar(texto: str, *_: Any) -> None:
+            nonlocal na_pagina
+            na_pagina += len(texto or "")
+
+        def a_cada_comando(comando: bytes, *_: Any) -> None:
+            self._conferir_prazo()
+            if self._caracteres + na_pagina > self._max_caracteres:   # um desenho chamado mil vezes repete o texto mil vezes
+                raise _extenso("o texto é grande demais")
+            if comando == b"Do":
+                _largar(formularios)
+
         try:
+            p = self._pagina(indice)
             partes = _conteudos(p)
-            tamanho = _bytes_de_conteudo(partes, max_conteudo_pagina)
-            conteudo += tamanho
-            if tamanho > max_conteudo_pagina or conteudo > max_conteudo:
-                raise extenso("o conteúdo das páginas é grande demais")
+            tamanho = _bytes_de_conteudo(partes, self._max_conteudo_pagina)
+            self._conteudo += tamanho
+            if tamanho > self._max_conteudo_pagina or self._conteudo > self._max_conteudo:
+                raise _extenso("o conteúdo das páginas é grande demais")
             # Formulários podem se chamar em cadeia: nessas páginas prazo e tamanho são conferidos a cada comando. Nas outras o
             # pypdf lê até 2 milhões de comandos (poucos segundos) e nem interpreta a página que só tem desenho.
             formularios = _formularios(p)
@@ -362,17 +417,56 @@ def texto_por_pagina(dados: bytes, *, max_paginas: int | None = None, max_caract
         except ErroPdf:
             raise
         except LimitReachedError:   # vazia ela não é: quem compara textos não pode tomá-la por conferida
-            raise extenso("o conteúdo das páginas é grande demais") from None
+            raise _extenso("o conteúdo das páginas é grande demais") from None
         except Exception:
-            if estrita:
+            if self._estrita:
                 raise ErroPdf("pdf_ilegivel", "Não foi possível ler o texto de uma das páginas deste PDF.") from None
             texto = ""
-        conferir_prazo()  # também aqui: o pypdf engole o erro levantado dentro de um formulário
-        caracteres += len(texto)
-        if caracteres > max_caracteres:
-            raise extenso("o texto é grande demais")
-        textos.append(texto)
-    return textos
+        self._conferir_prazo()  # também aqui: o pypdf engole o erro levantado dentro de um formulário
+        self._caracteres += len(texto)
+        if self._caracteres > self._max_caracteres:
+            raise _extenso("o texto é grande demais")
+        return texto
+
+
+_IMAGEM_VAZIA = DictionaryObject({NameObject("/Subtype"): NameObject("/Image")})
+
+
+def sem_imagens(original: DictionaryObject, leitor: PdfReader, sabidas: dict[tuple[int, int], bool]) -> PageObject:
+    """Cópia da página com as imagens dos recursos vazias: para ler o texto, o pypdf traria cada uma à memória (e a guardaria) só para
+    ver que não tem texto. `sabidas` guarda, de uma página para outra, quais desenhos são imagens."""
+    pagina = PageObject(leitor)
+    pagina.update(original)
+    recursos = pagina.get("/Resources")
+    recursos = recursos.get_object() if recursos is not None else None
+    desenhos = recursos.get("/XObject") if isinstance(recursos, DictionaryObject) else None
+    desenhos = desenhos.get_object() if desenhos is not None else None
+    if not isinstance(desenhos, DictionaryObject):
+        return pagina
+    ficam = DictionaryObject()
+    for nome in desenhos:
+        ref = desenhos.raw_get(nome)
+        if isinstance(ref, IndirectObject):
+            chave = (ref.idnum, ref.generation)
+            if chave not in sabidas:
+                try:
+                    sabidas[chave] = so_o_dicionario(ref)[0].get("/Subtype") == "/Image"
+                except Exception:   # fora do lugar que o índice diz: o pypdf que procure
+                    sabidas[chave] = False
+            if sabidas[chave]:
+                ref = _IMAGEM_VAZIA   # sem o nome, o pypdf avisaria no registro a cada uso
+        ficam[NameObject(nome)] = ref
+    copia = DictionaryObject({NameObject(k): recursos.raw_get(k) for k in recursos})
+    copia[NameObject("/XObject")] = ficam
+    pagina[NameObject("/Resources")] = copia
+    return pagina
+
+
+def paginas_so_texto(leitor: PdfReader):
+    """As páginas do documento, para quem só vai ler o texto delas."""
+    sabidas: dict[tuple[int, int], bool] = {}
+    for p in leitor.pages:
+        yield sem_imagens(p, leitor, sabidas)
 
 
 # ---------------------------------------------------------------------------- transformações

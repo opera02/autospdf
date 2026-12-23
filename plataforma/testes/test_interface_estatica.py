@@ -252,7 +252,7 @@ def test_acoes_das_organizacoes_tem_rotulo_e_paginas_da_instalacao_ficam_escondi
     bloco = paineis[paineis.index("const ROTULO_ACAO"):]
     rotulos = set(re.findall(r'"([\w.]+)": "', bloco[:bloco.index("};")]))
     assert {"organizacao.criar", "organizacao.alterar", "organizacao.novo_admin"} <= acoes <= rotulos, acoes - rotulos
-    assert 'const SO_INSTALACAO = new Set(["organizacoes", "politicas", "servidores", "token", "configuracoes"]);' in paineis
+    assert 'const SO_INSTALACAO = new Set(["organizacoes", "politicas", "servidores", "token", "icp", "configuracoes"]);' in paineis
 
 
 def test_acoes_da_linha_de_comando_tem_rotulo_na_auditoria():
@@ -266,21 +266,28 @@ def test_acoes_da_linha_de_comando_tem_rotulo_na_auditoria():
     assert acoes <= rotulos, acoes - rotulos
 
 
-def test_o_que_vem_da_base_e_importado_por_quem_usa():
+def test_o_que_um_modulo_exporta_e_importado_por_quem_usa():
     """`node --check` não acusa função usada sem import: o erro só apareceria no clique."""
-    base = (WEB / "base.js").read_text(encoding="utf-8")
-    nomes = set(re.findall(r"^export (?:async )?(?:function|const|let) (\w+)", base, re.M))
+    exporta = {arq.name: set(re.findall(r"^export (?:async )?(?:function|const|let) (\w+)", arq.read_text(encoding="utf-8"), re.M))
+               for arq in WEB.glob("*.js")}
     faltam = []
     for arq in sorted(WEB.glob("*.js")):
         texto = arq.read_text(encoding="utf-8")
         if arq.name == "base.js" or 'from "./base.js"' not in texto:
             continue
+        nomes = set().union(*(n for nome, n in exporta.items() if nome != arq.name)) - exporta[arq.name]
         importados = {n.split(" as ")[-1].strip() for bloco in re.findall(r"import\s*\{([^}]*)\}", texto) for n in bloco.split(",")}
         sem_texto = re.sub(r'"(?:[^"\\\n]|\\.)*"|//[^\n]*', "", texto)
         for n in nomes - importados:
             if n != "$" and re.search(rf"(?<![\w.$]){n}\(", sem_texto) and not re.search(rf"(?:function|const|let|var)\s+{n}\b|[(,{{]\s*{n}\s*[,)}}=]", sem_texto):
                 faltam.append(f"{arq.name}: {n}")
     assert not faltam
+
+
+def test_pagina_do_celular_so_carrega_o_envio_em_partes():
+    """Ela abre sem login: não leva nada do resto da interface."""
+    assert re.findall(r'from "([^"]+)"', _web("celular.js")) == ["./partes.js"]
+    assert "import " not in re.sub(r"//[^\n]*", "", _web("partes.js"))
 
 
 def test_operacao_de_risco_pede_o_aceite_e_pagina_da_web_so_aparece_ligada():

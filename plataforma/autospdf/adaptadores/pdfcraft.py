@@ -171,7 +171,22 @@ def _limites_linux(memoria_mb: int, cpu_s: int, arquivo_mb: int = 64, abertos: i
     return aplicar
 
 
+MB = 1024 * 1024
+
+
+def tamanho_de(dados: bytes | Path) -> int:
+    return dados.stat().st_size if isinstance(dados, Path) else len(dados)
+
+
+def prazo_para(segundos: float, tamanho: int) -> float:
+    """Os prazos valem até 100 MB; daí em diante crescem com o arquivo."""
+    return segundos * max(1.0, tamanho / (100 * MB))
+
+
 class PdfCraft:
+    """As operações recebem o PDF em bytes, ou o caminho dele: aí o resultado também é um arquivo, ao lado do recebido, e nada passa pela
+    memória deste processo (é como o serviço verificador usa)."""
+
     def __init__(self, executavel: str, dir_temp: Path, timeout_s: int = 60, memoria_mb: int = 1024, *, tesseract: str = "",
                  tessdata: str = "", timeout_ocr_s: int = 600) -> None:
         self.executavel = executavel
@@ -183,6 +198,10 @@ class PdfCraft:
         self.timeout_ocr_s = timeout_ocr_s
         self.dir_temp.mkdir(parents=True, exist_ok=True)
         self._versao: str | None = None
+
+    def memoria_para(self, tamanho: int) -> int:
+        """O limite do processo, em MB. O de sempre serve até uns 150 MB; daí em diante cresce com o arquivo (gravar 91 MB pediu 468 MB)."""
+        return max(self.memoria_mb, int(200 + 5.5 * tamanho / MB))
 
     # ------------------------------------------------------------------ execução isolada
     def _ambiente(self, tarefa: Path | None = None) -> dict[str, str]:
@@ -199,27 +218,33 @@ class PdfCraft:
             env.update(TMPDIR=str(tarefa), TMP=str(tarefa), TEMP=str(tarefa))
         return env
 
-    def _rodar(self, args: list[str], dados: bytes | None, timeout_s: float | None = None) -> tuple[int, bytes, bytes]:
+    def _rodar(self, args: list[str], dados: bytes | Path | None, timeout_s: float | None = None) -> tuple[int, bytes, bytes]:
         return self._rodar_varios([args], dados, timeout_s)[0]
 
-    def _rodar_varios(self, comandos: list[list[str]], dados: bytes | None, timeout_s: float | None = None) -> list[tuple[int, bytes, bytes]]:
+    def _rodar_varios(self, comandos: list[list[str]], dados: bytes | Path | None, timeout_s: float | None = None) -> list[tuple[int, bytes, bytes]]:
         with self._tarefa({"entrada.pdf": dados} if dados is not None else {}) as tarefa:
-            return self._comandos(tarefa, comandos, timeout_s or self.timeout_s)
+            return self._comandos(tarefa, comandos, timeout_s or self.timeout_s, memoria_mb=self.memoria_para(tamanho_de(dados) if dados is not None else 0))
 
     @contextmanager
-    def _tarefa(self, arquivos: dict[str, bytes]):
+    def _tarefa(self, arquivos: dict[str, bytes | Path]):
         """Diretório exclusivo com os arquivos de entrada, removido no fim mesmo após falha."""
         tarefa = Path(tempfile.mkdtemp(prefix="pdfcraft-", dir=self.dir_temp))
         self.ultimo_dir_tarefa = tarefa  # apenas para testes de limpeza
         try:
             os.chmod(tarefa, 0o700)
             for nome, dados in arquivos.items():
-                (tarefa / nome).write_bytes(dados)
+                if isinstance(dados, Path):
+                    try:
+                        os.link(dados, tarefa / nome)   # o mesmo arquivo, sem copiar: ele também ocupa memória no /tmp do serviço
+                    except OSError:
+                        shutil.copyfile(dados, tarefa / nome)
+                else:
+                    (tarefa / nome).write_bytes(dados)
             yield tarefa
         finally:
             self._remover(tarefa)
 
-    def _comandos(self, tarefa: Path, comandos: list[list[str]], limite: float, **limites) -> list[tuple[int, bytes, bytes]]:
+    def _comandos(self, tarefa: Path, comandos: list[list[str]], limite: float, *, memoria_mb: int, **limites) -> list[tuple[int, bytes, bytes]]:
         """Executa comandos em sequência no mesmo diretório; o prazo vale para o conjunto."""
         fim = time.monotonic() + limite
         resultados = []
@@ -229,7 +254,7 @@ class PdfCraft:
                 raise FalhaExecucao("tempo_excedido", f"O verificador excedeu o tempo limite de {limite:g} s.")
             kwargs: dict = {}
             if sys.platform != "win32":
-                kwargs["preexec_fn"] = _limites_linux(self.memoria_mb, int(limite) + 5, **limites)
+                kwargs["preexec_fn"] = _limites_linux(memoria_mb, int(limite) + 5, **limites)
             else:
                 kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
             try:
@@ -323,7 +348,16 @@ class PdfCraft:
                 self._versao = "pdfcraft-cli (indisponível)"
         return self._versao
 
-    def auditar_tarjas(self, dados: bytes) -> ResultadoAuditoria:
+    @staticmethod
+    def _resultado(novo: Path, recebido: bytes | Path, nome: str) -> bytes | Path:
+        """O PDF que o componente gravou: em bytes, ou tirado da pasta da tarefa para ficar ao lado do que foi recebido."""
+        if not isinstance(recebido, Path):
+            return novo.read_bytes()
+        destino = recebido.with_name(nome)
+        os.replace(novo, destino)
+        return destino
+
+    def auditar_tarjas(self, dados: bytes | Path) -> ResultadoAuditoria:
         inicio = time.monotonic()
         ferramenta = self.versao()
         try:
@@ -347,41 +381,44 @@ class PdfCraft:
         return paginas
 
 
-    def numerar_bates(self, documentos: list[bytes], *, prefixo: str, sufixo: str, digitos: int, inicio: int) -> list[DocumentoNumerado]:
+    def numerar_bates(self, documentos: list[bytes] | list[Path], *, prefixo: str, sufixo: str, digitos: int, inicio: int) -> list[DocumentoNumerado]:
         """Numeração Bates que continua de um documento para o outro, na ordem recebida. Ou todos saem, ou nenhum."""
         if not 1 <= len(documentos) <= MAX_BATES:
             raise FalhaExecucao("pedido_invalido", f"A numeração aceita de 1 a {MAX_BATES} documentos.")
         arquivos = [{"input": f"e{i}.pdf", "output": f"s{i}.pdf"} for i in range(len(documentos))]
         args = ["run", "doc_bates_multi", "--root", ".", "files=" + json.dumps(arquivos), "prefix=" + json.dumps(prefixo, ensure_ascii=False),
                 "suffix=" + json.dumps(sufixo, ensure_ascii=False), f"digits={int(digitos)}", f"start_number={int(inicio)}"]
-        maior = max(len(d) for d in documentos) // (1024 * 1024)
+        tamanhos = [tamanho_de(d) for d in documentos]
         with self._tarefa({a["input"]: d for a, d in zip(arquivos, documentos)}) as tarefa:
-            ((codigo, saida, erro),) = self._comandos(tarefa, [args], self.timeout_s * 4, arquivo_mb=max(64, maior * 2 + 16), abertos=256)
+            ((codigo, saida, erro),) = self._comandos(tarefa, [args], prazo_para(self.timeout_s * 4, sum(tamanhos)), abertos=256,
+                                                      memoria_mb=self.memoria_para(sum(tamanhos)), arquivo_mb=max(64, max(tamanhos) // MB * 2 + 16))
             intervalos = interpretar_bates(codigo, saida, erro, len(documentos), inicio)
             numerados = []
-            for a, (primeiro, ultimo, paginas) in zip(arquivos, intervalos):
+            for i, (a, (primeiro, ultimo, paginas)) in enumerate(zip(arquivos, intervalos)):
                 caminho = tarefa / a["output"]
                 if caminho.is_symlink() or not caminho.is_file():
                     raise FalhaExecucao("falha_tecnica", "A numeração não produziu todos os arquivos.")
-                numerados.append(DocumentoNumerado(caminho.read_bytes(), primeiro, ultimo, paginas))
+                numerados.append(DocumentoNumerado(self._resultado(caminho, documentos[i], f"numerado-{i}.pdf"), primeiro, ultimo, paginas))
             return numerados
 
 
-    def _roteiro(self, dados: bytes, passos: list[dict], salvar: bool, limite: float | None = None,
-                 extras: dict[str, bytes] | None = None) -> tuple[list[dict], bytes]:
+    def _roteiro(self, dados: bytes | Path, passos: list[dict], salvar: bool, limite: float | None = None,
+                 extras: dict[str, bytes] | None = None) -> tuple[list[dict], bytes | Path]:
         """Abre o PDF, roda os passos e, se pedido, salva. Devolve os resultados dos passos e o PDF novo. `extras` são
         arquivos feitos pela plataforma (os carimbos), postos na pasta da tarefa."""
         roteiro = [{"tool": "doc_open", "args": {"path": "entrada.pdf"}}, *({"tool": p["tool"], "args": {"doc": 1, **p["args"]}} for p in passos)]
+        tamanho = tamanho_de(dados)
         if salvar:
             roteiro.append({"tool": "doc_save", "args": {"doc": 1, "path": "saida.pdf"}})
         with self._tarefa({**(extras or {}), "entrada.pdf": dados, "passos.json": json.dumps(roteiro, ensure_ascii=False).encode("utf-8")}) as tarefa:
-            ((codigo, saida, erro),) = self._comandos(tarefa, [["run", "--script", "passos.json", "--root", ".", "--report"]], limite or self.timeout_s * 2,
-                                                      arquivo_mb=max(64, len(dados) // (1024 * 1024) * 2 + 16))
+            ((codigo, saida, erro),) = self._comandos(tarefa, [["run", "--script", "passos.json", "--root", ".", "--report"]],
+                                                      prazo_para(limite or self.timeout_s * 2, tamanho), memoria_mb=self.memoria_para(tamanho),
+                                                      arquivo_mb=max(64, tamanho // MB * 2 + 16))
             resultados = interpretar_roteiro(codigo, saida, erro, len(roteiro))
             novo = tarefa / "saida.pdf"
             if salvar and (novo.is_symlink() or not novo.is_file()):
                 raise FalhaExecucao("falha_tecnica", "O componente não produziu o arquivo.")
-            return resultados[1:len(passos) + 1], novo.read_bytes() if salvar else b""
+            return resultados[1:len(passos) + 1], self._resultado(novo, dados, f"{tarefa.name}.pdf") if salvar else b""
 
     def executar_javascript(self, dados: bytes, sem_abertura: bytes | None, **pedido) -> tuple[bytes, dict]:
         """Roda o código do próprio PDF (PDF-37, ADR 71): os scripts de abertura, o cálculo dos campos e, se pedido, um botão.
@@ -451,7 +488,7 @@ class PdfCraft:
     def informacao_oculta(self, dados: bytes) -> dict:
         """Categorias de informação oculta (contagens) e revisões salvas no arquivo. Não altera o PDF."""
         (oculto, revisoes), _ = self._roteiro(dados, [{"tool": "doc_hidden_info", "args": {}}, {"tool": "doc_revisions", "args": {}}], False)
-        return interpretar_oculto(oculto, revisoes, len(dados))
+        return interpretar_oculto(oculto, revisoes, tamanho_de(dados))
 
     def remover_oculto(self, dados: bytes, categorias: list[str]) -> bytes:
         """Remove as categorias pedidas; o arquivo é regravado inteiro, sem as revisões anteriores."""

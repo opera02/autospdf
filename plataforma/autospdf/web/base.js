@@ -2,6 +2,8 @@
 // Regra de segurança: todo texto vindo do servidor (nomes de arquivo, mensagens) entra no DOM via textContent.
 
 import { icone } from "./icones.js";
+import { tamanho } from "./partes.js";
+export { tamanho };
 
 /** Motivo para não usar as áreas desenhadas no arquivo selecionado, ou "" se elas são dele e da mesma versão. */
 export function recusaDasAreas(areas, selecionado, quais) {
@@ -88,7 +90,7 @@ const CODIGO_TROCA_SENHA = "troca_senha_obrigatoria";
  * Chamada à API. Envia X-CSRF-Token em todo método que não seja GET. Lança Error com
  * .status, .codigo, .dados e .indisponivel (rota inexistente no servidor: recurso ainda não implantado).
  */
-export async function api(metodo, caminho, corpo, { bruto = false } = {}) {
+export async function api(metodo, caminho, corpo) {
   const opcoes = { method: metodo, headers: {}, credentials: "same-origin" };
   if (metodo !== "GET") opcoes.headers["X-CSRF-Token"] = cookie("autospdf_csrf");
   if (corpo instanceof FormData) opcoes.body = corpo;
@@ -96,7 +98,6 @@ export async function api(metodo, caminho, corpo, { bruto = false } = {}) {
   let r;
   try { r = await fetch(caminho, opcoes); }
   catch { const e = new Error("Sem conexão com o servidor. Verifique a rede e tente de novo."); e.status = 0; throw e; }
-  if (bruto && r.ok) return r;
   let dados = null;
   try { dados = await r.json(); } catch { dados = null; }
   if (!r.ok) {
@@ -121,12 +122,6 @@ export async function recurso(nome, testar) {
 
 // ------------------------------------------------------------------ formatação
 export const quando = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "");
-export function tamanho(bytes) {
-  if (bytes == null || isNaN(bytes)) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} KB`;
-  return `${(bytes / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`;
-}
 export const plural = (n, um, varios) => `${Number(n).toLocaleString("pt-BR")} ${n === 1 ? um : varios}`;
 
 export const ROTULO_VERIF = { sem_indicios: "Sem indícios", indicios: "Indícios de falha", inconclusiva: "Inconclusiva", nao_verificada: "Não verificada" };
@@ -202,6 +197,13 @@ export function confirmarExplicito({ titulo, mensagem, caixa, acao, perigo = fal
   });
 }
 
+/** Mostra os riscos e a declaração que o servidor mandou. Devolve o aceite da pessoa, ou null. */
+export async function pedirAceite(nome, risco) {
+  const aceitou = await confirmarExplicito({ titulo: risco.titulo, mensagem: `“${nome}” foi recusado por segurança. Leia antes de decidir:`,
+    extra: el("ul", { class: "lista-riscos" }, risco.pontos.map((p) => el("li", { texto: p }))), caixa: risco.declaracao, acao: risco.acao, perigo: true });
+  return aceitou ? risco.aceite : null;
+}
+
 /**
  * Chama `enviar()`; se o servidor recusar por risco (409 risco_requer_aceite), mostra os riscos e a declaração que ele mandou
  * e só repete com o aceite da pessoa. Vale para um arquivo por vez: nada fica guardado. Devolve null se a pessoa desistir.
@@ -211,9 +213,8 @@ export async function comAceiteDeRiscos(nome, enviar) {
   catch (e) {
     const risco = e.codigo === "risco_requer_aceite" && e.dados && e.dados.risco;
     if (!risco) throw e;
-    const aceitou = await confirmarExplicito({ titulo: risco.titulo, mensagem: `“${nome}” foi recusado por segurança. Leia antes de decidir:`,
-      extra: el("ul", { class: "lista-riscos" }, risco.pontos.map((p) => el("li", { texto: p }))), caixa: risco.declaracao, acao: risco.acao, perigo: true });
-    return aceitou ? enviar(risco.aceite) : null;
+    const aceite = await pedirAceite(nome, risco);
+    return aceite ? enviar(aceite) : null;
   }
 }
 
@@ -222,18 +223,17 @@ export async function copiar(texto, rotulo = "Copiado.") {
   catch { avisar("Não foi possível copiar automaticamente. Selecione o texto e copie manualmente.", "erro"); }
 }
 
-/** Baixa uma resposta da API como arquivo (sem colocar nada além do ID na URL). */
+const DEMORA_A_COMECAR = 100 * 1024 * 1024;   // o servidor confere o arquivo inteiro antes do primeiro byte
+
+/**
+ * Baixa uma resposta da API como arquivo, só com o ID na URL. Quem grava é o navegador, direto no disco e com o andamento dele:
+ * o arquivo não passa pela memória da página. A pergunta antes traz a recusa como mensagem. O nome que vale é o do servidor.
+ */
 export async function baixarComo(caminho, nomePadrao) {
-  const r = await api("GET", caminho, undefined, { bruto: true });
-  const blob = await r.blob();
-  const disp = r.headers.get("content-disposition") || "";
-  const m = /filename\*=UTF-8''([^;]+)/i.exec(disp) || /filename="([^"]+)"/i.exec(disp);
-  let nome = nomePadrao;
-  if (m) { try { nome = decodeURIComponent(m[1]); } catch { nome = m[1]; } }
-  const url = URL.createObjectURL(blob);
-  const a = el("a", { href: url, download: nome, class: "oculto" });
+  const pode = await api("GET", `${caminho}${caminho.includes("?") ? "&" : "?"}conferir=true`);
+  const a = el("a", { href: caminho, download: nomePadrao, class: "oculto" });
   document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  if (pode.tamanho > DEMORA_A_COMECAR) avisar("Preparando o arquivo. O download começa em instantes, e o andamento aparece no navegador.", "info");
 }
 
 /** O resultado guardado (arquivo exportado ou relatório) ainda pode ser baixado? Depois do prazo de retenção, não. */
@@ -393,6 +393,16 @@ export async function executarLote(opId, parametros, entradas, { aoMudar, sinal 
   e.codigo = "demorado"; throw e;
 }
 
+/** Resultados da conferência ICP-Brasil (ADR 84): rótulo e cor do selo. O problema vem primeiro no resumo. */
+export const RESULTADO_ICP = { com_problema: ["Com problema", "selo-indicios"], incompleta: ["Incompleta", "selo-inconclusiva"], outra_cadeia: ["Fora da ICP-Brasil", "selo-inconclusiva"],
+  govbr: ["gov.br", "selo-assinado"], icp_brasil: ["ICP-Brasil", "selo-sem_indicios"] };
+
+/** Trabalho concluído cujo resultado pede atenção: “Concluído” sozinho pareceria um bom resultado. */
+export function pedeAtencao(t) {
+  const r = t.resultado || {};
+  return r.estado === "indicios" || (r.assinaturas || []).some((a) => a.icp && a.icp.resultado === "com_problema");
+}
+
 /** Resumo de uma linha do resultado de um trabalho (Atividade e lista do lote). */
 export function resumoTrabalho(t) {
   const r = t.resultado || {};
@@ -407,6 +417,10 @@ export function resumoTrabalho(t) {
   if (r.saidas) return plural(r.saidas.length, "arquivo gerado", "arquivos gerados");
   if (r.estado) return "Tarjas: " + (ROTULO_VERIF[r.estado] || r.estado);
   if (r.comparacao && r.comparacao.resumo) return `${plural(r.comparacao.resumo.alteradas ?? 0, "página alterada", "páginas alteradas")}`;
+  if (Array.isArray(r.assinaturas) && r.assinaturas.length && r.assinaturas.every((a) => a.icp)) {
+    const quantas = (k) => r.assinaturas.filter((a) => a.icp.resultado === k).length;
+    return Object.keys(RESULTADO_ICP).filter(quantas).map((k) => `${RESULTADO_ICP[k][0]}: ${quantas(k)}`).join(" · ");
+  }
   if (Array.isArray(r.assinaturas)) return plural(r.total ?? r.assinaturas.length, "assinatura analisada", "assinaturas analisadas");
   if (r.ocr) return r.expirado_em ? "leitura expirada" : `${plural(r.ocr.palavras, "palavra lida", "palavras lidas")}, ${plural(r.ocr.suspeitas, "para conferir", "para conferir")}`;
   if (r.edicao_texto) return r.expirado_em ? "leitura expirada" : plural(r.edicao_texto.paragrafos, "parágrafo lido", "parágrafos lidos");

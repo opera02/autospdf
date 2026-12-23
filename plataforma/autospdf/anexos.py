@@ -17,13 +17,15 @@ import mimetypes
 import time
 import unicodedata
 import zipfile
+import zlib
 from typing import Any
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import ArrayObject, DictionaryObject, NameObject, StreamObject, TextStringObject
+from pypdf.generic import (ArrayObject, DictionaryObject, EmbeddedFile, IndirectObject, NameObject, NullObject, StreamObject,
+                           TextStringObject)
 
 from .adaptadores.stirling import Stirling
-from .ferramentas_pdf import ErroPdf, _leitor, _texto
+from .ferramentas_pdf import ErroPdf, _leitor, _leitor_direto, _texto, so_o_dicionario
 from .layout import _editar
 
 MAX_ARQUIVOS = 20
@@ -31,6 +33,8 @@ MAX_TOTAL = 15 * 1024 * 1024
 MAX_PORTFOLIO = 100 * 1024 * 1024  # soma dos documentos reunidos
 MAX_ITEM_PORTFOLIO = 50 * 1024 * 1024  # limite do núcleo por arquivo
 MAX_EXPANDIDO = 500 * 1024 * 1024  # soma dos anexos de um PDF depois de descomprimidos, lidos um de cada vez
+MAX_INTEIRO = 50 * 1024 * 1024  # anexo de um PDF grande que só o pypdf sabe abrir (cifrado, compactação rara): vai todo à memória
+MEMORIA_INTEIRO = 3 * MAX_INTEIRO  # o gravado, o decifrado e o descomprimido, que o pypdf limita a 75 MB
 MAX_EXCLUSOES = 100  # anexos por pedido: o núcleo recebe o PDF inteiro a cada exclusão
 MAX_SEGUNDOS_EXCLUSAO = 600  # prazo somado das chamadas de um pedido de exclusão
 # Programas e scripts que o sistema do destinatário executaria com um duplo clique.
@@ -116,11 +120,14 @@ def _data(a) -> str | None:
         return None
 
 
-def ler(dados: bytes) -> dict:
-    """Lista na ordem do PDF. `numero` identifica o anexo nesta versão (versões não mudam)."""
-    leitor = _leitor(dados)
+def ler(dados) -> dict:
+    """Lista na ordem do PDF. `numero` identifica o anexo nesta versão (versões não mudam). `dados`: o PDF, ou um arquivo de acesso
+    direto, de que o conteúdo dos anexos não é lido."""
+    leitor = _leitor(dados) if isinstance(dados, bytes) else _leitor_direto(dados)
     itens = []
     for n, a in enumerate(_embutidos(leitor), 1):
+        if not isinstance(dados, bytes):
+            a = _SemConteudo(a.name, a.pdf_object)
         try:
             tamanho = a.size if isinstance(a.size, int) and a.size >= 0 else None
         except Exception:
@@ -142,6 +149,118 @@ def _conteudo(a) -> bytes:
         return a.content
     except Exception:
         raise ErroPdf("anexo_ilegivel", "Um dos anexos está danificado ou é grande demais para ser aberto com segurança.") from None
+
+
+# O pypdf lê o fluxo inteiro quando alguém pergunta qualquer coisa sobre ele. Num PDF de 600 MB, só listar os anexos levaria
+# todos eles à memória da plataforma. Aqui o dicionário do fluxo é lido sozinho, e o conteúdo sai em blocos (ADR 83).
+_BLOCO = 256 * 1024
+
+
+def _danificado() -> ErroPdf:
+    return ErroPdf("anexo_ilegivel", "Este anexo está danificado e não pôde ser lido. O PDF continua guardado e pode ser baixado inteiro.")
+
+
+def _referencia(pdf_object: DictionaryObject) -> IndirectObject:
+    ef = pdf_object["/EF"].get_object()
+    for chave in ("/UF", "/F"):
+        if chave in ef and isinstance(ef.raw_get(chave), IndirectObject):
+            return ef.raw_get(chave)
+    raise ValueError("anexo sem conteúdo")
+
+
+class _SemConteudo(EmbeddedFile):
+    """Tamanho e datas do anexo, sem ler o conteúdo dele."""
+
+    @property
+    def _embedded_file(self):
+        return so_o_dicionario(_referencia(self.pdf_object))[0]
+
+
+class Localizado:
+    """Um anexo achado num PDF grande. `em_blocos`: dá para ler aos poucos; senão, só `inteiro()`."""
+
+    def __init__(self, leitor: PdfReader, a: EmbeddedFile) -> None:
+        self.nome, self._leitor, self._anexo = _nome(a), leitor, a
+        try:
+            dicionario, self._inicio = so_o_dicionario(_referencia(a.pdf_object))
+            self.gravado = int(dicionario["/Length"])
+            filtros = dicionario.get("/Filter", NullObject()).get_object()
+            filtros = [] if isinstance(filtros, NullObject) else [f.get_object() for f in filtros] if isinstance(filtros, ArrayObject) else [filtros]
+            ajustes = dicionario.get("/DecodeParms", NullObject()).get_object()
+            simples = all(isinstance(x.get_object(), NullObject) for x in (ajustes if isinstance(ajustes, ArrayObject) else [ajustes]))
+            leitor.stream.seek(self._inicio + self.gravado)
+            if self.gravado < 0 or not leitor.stream.read(32).lstrip().startswith(b"endstream"):
+                raise ValueError("o tamanho escrito não é o do conteúdo")
+        except Exception:   # o pypdf lança de tudo num PDF estranho
+            raise _danificado() from None
+        self._flate = filtros in (["/FlateDecode"], ["/Fl"])
+        self.em_blocos = simples and not leitor.is_encrypted and (not filtros or self._flate)
+
+    def inteiro(self) -> bytes:
+        if self.gravado > MAX_INTEIRO:
+            raise ErroPdf("anexo_grande", f"Este anexo tem uma compactação ou proteção que só pode ser aberta até {MAX_INTEIRO // (1024 * 1024)} MB.")
+        return _conteudo(self._anexo)
+
+    def _do_arquivo(self):
+        falta, f = self.gravado, self._leitor.stream
+        f.seek(self._inicio)
+        while falta:
+            bloco = f.read(min(_BLOCO, falta))
+            if not bloco:
+                raise _danificado()
+            falta -= len(bloco)
+            yield bloco
+
+    def _abertos(self):
+        if not self._flate:
+            yield from self._do_arquivo()
+            return
+        abre = zlib.decompressobj()
+        try:
+            for bloco in self._do_arquivo():
+                while bloco and not abre.eof:
+                    yield abre.decompress(bloco, _BLOCO)
+                    bloco = abre.unconsumed_tail
+            while not abre.eof:
+                resto = abre.decompress(abre.unconsumed_tail, _BLOCO)
+                if not resto:
+                    break
+                yield resto
+        except zlib.error:
+            raise _danificado() from None
+        if not abre.eof:
+            raise _danificado()
+
+    def medir(self, limite: int) -> int:
+        """O tamanho do anexo aberto. Lê tudo uma vez, para um defeito aparecer antes do primeiro byte da resposta."""
+        total = 0
+        for bloco in self._abertos():
+            total += len(bloco)
+            if total > limite:
+                raise ErroPdf("anexo_grande", f"Este anexo passa de {limite // (1024 * 1024)} MB depois de aberto e não pode ser baixado por aqui.")
+        return total
+
+    def blocos(self):
+        return (bloco for bloco in self._abertos() if bloco)
+
+
+class Saida:
+    """O anexo pronto para uma resposta HTTP, lido do PDF guardado enquanto sai."""
+
+    def __init__(self, aberto, achado: Localizado, limite: int) -> None:
+        self._aberto, self._achado, self.tamanho = aberto, achado, achado.medir(limite)
+
+    def entregar(self):
+        try:
+            yield from self._achado.blocos()
+        finally:
+            self._aberto.fechar()
+
+
+def localizar(arquivo, numero: int) -> Localizado | None:
+    leitor = _leitor_direto(arquivo)
+    embutidos = _embutidos(leitor)
+    return Localizado(leitor, embutidos[numero - 1]) if 1 <= numero <= len(embutidos) else None
 
 
 def baixar(dados: bytes, numero: int) -> tuple[str, bytes] | None:

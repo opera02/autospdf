@@ -12,11 +12,11 @@ import io
 import json
 from typing import Any
 
-from pypdf import PdfWriter
+from pypdf import PageObject, PdfWriter
 from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NumberObject, StreamObject
 
 from .adaptadores.stirling import ErroNucleo, Stirling
-from .ferramentas_pdf import ErroPdf, _caixa, _leitor, _para_pagina_sem_rotacao, _rotacao
+from .ferramentas_pdf import ErroPdf, _caixa, _leitor, _leitor_direto, _para_pagina_sem_rotacao, _rotacao, pagina_em
 from .layout import _editar
 
 TIPOS = {"texto": "text", "caixa": "checkbox", "lista": "combobox", "opcoes": "radio", "lista_multipla": "listbox", "assinatura": "signature"}
@@ -192,11 +192,18 @@ def sugerir(dados: bytes, lacunas: list[dict]) -> list[dict]:
     return saida
 
 
-def existentes(dados: bytes) -> tuple[set[str], dict[int, list[tuple[float, float, float, float]]]]:
-    """Nomes dos campos do PDF e a posição de cada um, por página, em frações da página exibida."""
-    leitor = _leitor(dados)
+def existentes(dados, paginas: list[int] | None = None, onde: list[list[int]] | None = None
+               ) -> tuple[set[str], dict[int, list[tuple[float, float, float, float]]]]:
+    """Nomes dos campos do PDF e a posição de cada um, por página, em frações da página exibida. De um arquivo de acesso direto,
+    as posições só em `paginas`, que com `onde` (info_paginas) são abertas sem percorrer as outras."""
+    leitor = _leitor(dados) if isinstance(dados, bytes) else _leitor_direto(dados)
     posicoes: dict[int, list[tuple[float, float, float, float]]] = {}
-    for n, p in enumerate(leitor.pages, 1):
+    for n in paginas or range(1, len(leitor.pages) + 1):
+        if onde and not leitor.is_encrypted:
+            p = PageObject(leitor)
+            p.update(pagina_em(leitor, onde[n - 1]))
+        else:
+            p = leitor.pages[n - 1]
         x0, y0, w, h = _caixa(p)
         for a in p.get("/Annots") or []:
             a = a.get_object()

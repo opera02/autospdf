@@ -711,14 +711,22 @@ class Armazenamento:
     def direto(self, reg: dict, *, dono=None):
         """O conteúdo como arquivo de acesso direto. A primeira abertura confere o arquivo inteiro; as seguintes comparam só os
         trechos lidos com o que foi conferido, para virar a página de um PDF de 600 MB não custar 600 MB de leitura."""
-        with self._abrir(reg, dono, None) as conteudo:
+        with self.abrir_direto(reg, dono=dono) as conteudo:
+            yield conteudo.direto()
+
+    def abrir_direto(self, reg: dict, *, dono=None) -> Conteudo:
+        """O mesmo, para quem precisa do arquivo aberto depois de responder. Quem recebe fecha."""
+        conteudo = self._abrir(reg, dono, None)
+        try:
             oid = uuid.UUID(str(reg["id"]))
             conteudo._resumos = self._resumos.get(oid)
-            f = conteudo.direto()
-            self._resumos[oid] = conteudo._resumos
+            self._resumos[oid] = conteudo.resumos()
             while len(self._resumos) > 64:   # 300 KB por arquivo de 600 MB
                 self._resumos.popitem(last=False)
-            yield f
+            return conteudo
+        except BaseException:
+            conteudo.fechar()
+            raise
 
     def _abrir(self, reg: dict, dono, destino) -> Conteudo:
         oid = uuid.UUID(str(reg["id"]))

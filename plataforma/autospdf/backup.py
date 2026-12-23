@@ -33,16 +33,17 @@ TABELAS = ["organizacoes", "usuarios", "equipes", "membros_equipe", "chaves_api"
            "derivacoes", "compartilhamentos", "verificacoes_tarja", "trabalhos", "auditoria", "conexoes_nextcloud",
            "certificados", "automacoes", "comentarios", "auditoria_exportacoes", "auditoria_ancoras", "conexoes_nuvem", "pedidos_assinatura",
            "pedido_signatarios", "envios_celular", "envio_celular_documentos", "identidades_sso", "tokens_scim",
-           "token_certificados", "token_autorizacoes"]
+           "token_certificados", "token_autorizacoes", "icp_raizes", "icp_autoridades", "icp_lcrs"]
 # Fora da cópia: sessões e o que dura minutos ou descreve os servidores no ar.
 FORA_DA_COPIA = {"sessoes", "autorizacoes_nuvem", "ia_propostas", "fluxos_sso", "bilhetes_sso", "assercoes_sso", "falhas_senha", "nos",
-                 "conjunto", "esquema_migracoes"}
+                 "transferencias",
+                 "conjunto", "esquema_migracoes", "icp_propostas"}
 
 
 # Tabelas criadas por migrações posteriores à primeira entrega: uma cópia antiga pode não tê-las.
 OPCIONAIS = {"organizacoes", "envios", "envio_partes", "conexoes_nextcloud", "certificados", "automacoes", "comentarios", "auditoria_exportacoes", "auditoria_ancoras", "conexoes_nuvem",
              "pedidos_assinatura", "pedido_signatarios", "envios_celular", "envio_celular_documentos", "identidades_sso", "tokens_scim",
-             "token_certificados", "token_autorizacoes"}
+             "token_certificados", "token_autorizacoes", "icp_raizes", "icp_autoridades", "icp_lcrs"}
 _CONSULTA_ORDENADA = {"comentarios": "(SELECT * FROM comentarios ORDER BY criado_em, id)"}
 
 

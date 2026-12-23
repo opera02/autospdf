@@ -13,6 +13,7 @@ revogado entre o pedido e a execução impede o processamento.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import hashlib
 import io
 import json
@@ -24,17 +25,19 @@ import threading
 import time
 import uuid
 import zipfile
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any
 
-from . import capacidade, memoria, observabilidade, pedidos_assinatura, token_a3
-from . import acessibilidade, anexos, anotacoes, auditoria, automacoes, cabecalhos, carimbo, catalogo, certificados, comentarios, desenhos, divisao, execucao_js, exportacao, ferramentas_pdf, formularios, imagem_cor, imagens, inspecao, layout, ocr_blocos, oculto, paragrafos, pdf_util, revisao_ocr, riscos, servicos
+from . import capacidade, celular, chegada, conversoes, envios, memoria, observabilidade, office, pedidos_assinatura, token_a3
+from . import acessibilidade, anexos, anotacoes, auditoria, automacoes, blocos, cabecalhos, carimbo, catalogo, certificados, comentarios, desenhos, divisao, execucao_js, exportacao, ferramentas_pdf, formularios, icp_guarda, icp_rede, imagem_cor, imagens, inspecao, layout, ocr_blocos, oculto, paragrafos, pdf_util, recorte, revisao_ocr, riscos, servicos
 from .adaptadores.pdfcraft import FalhaExecucao, PdfCraft, ResultadoAuditoria
 from .adaptadores.stirling import ErroNucleo, Stirling
 from .armazenamento import Armazenamento, CotaExcedida, DestinoIndisponivel
 from . import autorizacao
-from .autorizacao import NaoEncontrado, SemPermissao, documento_do_dono, principal_do_usuario, versao_para_leitura
+from .autorizacao import NaoEncontrado, Principal, SemPermissao, documento_do_dono, principal_do_usuario, versao_para_leitura
 
 log = logging.getLogger("autospdf.trabalhos")
 
@@ -79,18 +82,43 @@ def teto_ocr(op: catalogo.Operacao, paginas: int) -> float:
     return min(TETO_OCR_S, prazo_total(op) + SEGUNDOS_POR_PAGINA_OCR * paginas)
 
 
-def conferir_tamanho(config, op: catalogo.Operacao, versoes: list[dict]) -> None:
+def conferir_tamanho(config, op: catalogo.Operacao, soma: int) -> None:
     """Recusa o que não cabe na memória dos contêineres antes de começar (ADR 79)."""
-    soma, maximo = sum(v["tamanho"] for v in versoes), capacidade.maximo_mb(config, op.id)
+    maximo = capacidade.maximo_mb(config, op.id)
     if soma > maximo * 1024 * 1024:
         raise ErroTrabalho("arquivo_grande_para_operacao", capacidade.mensagem(op, soma, maximo))
 
 
+def conferir_passos(config, operacoes: list[str], tamanho: int, primeiro: int = 1) -> None:
+    """O mesmo, para cada passo de uma sequência. O passo que não existe mais é recusado na hora dele."""
+    for i, op_id in enumerate(operacoes, primeiro):
+        if (op := catalogo.OPERACOES.get(op_id)) is not None:
+            try:
+                conferir_tamanho(config, op, tamanho)
+            except ErroTrabalho as e:
+                e.mensagem = f"Passo {i} ({op.nome}): {e.mensagem}"
+                raise
+
+
+def sequencia(conexao, chaveiro, usuario_id, op_id: str, parametros: dict) -> list[str]:
+    """As operações dos passos de uma automação ou de uma proposta do assistente; vazia nas outras operações."""
+    if op_id == "executar_automacao":
+        r = automacoes.do_usuario(conexao, usuario_id, parametros.get("automacao"))
+        return [x["operacao"] for x in r["passos"]] if r else []
+    if op_id == "executar_proposta_ia":
+        from . import ia
+
+        r = conexao.execute("SELECT * FROM ia_propostas WHERE id::text = %s AND usuario_id = %s", (str(parametros.get("proposta")), usuario_id)).fetchone()
+        return [x["operacao"] for x in ia.abrir_passos(chaveiro, r["id"], r["passos_selado"])] if r else []
+    return []
+
+
 def conferir_fila(conexao, config, *, op: catalogo.Operacao, solicitante_id: uuid.UUID, versoes: list[dict], chave_idempotencia: str | None = None) -> None:
     """Antes de enfileirar: quantos trabalhos a pessoa já tem abertos e quanto as entradas ocupam na memória do trabalhador."""
-    if sum(v["tamanho"] for v in versoes) > config.max_soma_mb * 1024 * 1024:
+    soma = sum(v["tamanho"] for v in versoes)
+    if soma > config.max_soma_mb * 1024 * 1024:
         raise ErroTrabalho("entradas_grandes", f"Os arquivos somados passam de {config.max_soma_mb:.0f} MB. Divida em partes menores.")
-    conferir_tamanho(config, op, versoes)
+    conferir_tamanho(config, op, soma)
     if chave_idempotencia and conexao.execute("SELECT 1 FROM trabalhos WHERE solicitante_id = %s AND chave_idempotencia = %s",
                                               (solicitante_id, chave_idempotencia)).fetchone():
         return   # repetição de um pedido já aceito: devolve o mesmo trabalho
@@ -127,6 +155,32 @@ def enfileirar(conexao, chaveiro, *, operacao: str, parametros: dict, entradas: 
     return linha
 
 
+def pedir(conexao, config, chaveiro, p: Principal, op: catalogo.Operacao, parametros: dict, entradas: list, *, chave: str | None = None,
+          lote_id: uuid.UUID | None = None, conferir=lambda versoes: None) -> tuple[dict, list[dict]]:
+    """Enfileira em nome de `p`, com a leitura de cada entrada conferida, e devolve o trabalho e as versões. `conferir(versoes)` é o que
+    a operação exige além disso."""
+    versoes = [versao_para_leitura(conexao, p, vid, f"operacao.{op.id}") for vid in entradas]
+    if p.tipo != "sistema":   # a verificação que a política da instalação exige não conta no limite da pessoa
+        conferir_fila(conexao, config, op=op, solicitante_id=p.usuario_id, versoes=versoes, chave_idempotencia=chave)
+        conferir_passos(config, sequencia(conexao, chaveiro, p.usuario_id, op.id, parametros), sum(v["tamanho"] for v in versoes))
+    conferir(versoes)
+    t = enfileirar(conexao, chaveiro, operacao=op.id, parametros=parametros, entradas=[v["id"] for v in versoes], solicitante_id=p.usuario_id,
+                   canal=p.canal, chave_idempotencia=chave, lote_id=lote_id, escopos=None if p.tipo == "sessao" else sorted(p.escopos), chave_id=p.chave_id)
+    auditoria.de(conexao, p, "trabalho.criar", "trabalho", t["id"], detalhe={"operacao": op.id, "entradas": [str(v["id"]) for v in versoes],
+                                                                             **({"lote": str(lote_id)} if lote_id else {})})
+    return t, versoes
+
+
+def cancelar(conexao, p: Principal, trabalho_id) -> dict | None:
+    """O trabalho cancelado, ou None se não é da pessoa ou já terminou."""
+    t = conexao.execute("""UPDATE trabalhos SET estado = 'cancelado', concluido_em = now(), lease_ate = NULL, parametros = '{}'::jsonb
+                            WHERE id::text = %s AND solicitante_id = %s AND estado IN ('pendente', 'executando') RETURNING *""",
+                        (str(trabalho_id), p.usuario_id)).fetchone()
+    if t is not None:
+        auditoria.de(conexao, p, "trabalho.cancelar", "trabalho", t["id"])
+    return t
+
+
 def publico(t: dict) -> dict:
     """Visão do trabalho para o usuário: sem parâmetros sigilosos."""
     op = catalogo.OPERACOES.get(t["operacao"])
@@ -135,7 +189,7 @@ def publico(t: dict) -> dict:
         if nome in params:
             params[nome] = "••••"
     return {
-        "id": str(t["id"]), "operacao": t["operacao"], "estado": t["estado"], "parametros": params,
+        "id": str(t["id"]), "operacao": t["operacao"], "nome": op.nome if op else t["operacao"], "estado": t["estado"], "parametros": params,
         "entradas": [str(e) for e in t["entradas"]], "canal": t["canal"], "tentativas": t["tentativas"],
         "progresso": t.get("progresso") if t["estado"] == "executando" else None,
         "resultado": {k: v for k, v in (t["resultado"] or {}).items() if not k.startswith("_")} if t["resultado"] else None, "erro": ({"codigo": t["erro_codigo"], "mensagem": t["erro_mensagem"]} if t["erro_codigo"] else None),
@@ -321,16 +375,20 @@ class Executor:
             self._falhar(t, "falha_interna", "Falha interna ao processar. A equipe técnica pode consultar o registro técnico.", True)
         finally:
             parar.set()
+            if t["operacao"] in conversoes.OPERACOES.values():
+                envios.acertar(self.banco, self.arm, t["solicitante_id"])   # recusado: as partes saem já, sem esperar a limpeza
 
     # -- execução
     def _executar(self, t: dict) -> None:
         op = catalogo.OPERACOES.get(t["operacao"])
         if op is None:
             raise ErroTrabalho("operacao_desconhecida", "Operação desconhecida.")
+        if op.id in conversoes.OPERACOES.values():
+            return self._converter_envio(t, op)
         with self.banco.conexao() as c:
             p = _quem_pediu(c, t)
             versoes = [versao_para_leitura(c, p, vid, "trabalho.executar") for vid in t["entradas"]]
-            conferir_tamanho(self.config, op, versoes)   # trabalho anterior ao limite, ou pedido pela política da instalação
+            conferir_tamanho(self.config, op, sum(v["tamanho"] for v in versoes))   # trabalho anterior ao limite, ou pedido pela política da instalação
             registros = [self.arm.registro(c, v["blob_id"]) for v in versoes]
         soma = sum(v["tamanho"] for v in versoes)
         op = self._op = capacidade.com_prazo(op, soma)
@@ -353,6 +411,73 @@ class Executor:
             finally:
                 if parte > 0.1:
                     memoria.devolver_ao_sistema()
+
+    # -- Office e imagens que chegaram em partes (ADR 83)
+    def _converter_envio(self, t: dict, op: catalogo.Operacao) -> None:
+        with self.banco.conexao() as c:
+            envio, _, _ = self._envio_vigente(c, t)
+            partes = envios.registros(c, self.arm, envio["id"])
+        tamanho = envio["tamanho"]
+        conferir_tamanho(self.config, op, tamanho)   # a memória pode ter diminuído enquanto o arquivo chegava
+        op = self._op = capacidade.com_prazo(op, tamanho)
+        with self._lugar_na_memoria(capacidade.parte_da_memoria(self.config, op, tamanho)):
+            try:
+                feito = self._convertido(t, op, envio, partes)
+            except conversoes.ConversaoRecusada as ex:
+                raise ErroTrabalho(ex.codigo, ex.mensagem) from None
+            except riscos.RiscoRecusado as ex:   # sem o aceite, as partes ficam para a pessoa responder (envios.acertar)
+                raise ErroTrabalho(ex.codigo, ex.mensagem) from None
+            pdf_util.validar_pdf(feito.pdf, self.config.max_resultado_bytes)
+            self._publicar_envio(t, op, feito)
+
+    def _convertido(self, t: dict, op: catalogo.Operacao, envio: dict, partes: list[dict]) -> conversoes.Convertido:
+        params, opcoes = t["parametros"], envio["opcoes"]
+        arquivos, sha256 = conversoes.repartir(envios.blocos(self.arm, partes), opcoes.get("tamanhos") or [envio["tamanho"]])
+        if params.get("sha256") and params["sha256"] != sha256:
+            raise ErroTrabalho("arquivo_corrompido", "O arquivo montado é diferente do que saiu do seu computador. Envie de novo.")
+        if envio["tipo"] == "office":
+            return conversoes.office_em_pdf(self.stirling, self.config, envio["nome"], arquivos[0], aceite=params.get("aceite") or "", canal=t["canal"],
+                                            max_expandido=office.max_expandido(envio["tamanho"]), timeout_s=op.timeout_s)
+        return conversoes.imagens_em_pdf(self.stirling, arquivos, ajuste=opcoes["ajuste"], cores=opcoes["cores"], timeout_s=op.timeout_s,
+                                         rotulo="Foto" if envio["celular_id"] else "Imagem")
+
+    def _envio_vigente(self, c, t: dict, *, travar: bool = False) -> tuple[dict, Principal, dict | None]:
+        """O envio, quem o fez e a sessão do celular, como estão agora: a espera na fila e a conversão demoram."""
+        try:
+            p = _quem_pediu(c, t)
+        except NaoEncontrado:
+            raise ErroTrabalho("acesso_revogado", envios.ACESSO_REVOGADO) from None
+        p = dataclasses.replace(p, tipo="celular" if t["canal"] == "celular" else "chave_api" if t["chave_id"] else "sessao", chave_id=t["chave_id"])
+        envio = envios.do_trabalho(c, t["id"], travar=travar)
+        if envio is None:
+            raise TrabalhoEncerrado()
+        try:
+            return envio, p, celular.ainda_aberta(c, envio, travar=travar)
+        except envios.ErroEnvio as ex:
+            raise ErroTrabalho(ex.codigo, ex.mensagem) from None
+
+    def _publicar_envio(self, t: dict, op: catalogo.Operacao, feito: conversoes.Convertido) -> None:
+        with self.banco.conexao() as c:
+            if not self._travar(c, t):
+                return
+            envio, p, sessao = self._envio_vigente(c, t, travar=True)
+            sobras = envios.soltar(c, envio["id"])   # antes de gravar: na cota, as partes dão lugar ao PDF
+            nome = envio["nome"].rpartition(".")[0] if envio["tipo"] == "office" else envio["nome"]
+            d, v = servicos.criar_documento(c, self.arm, dono_id=p.usuario_id, nome=nome, pasta=envio["pasta"], dados=feito.pdf)
+            fotos = len(envio["opcoes"].get("tamanhos", []))
+            if sessao is not None:
+                celular.registrar(c, p, sessao, v, envio["tamanho"], fotos)
+            else:
+                auditoria.de(c, p, f"documento.{op.id}", "documento", d["id"],
+                             detalhe={"versao": str(v["id"]), **({"imagens": fotos} if fotos else {"formato": feito.formato})})
+            if feito.aceito:
+                auditoria.de(c, p, "risco.aceitar", "documento", d["id"], detalhe={**feito.aceito, "versao": str(v["id"])})
+            corpo = {"id": str(d["id"]), "nome": d["nome"], "pasta": d["pasta"], "versao_atual": servicos.versao_publica(c, v), "avisos": list(feito.avisos)}
+            corpo["automacao"] = chegada.disparar_pasta(c, self.config, self.arm.chaveiro, p, d, v)
+            envios.terminar(c, envio["id"], json.dumps(corpo))
+            self._concluir(c, t, op, {"saidas": [{"documento_id": str(d["id"]), "versao_id": str(v["id"]), "numero": v["numero"], "paginas": v["paginas"],
+                                                  "sha256": v["sha256"], "tamanho": v["tamanho"]}]})
+        envios.apagar_objetos(self.arm, sobras)
 
     def _com_as_entradas(self, t: dict, op: catalogo.Operacao, p, versoes: list[dict], entradas: list[bytes]) -> None:
         params = dict(t["parametros"] or {})
@@ -380,9 +505,7 @@ class Executor:
             return
         if op.id == "validar_assinaturas":
             assinaturas = [_assinatura_publica(a) for a in self.stirling.validar_assinaturas(entradas[0])]
-            self._publicar_relatorio(t, op, versoes, {
-                "assinaturas": assinaturas, "total": len(assinaturas),
-                "aviso": "Conferência técnica de integridade e certificado. Não substitui a validação jurídica e não confirma ICP-Brasil."})
+            self._publicar_relatorio(t, op, versoes, icp_guarda.relatorio(self.banco, icp_rede.cliente(self.config), entradas[0], assinaturas, params["mostrar_cpf"]))
             return
         if op.id in ("informacoes_pdf", "verificar_pdfa", "javascript_pdf", "informacao_oculta", "verificar_acessibilidade"):
             self._inspecionar(t, op, versoes, entradas[0])
@@ -423,9 +546,9 @@ class Executor:
             documentos = [(servicos.nome_seguro(v["documento_nome"]), d) for v, d in zip(versoes, entradas)]
             saidas, conferencia = self._saida_unica(op, versoes[0], anexos.criar_portfolio(self.stirling, documentos, params["titulo"]))
         elif op.id == "executar_automacao":
-            saidas, conferencia, verificar = self._automacao(t, versoes[0], entradas[0], params)
+            saidas, conferencia, verificar = self._automacao(t, versoes[0], entradas, params)
         elif op.id == "executar_proposta_ia":
-            saidas, conferencia, verificar = self._proposta_ia(t, versoes[0], entradas[0], params)
+            saidas, conferencia, verificar = self._proposta_ia(t, versoes[0], entradas, params)
         elif op.id == "gravar_comentarios":
             saidas, conferencia = self._gravar_comentarios(op, versoes[0], entradas[0], params)
         elif op.id == "aplicar_revisao_ocr":
@@ -450,7 +573,7 @@ class Executor:
         if op.id == "ocr":
             return self._ocr(op, versao, dados, params)
         if op.id == "tarjar_regioes":
-            return self._transformar(op, versao, dados, params, ferramentas_pdf.campos_tarja(dados, params["regioes"]))
+            return self._tarjar_regioes(op, versao, dados, params)
         if op.id in ("preencher_formulario", "criar_campos", "editar_campos"):
             return self._formulario(op, versao, dados, params)
         if op.id == "adicionar_anexos":
@@ -495,11 +618,11 @@ class Executor:
             if resta <= 0:
                 raise ErroTrabalho("tempo_excedido", "A operação passou do tempo máximo. Aplique em menos páginas por vez.")
             try:
-                r = self.stirling.chamar(op.endpoint, [("entrada.pdf", atual)], campos, timeout_s=resta, anexos=anexos_)
+                atual = self._nucleo(op, params, atual, lambda pdf, _p, c=campos, a=anexos_, s=resta: self.stirling.chamar(
+                    op.endpoint, [("entrada.pdf", pdf)], c, timeout_s=s, anexos=a).conteudo)
             except ErroNucleo as e:
                 raise imagem_cor.traduzir_erro(op.id, e) from e
-            pdf_util.validar_pdf(r.conteudo, self.config.max_resultado_bytes)
-            atual = r.conteudo
+            pdf_util.validar_pdf(atual, self.config.max_resultado_bytes)
         conferencia = imagem_cor.conferir(op.id, dados, atual, params)
         if conferencia["estado"] != "conferida":
             raise ErroTrabalho("conferencia_divergente", "A conferência independente do resultado falhou: " + conferencia["motivo"]
@@ -539,7 +662,9 @@ class Executor:
         """Lê as páginas sem texto. A leitura inteira vai só para o relatório cifrado; o resultado tem contagens."""
         idioma, texto = params["idioma"], params.get("paginas") or ""
         paginas = self._paginas_ocr(dados, texto)
-        leitura = self._pdfcraft(lambda m: m.ler_ocr(dados, idioma, paginas))
+        with self._recorte(op, dados, paginas) as r:
+            leitura = self._pdfcraft(lambda m: m.ler_ocr(r.pdf, idioma, paginas and r.levar(paginas)))
+            leitura["paginas"] = r.trazer(leitura["paginas"])
         if not revisao_ocr.lidas(leitura):
             if any(p.get("pulada") == revisao_ocr.SEM_IDIOMA for p in leitura["paginas"]):
                 raise ErroTrabalho("idioma_indisponivel", "O idioma escolhido não está instalado no Tesseract deste servidor. "
@@ -576,15 +701,19 @@ class Executor:
         except revisao_ocr.CorrecaoInvalida as e:
             raise ErroTrabalho("parametro_invalido", f"Correções: {e}") from None
         paginas = self._paginas_ocr(dados, rel["paginas_pedidas"])
-        novo, releitura = self._pdfcraft(lambda m: m.aplicar_revisao_ocr(dados, rel["idioma"], paginas, correcoes))
-        if not revisao_ocr.coincidem(revisada, releitura):
-            raise ErroTrabalho("leitura_divergente", "A nova leitura das páginas não coincidiu com a que você revisou, então as posições das "
-                                                     "correções não valem mais. Nada foi gravado. Leia o texto de novo e refaça a revisão.")
-        pdf_util.validar_pdf(novo, self.config.max_resultado_bytes)
-        conferencia = revisao_ocr.conferir(dados, novo, revisada, correcoes)
-        if conferencia["estado"] != "conferida":
-            raise ErroTrabalho("conferencia_divergente", "A conferência independente do resultado falhou: " + conferencia["motivo"]
-                               + " O resultado foi descartado.")
+        with self._recorte(op, dados, paginas) as r:
+            revisada, correcoes = {**revisada, "paginas": r.levar(revisada["paginas"])}, r.levar(correcoes)
+            novo, releitura = self._pdfcraft(lambda m: m.aplicar_revisao_ocr(r.pdf, rel["idioma"], paginas and r.levar(paginas), correcoes))
+            if not revisao_ocr.coincidem(revisada, releitura):
+                raise ErroTrabalho("leitura_divergente", "A nova leitura das páginas não coincidiu com a que você revisou, então as posições das "
+                                                         "correções não valem mais. Nada foi gravado. Leia o texto de novo e refaça a revisão.")
+            pdf_util.validar_pdf(novo, self.config.max_resultado_bytes)
+            conferencia = revisao_ocr.conferir(r.pdf, novo, revisada, correcoes)
+            if conferencia["estado"] != "conferida":
+                raise ErroTrabalho("conferencia_divergente", "A conferência independente do resultado falhou: " + conferencia["motivo"]
+                                   + " O resultado foi descartado.")
+            novo = r.devolver(novo, conteudo=True)
+            conferencia["paginas"] = r.total or conferencia["paginas"]
         return [Saida(novo, f"{servicos.nome_seguro(versao['documento_nome'])[:-4]}{op.sufixo}.pdf")], conferencia
 
     # ------------------------------------------------------------------ editor livre de parágrafos (PDF-32)
@@ -601,10 +730,12 @@ class Executor:
         resultado do trabalho tem contagens. O tamanho e a rotação das páginas vêm do pypdf, não do componente."""
         texto = params.get("paginas") or ""
         paginas = self._paginas_paragrafos(dados, texto)
-        lido = self._pdfcraft(lambda m: m.ler_paragrafos(dados, paginas))
-        geometria = paragrafos.geometria(dados)
-        leitura = {"paginas": [{"pagina": p["pagina"], "largura": geometria[p["pagina"] - 1][0], "altura": geometria[p["pagina"] - 1][1],
-                                "rotacao": geometria[p["pagina"] - 1][2], "paragrafos": p["paragrafos"]} for p in lido["paginas"]]}
+        with self._recorte(op, dados, paginas) as r:
+            lido = self._pdfcraft(lambda m: m.ler_paragrafos(r.pdf, r.levar(paginas)))
+            geometria = paragrafos.geometria(r.pdf)
+            leitura = {"paginas": r.trazer([
+                {"pagina": p["pagina"], "largura": geometria[p["pagina"] - 1][0], "altura": geometria[p["pagina"] - 1][1],
+                 "rotacao": geometria[p["pagina"] - 1][2], "paragrafos": p["paragrafos"]} for p in lido["paginas"]])}
         if not any(x for p in leitura["paginas"] for x in p["paragrafos"] if not x["recorte"]):
             raise ErroTrabalho("sem_texto_editavel", "As páginas escolhidas não têm texto editável. Em página digitalizada, use antes "
                                                      "“Reconhecer texto (OCR)” ou “Revisar texto reconhecido (OCR)”.")
@@ -621,16 +752,21 @@ class Executor:
             paragrafos.conferir_referencias(leitura, edicoes)
         except paragrafos.EdicaoInvalida as e:
             raise ErroTrabalho("parametro_invalido", f"Alterações: {e}") from None
-        pedido = paragrafos.pedido_componente(leitura, edicoes)
-        novo, feito = self._pdfcraft(lambda m: m.editar_paragrafos(dados, pedido))
-        if not paragrafos.coincidem(leitura, feito):
-            raise ErroTrabalho("leitura_divergente", "A página lida de novo não coincidiu com a que você editou, então os números dos parágrafos "
-                                                     "não valem mais. Nada foi gravado. Abra o texto para edição de novo e refaça as alterações.")
-        pdf_util.validar_pdf(novo, self.config.max_resultado_bytes)
-        conferencia = paragrafos.conferir(dados, novo, leitura, edicoes, feito)
-        if conferencia["estado"] != "conferida":
-            raise ErroTrabalho("conferencia_divergente", "A conferência independente do resultado falhou: " + conferencia["motivo"]
-                               + " O resultado foi descartado.")
+        paginas = sorted({e["pagina"] for e in edicoes})
+        with self._recorte(op, dados, paginas) as r:
+            leitura, edicoes = {"paginas": r.levar([p for p in leitura["paginas"] if p["pagina"] in paginas])}, r.levar(edicoes)
+            pedido = paragrafos.pedido_componente(leitura, edicoes)
+            novo, feito = self._pdfcraft(lambda m: m.editar_paragrafos(r.pdf, pedido))
+            if not paragrafos.coincidem(leitura, feito):
+                raise ErroTrabalho("leitura_divergente", "A página lida de novo não coincidiu com a que você editou, então os números dos parágrafos "
+                                                         "não valem mais. Nada foi gravado. Abra o texto para edição de novo e refaça as alterações.")
+            pdf_util.validar_pdf(novo, self.config.max_resultado_bytes)
+            conferencia = paragrafos.conferir(r.pdf, novo, leitura, edicoes, feito)
+            if conferencia["estado"] != "conferida":
+                raise ErroTrabalho("conferencia_divergente", "A conferência independente do resultado falhou: " + conferencia["motivo"]
+                                   + " O resultado foi descartado.")
+            novo = r.devolver(novo, conteudo=True)
+            conferencia |= {"paginas": r.total or conferencia["paginas"], **{k: r.trazer(conferencia[k]) for k in ("paginas_editadas", "sobreposicoes")}}
         return [Saida(novo, f"{servicos.nome_seguro(versao['documento_nome'])[:-4]}{op.sufixo}.pdf")], conferencia
 
     def _vez_no_pedido(self, c, pedido_id: str, t: dict, versao: dict, *, travar: bool = True) -> dict:
@@ -786,8 +922,8 @@ class Executor:
                                  [*op.fixos, ("horizontalDivisions", str(colunas - 1)), ("verticalDivisions", str(linhas - 1))], timeout_s=op.timeout_s)
         novo = r.conteudo
         if params.get("eliminar_fora"):
-            novo = self.stirling.chamar("/api/v1/misc/flatten", [("entrada.pdf", novo)], [("flattenOnlyForms", "false"), ("renderDpi", "200")],
-                                        timeout_s=op.timeout_s).conteudo
+            novo = self._em_blocos(op, novo, blocos.PAGINAS, lambda pdf, _p: self.stirling.chamar(
+                "/api/v1/misc/flatten", [("entrada.pdf", pdf)], [("flattenOnlyForms", "false"), ("renderDpi", "200")], timeout_s=op.timeout_s).conteudo)
         pdf_util.validar_pdf(novo, self.config.max_resultado_bytes)
         if ferramentas_pdf.info_paginas(novo)["paginas"] != total:
             raise ErroTrabalho("conferencia_divergente", "A conferência independente encontrou seções a mais ou a menos. O resultado foi descartado.")
@@ -826,6 +962,7 @@ class Executor:
             r = self.stirling.chamar(op.endpoint, [("entrada.pdf", fixado)], list(op.fixos), timeout_s=op.timeout_s)
             achadas = layout.areas_de_conteudo(fixado, r.conteudo, float(params["folga"]) * 72 / 25.4)
             areas = {n: achadas[n] for n in paginas if n in achadas}
+            del fixado, r   # duas cópias do arquivo
         novo = layout.recortar(dados, areas)
         if params.get("eliminar_fora"):
             novo = self.stirling.chamar("/api/v1/misc/flatten", [("entrada.pdf", self._fixar(novo)[0])],
@@ -864,20 +1001,20 @@ class Executor:
         nome = servicos.nome_seguro(versao["documento_nome"])[:-4]
         return [Saida(r.conteudo, f"{nome}{op.sufixo}.pdf")], {"estado": "conferida", "leitor": "pypdf", "paginas": depois}
 
-    def _automacao(self, t: dict, versao: dict, dados: bytes, params: dict) -> tuple[list[Saida], dict, bool]:
+    def _automacao(self, t: dict, versao: dict, entradas: list[bytes], params: dict) -> tuple[list[Saida], dict, bool]:
         """Automação salva pela própria pessoa, ainda ativa."""
         with self.banco.conexao() as c:
             r = automacoes.do_usuario(c, t["solicitante_id"], params["automacao"])
         if r is None or not r["ativa"]:
             raise ErroTrabalho("automacao_indisponivel", "A automação foi removida ou está desativada.")
         passos = automacoes.abrir(self.arm.chaveiro, r["id"], r["passos"])
-        saidas, relatorio, verificar = self._em_sequencia(versao, dados, passos, automacoes.operacoes_permitidas(), "automações")
+        saidas, relatorio, verificar = self._em_sequencia(versao, entradas, passos, automacoes.operacoes_permitidas(), "automações")
         saidas = self._nomear_sequencia(versao, r["nome"], saidas)
         with self.banco.conexao() as c:
             c.execute("UPDATE automacoes SET execucoes = execucoes + 1 WHERE id = %s", (r["id"],))
         return saidas, {"estado": "concluida", "automacao": {"id": str(r["id"]), "nome": r["nome"]}, "passos": relatorio}, verificar
 
-    def _proposta_ia(self, t: dict, versao: dict, dados: bytes, params: dict) -> tuple[list[Saida], dict, bool]:
+    def _proposta_ia(self, t: dict, versao: dict, entradas: list[bytes], params: dict) -> tuple[list[Saida], dict, bool]:
         """Passos propostos pelo assistente e confirmados pela pessoa (ADR 47), revalidados pelas regras de hoje."""
         from . import ia
 
@@ -887,7 +1024,7 @@ class Executor:
         if r is None:
             raise ErroTrabalho("proposta_indisponivel", "A proposta do assistente não existe mais. Peça de novo.")
         passos = ia.abrir_passos(self.arm.chaveiro, r["id"], r["passos_selado"])
-        saidas, relatorio, verificar = self._em_sequencia(versao, dados, passos, ia.operacoes_da_ia(), "o assistente")
+        saidas, relatorio, verificar = self._em_sequencia(versao, entradas, passos, ia.operacoes_da_ia(), "o assistente")
         saidas = self._nomear_sequencia(versao, "Assistente", saidas)
         return saidas, {"estado": "concluida", "proposta": str(r["id"]), "passos": relatorio}, verificar
 
@@ -898,14 +1035,17 @@ class Executor:
             return [Saida(saidas[0].dados, f"{rotulo}.pdf")]
         return [Saida(s.dados, servicos.nome_seguro(f"{rotulo}{s.final or f' parte {j}'}.pdf")) for j, s in enumerate(saidas, 1)]
 
-    def _em_sequencia(self, versao: dict, dados: bytes, passos: list[dict], permitidas, quem: str) -> tuple[list[Saida], list[dict], bool]:
+    def _em_sequencia(self, versao: dict, entradas: list[bytes], passos: list[dict], permitidas, quem: str) -> tuple[list[Saida], list[dict], bool]:
         """Passos em sequência, em memória; só o resultado final é publicado. Os parâmetros são revalidados pelo
-        catálogo e os sigilosos abertos só aqui."""
-        atual, relatorio, verificar, saidas = dados, [], False, []
+        catálogo e os sigilosos abertos só aqui. O original sai de `entradas`: depois do primeiro passo, ninguém mais precisa dele."""
+        atual, relatorio, verificar, saidas = entradas.pop(), [], False, []
+        conferir_passos(self.config, [passo["operacao"] for passo in passos], len(atual))   # de novo: a memória pode ter diminuído na espera
         for i, passo in enumerate(passos, 1):
             sop = catalogo.OPERACOES.get(passo["operacao"])
             if sop is None or sop.id not in permitidas:
                 raise ErroTrabalho("operacao_nao_automatizavel", f"Passo {i}: a operação não está mais disponível para {quem}.")
+            conferir_passos(self.config, [sop.id], len(atual), i)   # o passo anterior pode ter devolvido mais do que recebeu
+            sop = capacidade.com_prazo(sop, len(atual))
             try:
                 sparams = catalogo.validar_parametros(sop, passo["parametros"])
                 saidas, conf = self._passo(sop, versao, atual, sparams)
@@ -926,6 +1066,10 @@ class Executor:
     def _auditar(self, dados: bytes) -> ResultadoAuditoria:
         modo = self.config.pdfcraft_modo
         if modo == "servico" and self.verificador is not None:
+            maximo = capacidade.verificador_mb(self.config)
+            if len(dados) > maximo * memoria.MB:   # derrubaria o verificador, com o que ele estivesse fazendo para outra pessoa
+                return ResultadoAuditoria("inconclusiva", codigo="arquivo_grande", motivo=f"Verificação inconclusiva: o arquivo tem {len(dados) / memoria.MB:.0f} MB, "
+                                          f"e o verificador deste servidor lê até {maximo:.0f} MB.")
             return self.verificador.auditar(dados)
         if modo == "processo" and self.pdfcraft is not None:
             return self.pdfcraft.auditar_tarjas(dados)
@@ -941,6 +1085,23 @@ class Executor:
                 return acao(motor)
         except FalhaExecucao as f:
             raise ErroTrabalho(f.codigo, f.mensagem, f.codigo in ("verificador_indisponivel", "tempo_excedido")) from None
+
+    @contextmanager
+    def _recorte(self, op: catalogo.Operacao, dados: bytes, paginas: list[int] | None):
+        """O que o PdfCraft vai receber: o arquivo ou, se for grande demais para ele, só as páginas do pedido (ADR 83). Dentro do bloco os
+        números de página são os do que ele recebeu; nas mensagens que saem, os do documento. Ele não regrava um PDF assinado, nem depois
+        de a pessoa aceitar perder a assinatura: esse também vai por páginas."""
+        try:
+            r = recorte.abrir(dados, paginas, int(capacidade.inteiro_mb(self.config, op.id) * memoria.MB),
+                              separar=op.altera_conteudo and pdf_util.parece_assinado(dados))
+            try:
+                yield r
+            except ErroTrabalho as e:
+                e.mensagem = r.texto(e.mensagem)
+                raise
+        except recorte.Recusado as e:
+            log.warning("%s só com as páginas do pedido: %s (%s)", op.id, e.codigo, type(e.__cause__).__name__)
+            raise ErroTrabalho(e.codigo, e.mensagem) from e
 
     def _executar_javascript(self, t: dict, op: catalogo.Operacao, p, versoes: list[dict], dados: bytes, params: dict) -> None:
         """PDF-37 (ADR 71). Só vira versão nova se algum campo mudou; o relatório, com o texto do código, vai cifrado."""
@@ -974,24 +1135,33 @@ class Executor:
         try:
             if op.id == "substituir_texto":
                 pedido = anotacoes.pedido_substituicao(params, info["paginas"])
-                novo, feito = self._pdfcraft(lambda m: m.substituir_texto(dados, **pedido))
-                if not feito["substituidos"] or not feito["alterado"]:
-                    raise ErroTrabalho("texto_nao_encontrado", anotacoes.mensagem_nada_substituido(feito))
             elif op.id == "desenhar":
                 pedido = desenhos.pedido(params["desenhos"], info, params.get("_autor", ""))
-                novo, feito = self._pdfcraft(lambda m: m.desenhar(dados, **pedido))
             else:
                 pedido = anotacoes.pedido_anotacao(params, info, params.get("_autor", ""))
-                novo, feito = self._pdfcraft(lambda m: m.anotar(dados, **pedido))
         except anotacoes.PedidoInvalido as e:
             raise ErroTrabalho("parametro_invalido", e.mensagem) from None
         except desenhos.DesenhoInvalido as e:
             raise ErroTrabalho("parametro_invalido", str(e)) from None
-        pdf_util.validar_pdf(novo, self.config.max_resultado_bytes)
-        conferencia = anotacoes.conferir(op.id, dados, novo, pedido, feito)
-        if conferencia["estado"] == "divergente":
-            raise ErroTrabalho("conferencia_divergente", "A conferência independente falhou: " + conferencia["motivo"]
-                               + " O resultado foi descartado.")
+        no_lugar = pedido.get("areas") or pedido.get("desenhos")   # o que tem página própria; o resto é por trecho, e sem páginas vale para todas
+        with self._recorte(op, dados, [x["pagina"] for x in no_lugar] if no_lugar else pedido["paginas"]) as r:
+            pedido = {k: r.levar(v) if k in ("paginas", "areas", "desenhos") else v for k, v in pedido.items()}
+            if op.id == "substituir_texto":
+                novo, feito = self._pdfcraft(lambda m: m.substituir_texto(r.pdf, **pedido))
+                if not feito["substituidos"] or not feito["alterado"]:
+                    raise ErroTrabalho("texto_nao_encontrado", anotacoes.mensagem_nada_substituido(feito))
+            elif op.id == "desenhar":
+                novo, feito = self._pdfcraft(lambda m: m.desenhar(r.pdf, **pedido))
+            else:
+                novo, feito = self._pdfcraft(lambda m: m.anotar(r.pdf, **pedido))
+            pdf_util.validar_pdf(novo, self.config.max_resultado_bytes)
+            conferencia = anotacoes.conferir(op.id, r.pdf, novo, pedido, feito)
+            if conferencia["estado"] == "divergente":
+                raise ErroTrabalho("conferencia_divergente", "A conferência independente falhou: " + conferencia["motivo"]
+                                   + " O resultado foi descartado.")
+            novo = r.devolver(novo, conteudo=op.id == "substituir_texto")
+            if "paginas" in conferencia:
+                conferencia["paginas"] = r.trazer(conferencia["paginas"])
         resumo = {k: feito[k] for k in ("substituidos", "ignorados", "ocorrencias", "anotacoes", "busca_completa") if k in feito}
         return [Saida(novo, f"{servicos.nome_seguro(versao['documento_nome'])[:-4]}{op.sufixo}.pdf")], {**conferencia, **resumo}
 
@@ -1037,8 +1207,6 @@ class Executor:
                 paginas += ferramentas_pdf.info_paginas(d)["paginas"]
             except ferramentas_pdf.ErroPdf as e:
                 raise ErroTrabalho(e.codigo, f"No documento {i} da lista: {e.mensagem}") from None
-        if sum(map(len, entradas)) > self.config.max_upload_bytes:
-            raise ErroTrabalho("lote_grande", f"Os documentos somam mais de {self.config.max_upload_mb} MB. Numere em partes: o resultado informa o próximo número.")
         inicio, digitos = params["inicio"], params["digitos"]
         if inicio + paginas - 1 >= 10 ** digitos:
             raise ErroTrabalho("digitos_insuficientes", f"São {paginas} páginas: os números não cabem em {digitos} dígito(s). Aumente a quantidade de dígitos.")
@@ -1063,7 +1231,7 @@ class Executor:
             nomes = [f"entrada-{i:02d}.pdf" for i in range(1, len(entradas) + 1)]
         r = self.stirling.unir(list(zip(nomes, entradas)), marcadores=bool(params.get("marcadores")),
                                remover_assinaturas=bool(params.get("remover_assinaturas")))
-        pdf_util.validar_pdf(r.conteudo, self.config.max_upload_bytes * max(1, len(entradas)))
+        pdf_util.validar_pdf(r.conteudo, max(self.config.max_resultado_bytes, self.config.max_upload_bytes * len(entradas)))
         conferencia = conferir_ordem(entradas, r.conteudo)
         if conferencia["estado"] == "divergente":
             raise ErroTrabalho("conferencia_divergente",
@@ -1084,6 +1252,7 @@ class Executor:
                     raise ErroTrabalho("tempo_excedido", f"O OCR passou do tempo máximo com {inicio} de {blocos.total} páginas prontas. "
                                                          "Divida o arquivo e faça o OCR de cada parte.")
                 self._avancar(inicio, blocos.total)
+                pdf_util.recolher(len(dados))   # o bloco anterior, sozinho, é pequeno demais para isso
                 r = self.stirling.chamar(op.endpoint, [("entrada.pdf", blocos.bloco(inicio))], campos, timeout_s=op.timeout_s)
                 blocos.receber(inicio, r.conteudo)
             self._avancar(blocos.total, blocos.total)
@@ -1104,16 +1273,82 @@ class Executor:
         vazias = ocr_blocos.paginas_sem_texto(saidas[0].dados)
         return saidas, conferencia if vazias is None else {**conferencia, "paginas_sem_texto": vazias}
 
+    # -- páginas que viram imagem (ADR 83)
+    def _nucleo(self, op: catalogo.Operacao, params: dict, dados: bytes, chamar: Callable[[bytes, list[int] | None], bytes]) -> bytes:
+        """`chamar(pdf, páginas)` com o arquivo inteiro ou, onde o núcleo guardaria a imagem de todas as páginas, com poucas de cada vez."""
+        if blocos.vira_imagem(op.id, params):
+            por_vez = min(blocos.PAGINAS, blocos.PAGINAS_EFEITO) if op.id == "efeito_digitalizacao" else blocos.PAGINAS
+            return self._em_blocos(op, dados, por_vez, chamar, (lambda maximo: blocos.NoLugar(dados, maximo)) if op.id == "cores" else None)
+        if op.id == "tarjar_texto" and len(dados) > self.config.max_upload_bytes:
+            return self._em_blocos(op, dados, blocos.PAGINAS_TEXTO, chamar)
+        return chamar(dados, None)
+
+    def _em_blocos(self, op: catalogo.Operacao, dados: bytes, por_vez: int, chamar: Callable[[bytes, list[int] | None], bytes],
+                   montar: Callable[[int], Any] | None = None) -> bytes:
+        """`montar(máximo de bytes)`: quem separa os blocos e junta o resultado."""
+        cabe_num_pedido = len(dados) <= self.config.max_upload_bytes
+        if cabe_num_pedido and (pdf_util.contar_paginas(dados) or 0) <= por_vez:
+            return chamar(dados, None)
+        maximo = min(self.config.max_entradas_mb, capacidade.nucleo_mb(self.config)) * memoria.MB
+        resultado = int(min(self.config.max_resultado_bytes, capacidade.resultado_mb(self.config, len(dados)) * memoria.MB))
+        try:
+            folhas = montar(resultado) if montar else blocos.Folhas(dados, resultado)
+            fim, feitas = time.monotonic() + min(TETO_OCR_S, prazo_total(op) + blocos.SEGUNDOS_POR_PAGINA * len(folhas.paginas)), 0
+            while feitas < len(folhas.paginas):
+                if time.monotonic() > fim:
+                    raise ErroTrabalho("tempo_excedido", f"A operação passou do tempo máximo com {feitas} de {len(folhas.paginas)} páginas prontas. "
+                                                         "Divida o arquivo e faça uma parte de cada vez.")
+                self._avancar(feitas, len(folhas.paginas))
+                vez = folhas.paginas[feitas:feitas + por_vez]
+                pdf_util.recolher(len(dados))   # o bloco anterior, sozinho, é pequeno demais para isso
+                bloco = folhas.bloco(vez)
+                while len(bloco) > maximo and len(vez) > 1:
+                    vez = vez[:len(vez) // 2]
+                    bloco = folhas.bloco(vez)
+                folhas.receber(vez, chamar(bloco, vez))
+                feitas += len(vez)
+            self._avancar(feitas, feitas)
+            return folhas.terminar()
+        except blocos.ResultadoGrande:
+            raise ErroTrabalho("resultado_grande", f"Nesta operação cada página vira uma imagem, e o resultado passaria de {resultado / memoria.MB:.0f} MB, "
+                               "o máximo deste servidor. Divida o arquivo e faça uma parte de cada vez.") from None
+        except blocos.NaoSepara as e:   # o leitor do núcleo conserta mais do que o pypdf: vai inteiro, se couber
+            log.warning("%s sem blocos: o PDF não pôde ser separado (%s)", op.id, type(e.__cause__).__name__)
+            self._avancar(None, 0)
+            if not cabe_num_pedido or len(dados) > maximo:
+                raise ErroTrabalho("arquivo_grande_para_operacao", "Este PDF não pôde ser separado em blocos de páginas, e inteiro ele é grande demais para "
+                                   "esta operação. Repare ou divida o arquivo e tente de novo.") from None
+            return chamar(dados, None)
+
+    def _tarjar_regioes(self, op: catalogo.Operacao, versao: dict, dados: bytes, params: dict) -> tuple[list[Saida], dict]:
+        """Em PDF grande só as páginas com tarja viram imagem: com todas, o resultado teria muitas vezes o tamanho do original."""
+        ferramentas_pdf.campos_tarja(dados, params["regioes"])   # página que não existe ou de medidas confusas: recusa antes de começar
+        marcadas = sorted({r["pagina"] for r in params["regioes"]})
+        so = marcadas if len(dados) > self.config.max_upload_bytes else None
+
+        def chamar(pdf: bytes, paginas: list[int] | None) -> bytes:
+            onde = {n: k for k, n in enumerate(paginas, 1)} if paginas else None
+            regioes = [{**r, "pagina": onde[r["pagina"]]} for r in params["regioes"] if r["pagina"] in onde] if onde else params["regioes"]
+            return self.stirling.chamar(op.endpoint, [("entrada.pdf", pdf)], catalogo.campos_nucleo(op, params) + ferramentas_pdf.campos_tarja(pdf, regioes),
+                                        timeout_s=op.timeout_s).conteudo
+
+        novo = self._em_blocos(op, dados, blocos.PAGINAS, chamar, lambda maximo: blocos.Folhas(dados, maximo, so))
+        pdf_util.validar_pdf(novo, self.config.max_resultado_bytes)
+        if so and not blocos.sem_texto(novo, marcadas):
+            raise ErroTrabalho("conferencia_divergente", "A conferência independente encontrou texto numa página que devia ter virado imagem. O resultado foi descartado.")
+        base = servicos.nome_seguro(versao["documento_nome"])[:-4]
+        return [Saida(novo, f"{base}{op.sufixo}.pdf")], {"estado": "conferida", "leitor": "pypdf", "paginas_em_imagem": so} if so else {"estado": "nao_aplicavel"}
+
     def _transformar(self, op: catalogo.Operacao, versao: dict, dados: bytes, params: dict,
                      extras: list[tuple[str, str]] | None = None) -> tuple[list[Saida], dict]:
-        r = self.stirling.chamar(op.endpoint, [("entrada.pdf", dados)], catalogo.campos_nucleo(op, params) + (extras or []),
-                                 timeout_s=op.timeout_s)
+        campos = catalogo.campos_nucleo(op, params) + (extras or [])
+        conteudo = self._nucleo(op, params, dados, lambda pdf, _p: self.stirling.chamar(op.endpoint, [("entrada.pdf", pdf)], campos, timeout_s=op.timeout_s).conteudo)
         base = servicos.nome_seguro(versao["documento_nome"])[:-4]
-        if r.conteudo.startswith(b"%PDF-") or b"%PDF-" in r.conteudo[:1024]:
-            pdf_util.validar_pdf(r.conteudo, self.config.max_resultado_bytes)
-            return [Saida(r.conteudo, f"{base}{op.sufixo}.pdf")], {"estado": "nao_aplicavel"}
-        if r.conteudo.startswith(b"PK\x03\x04"):
-            partes = [d for nome, d in extrair_pdfs_zip(r.conteudo, self.config.max_arquivo_bytes)
+        if conteudo.startswith(b"%PDF-") or b"%PDF-" in conteudo[:1024]:
+            pdf_util.validar_pdf(conteudo, self.config.max_resultado_bytes)
+            return [Saida(conteudo, f"{base}{op.sufixo}.pdf")], {"estado": "nao_aplicavel"}
+        if conteudo.startswith(b"PK\x03\x04"):
+            partes = [d for nome, d in extrair_pdfs_zip(conteudo, self.config.max_arquivo_bytes)
                       if not nome.endswith(op.descartar_no_zip or ("\0",))]
             if not partes:
                 raise ErroTrabalho("resposta_invalida", "O resultado não contém PDFs.")
@@ -1221,15 +1456,14 @@ class Executor:
         cabeçalho do núcleo, e só entram formatos da lista abaixo."""
         base, conferencia = servicos.nome_seguro(versao["documento_nome"])[:-4], None
         if op.id in imagem_cor.OPERACOES_ARQUIVO:
-            conteudo, (tipo, ext), conferencia = imagem_cor.exportar(self.stirling, op, dados, params, self.config.max_resultado_bytes)
+            conteudo, (tipo, ext), conferencia = imagem_cor.exportar(op.id, dados, self._exportado(op, dados, params), params, self.config.max_resultado_bytes)
             return f"{base}{op.sufixo}.{ext}", tipo, conteudo, conferencia
         if op.id == "exportar_formulario":
             conteudo = formularios.exportar(self.stirling, dados, params["formato"])
         elif op.id == "extrair_anexos":
             conteudo = anexos.extrair(self.stirling, dados)
         else:
-            conteudo = self.stirling.chamar(op.endpoint, [("entrada.pdf", dados)], catalogo.campos_nucleo(op, params),
-                                            timeout_s=op.timeout_s).conteudo
+            conteudo = self._exportado(op, dados, params)
         if op.id in exportacao.TIPOS and (conteudo or op.id in ("pdf_para_excel", "pdf_para_csv")):
             conteudo, tipo_ext, conferencia = exportacao.concluir(op.id, dados, conteudo, base)
         else:
@@ -1242,6 +1476,21 @@ class Executor:
             raise ErroTrabalho("resposta_invalida", "O núcleo devolveu um formato de resultado inesperado.")
         tipo, ext = tipo_ext
         return f"{base}{op.sufixo}.{ext}", tipo, conteudo, conferencia
+
+    def _exportado(self, op: catalogo.Operacao, dados: bytes, params: dict) -> bytes:
+        def chamar(pdf: bytes, paginas: list[int] | None) -> bytes:
+            campos = catalogo.campos_nucleo(op, params if paginas is None else {**params, "paginas": ""})   # o bloco já é só do que foi pedido
+            try:
+                return self.stirling.chamar(op.endpoint, [("entrada.pdf", pdf)], campos, timeout_s=op.timeout_s).conteudo
+            except ErroNucleo as e:
+                certo = imagem_cor.traduzir_erro(op.id, e)
+                if paginas is not None and getattr(certo, "codigo", "") == "sem_fotos":
+                    return b""
+                raise certo from e
+
+        if op.id not in blocos.EXPORTA_IMAGENS:
+            return chamar(dados, None)
+        return self._em_blocos(op, dados, blocos.PAGINAS, chamar, lambda maximo: blocos.Imagens(dados, maximo, op.id, params.get("paginas")))
 
     def _publicar_arquivo(self, t: dict, op: catalogo.Operacao, versoes: list[dict], nome: str, tipo: str, dados: bytes,
                           conferencia: dict | None = None) -> None:
@@ -1482,7 +1731,7 @@ def _caixa_assinatura(dados: bytes, pagina: int, posicao: str) -> list[tuple[str
     inferior esquerdo da MediaBox, como o núcleo espera)."""
     from pypdf import PdfReader
     try:
-        leitor = PdfReader(io.BytesIO(dados))
+        leitor = PdfReader(pdf_util.como_arquivo(dados))
         total = len(leitor.pages)
     except Exception as e:  # noqa: BLE001
         raise ErroTrabalho("pdf_ilegivel", "Não foi possível ler o PDF para posicionar a assinatura.") from e
@@ -1503,7 +1752,7 @@ def _caixa_imagem(dados: bytes, img, pagina: int, posicao: str, x: float | None,
     recebe coordenadas absolutas da MediaBox (canto inferior esquerdo da imagem) e a altura; a largura segue a proporção."""
     from pypdf import PdfReader
     try:
-        leitor = PdfReader(io.BytesIO(dados))
+        leitor = PdfReader(pdf_util.como_arquivo(dados))
         total = len(leitor.pages)
     except Exception as e:  # noqa: BLE001
         raise ErroTrabalho("pdf_ilegivel", "Não foi possível ler o PDF para posicionar a assinatura.") from e
@@ -1539,7 +1788,7 @@ def _imagens_da_pagina(pg) -> int:
 def _conferir_carimbo(antes: bytes, depois: bytes, n: int) -> dict:
     from pypdf import PdfReader
     try:
-        a, d = PdfReader(io.BytesIO(antes)), PdfReader(io.BytesIO(depois))
+        a, d = PdfReader(pdf_util.como_arquivo(antes)), PdfReader(pdf_util.como_arquivo(depois))
         if len(a.pages) != len(d.pages):
             return {"estado": "divergente", "motivo": "o número de páginas mudou."}
         if _imagens_da_pagina(d.pages[n - 1]) < _imagens_da_pagina(a.pages[n - 1]) + 1:
@@ -1652,10 +1901,7 @@ def extrair_pdfs_zip(dados: bytes, max_por_arquivo: int, max_membros: int = 200)
             total += m.file_size
             if total > max_por_arquivo * 4:
                 raise ErroTrabalho("resultado_excessivo", "O resultado excede o limite de tamanho total.")
-            with z.open(m) as f:
-                conteudo = f.read(max_por_arquivo + 1)
-            if len(conteudo) > max_por_arquivo:
-                raise ErroTrabalho("resultado_excessivo", "Um dos arquivos do resultado excede os limites de tamanho.")
+            conteudo = pdf_util.ler_membro(z, m)
             if conteudo.startswith(b"%PDF-"):
                 saida.append((m.filename, conteudo))
     if not saida:

@@ -15,6 +15,7 @@ import httpx
 import pytest
 
 from autospdf import sinteticos
+from autospdf.adaptadores import nextcloud
 
 AMBIENTE = Path(__file__).resolve().parents[2] / "build" / "dev" / "nextcloud-teste" / "ambiente.json"
 
@@ -103,3 +104,30 @@ def test_nextcloud_real_conectar_listar_importar_exportar(contas, nuvem, estado)
 
     assert ana.delete("/api/v1/integracoes/nextcloud/conexao").status_code == 200
     assert ana.get("/api/v1/integracoes/nextcloud").json()["conectado"] is False
+
+
+def test_nextcloud_real_arquivo_maior_que_um_pedido_vai_e_volta_em_partes(contas, nuvem, estado, monkeypatch):
+    """O envio em partes (uploads/, MKCOL, PUT e MOVE) contra o servidor de verdade: o arquivo chega igual, não sobrescreve e nada
+    sobra na área de envios da conta (ADR 83)."""
+    base, dav, url = nuvem
+    ana = contas["ana"]
+    grande = sinteticos.peticao() + b"\n%" + secrets.token_hex(12_500_000).encode() + b"\n%%EOF\n"   # 25 MB
+    monkeypatch.setattr(estado.config, "max_upload_mb", 5)
+    monkeypatch.setattr(estado.config, "max_arquivo_mb", 60)
+    assert len(grande) > 2 * nextcloud.PARTE_ENVIO and len(grande) > estado.config.max_upload_bytes
+    assert dav.put(url("/Processos/Volume único.pdf"), content=grande).status_code == 201
+    r = ana.c.put("/api/v1/integracoes/nextcloud/conexao", json={"usuario": AMB["usuario"], "senha_app": AMB["senha_app"]}, headers=ana._h())
+    assert r.status_code == 200, r.text
+
+    r = ana.post("/api/v1/integracoes/nextcloud/importar", json={"caminho": f"{base}/Processos/Volume único.pdf"})
+    assert r.status_code == 201, r.text
+    doc = r.json()
+    assert ana.get(f"/api/v1/versoes/{doc['versao_atual']['id']}/conteudo").content == grande
+
+    for nome in ("Volume único.pdf", "Volume único (2).pdf"):
+        r = ana.post(f"/api/v1/arquivos/{doc['id']}/nextcloud", json={"pasta": base + "/Saída", "confirmar": True})
+        assert r.status_code == 200 and r.json()["caminho"] == f"{base}/Saída/{nome}", r.text
+        assert dav.get(url(f"/Saída/{nome}")).content == grande
+    sobras = httpx.request("PROPFIND", f"{AMB['url']}/remote.php/dav/uploads/{quote(AMB['usuario'])}/", headers={"Depth": "1"},
+                           auth=(AMB["usuario"], AMB["senha_app"]), verify=AMB["ca"], timeout=30)
+    assert sobras.status_code == 207 and sobras.text.count("<d:response>") == 1, sobras.text

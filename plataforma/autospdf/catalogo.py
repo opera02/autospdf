@@ -357,7 +357,8 @@ _op(Operacao(
 ))
 _op(Operacao(
     "tarjar_regioes", "Tarjar áreas", "Remove o conteúdo das áreas marcadas. As páginas do resultado viram imagem para que nada "
-    "fique sob a tarja; a verificação de tarjas roda em seguida.",
+    "fique sob a tarja; a verificação de tarjas roda em seguida. Em PDF grande, só as páginas com tarja viram imagem, e "
+    "marcadores, campos de formulário e anexos ficam de fora.",
     "nucleo-stirling", "/api/v1/security/redact", 1, 1,
     (Param("regioes", "Áreas a tarjar", "regioes", obrigatorio=True,
            ajuda="Desenhe as áreas sobre as páginas no visualizador."),
@@ -514,9 +515,10 @@ _op(Operacao(
     "plataforma", None, 2, 2, (), saida="comparacao", altera_conteudo=False, grupo="Revisão",
 ))
 _op(Operacao(
-    "validar_assinaturas", "Validar assinaturas", "Lista as assinaturas digitais do PDF e confere integridade e certificado. "
-    "Não substitui a validação jurídica (ICP-Brasil).",
-    "nucleo-stirling", "/api/v1/security/validate-signature", 1, 1, (), saida="relatorio", altera_conteudo=False,
+    "validar_assinaturas", "Validar assinaturas", "Confere cada assinatura digital do PDF: se está íntegra, se o certificado é da "
+    "ICP-Brasil, se valia na data e se foi revogado. É uma conferência técnica; o resultado oficial é o do VALIDAR, do ITI.",
+    "nucleo-stirling", "/api/v1/security/validate-signature", 1, 1,
+    (Param("mostrar_cpf", "Mostrar o CPF inteiro de quem assinou", "booleano", padrao=False, ajuda="Sem marcar, o relatório mostra só parte do CPF."),), saida="relatorio", altera_conteudo=False,
     grupo="Assinatura",
 ))
 
@@ -959,6 +961,16 @@ _op(Operacao(
     "plataforma", None, 1, 1,
     (Param("proposta", "Proposta do assistente", "proposta_ia", obrigatorio=True), P_DESTINO, P_CONFIRMA_ASSINATURA),
     grupo="Automação", automatizavel=False, timeout_s=1800, canais=(),
+))
+# Internas também: quem as cria é a conclusão de um envio em partes (ADR 83). A entrada é o envio, não uma versão guardada.
+_op(Operacao(
+    "converter_office", "Converter documento do Office em PDF", "Transforma em PDF um documento do Word, Excel, PowerPoint ou "
+    "OpenDocument enviado em partes.", "nucleo-stirling", "/api/v1/convert/file/pdf", 0, 0, altera_conteudo=False, grupo="Converter", automatizavel=False,
+    canais=(),
+))
+_op(Operacao(
+    "converter_imagens", "Converter imagens em PDF", "Junta num PDF as fotos ou digitalizações enviadas em partes.",
+    "nucleo-stirling", "/api/v1/convert/img/pdf", 0, 0, altera_conteudo=False, grupo="Converter", automatizavel=False, canais=(),
 ))
 
 

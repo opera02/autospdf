@@ -38,6 +38,14 @@ def _digest(anterior: str, campos: dict[str, Any]) -> str:
     return hashlib.sha256((anterior + "|" + canonico).encode("utf-8")).hexdigest()
 
 
+def de(conexao, p, acao: str, objeto_tipo: str | None = None, objeto_id: uuid.UUID | str | None = None, resultado: str = "sucesso",
+       detalhe: dict[str, Any] | None = None, canal: str | None = None) -> None:
+    """Registra em nome de quem fez (um Principal, ou None para quem não se identificou), com a chave de API usada, se foi uma."""
+    registrar(conexao, acao=acao, resultado=resultado, canal=canal or (p.canal if p else "web"), ator_tipo=p.ator_tipo if p else "anonimo",
+              ator_id=p.usuario_id if p else None, objeto_tipo=objeto_tipo, objeto_id=objeto_id,
+              detalhe={**(detalhe or {}), **({"chave": str(p.chave_id)} if p and p.chave_id else {})})
+
+
 def registrar(
     conexao,
     *,

@@ -4,6 +4,7 @@
 
 import { api, app, avisar, botao, confirmarExplicito, el, esqueleto, estado, quando, tamanho, vazio } from "./base.js";
 import { icone } from "./icones.js";
+import { importarDaNuvem } from "./transferencias.js";
 
 let caminho = "/";
 
@@ -113,14 +114,9 @@ async function desenharNavegador(conteudo, nc) {
         titulo: pdf ? "Copiar para Meus arquivos" : "Só arquivos PDF podem ser importados", onclick: async () => {
           importar.disabled = true;
           try {
-            const r = await api("POST", "/api/v1/integracoes/nextcloud/importar", { caminho: it.caminho, pasta: destino });
-            avisar(`“${it.nome}” importado para Meus arquivos.`, "ok");
-            await app.carregarArquivos();
-            app.painelBiblioteca(document.querySelector("#painel")); // contagens de Meus arquivos e das pastas
-            const au = r && r.automacao; // pasta monitorada: mesmo aviso do envio comum
-            if (au) app.avisarAutomacoes(au.estado === "enfileirada" ? [{ nome: au.nome, trabalho_id: au.trabalho_id, arquivo: it.nome }] : [],
-              au.estado === "nao_executada" ? [{ nome: au.nome, motivo: au.motivo, arquivo: it.nome }] : []);
-          } catch (e) { avisar(e.message, "erro"); importar.disabled = false; }
+            await importarDaNuvem("nextcloud", { caminho: it.caminho, pasta: destino });
+          } catch (e) { avisar(e.message, "erro", { duracao: 10000 }); }
+          finally { importar.disabled = false; }
         } });
       li.append(el("div", { class: "item-nextcloud-abrir estatico" }, icone(pdf ? "pdf" : "arquivos", 18),
         el("span", { class: "item-nextcloud-nome", texto: it.nome }), el("span", { class: "sutil", texto: meta })), importar);

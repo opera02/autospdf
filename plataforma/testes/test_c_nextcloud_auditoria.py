@@ -13,19 +13,50 @@ import httpx
 import pytest
 
 from autospdf import sinteticos
+from nuvem_simulada import aos_poucos
 
 URL_NC = "https://nuvem.teste"
 SENHA_APP = "senha-de-aplicativo-de-teste"
 
 
 class WebDavSimulado:
-    """Subconjunto do WebDAV do Nextcloud: PROPFIND (Depth 0/1), GET e PUT com If-None-Match."""
+    """Subconjunto do WebDAV do Nextcloud: PROPFIND (Depth 0/1), GET, PUT com If-None-Match e o envio em partes (uploads/)."""
 
     def __init__(self, usuario: str):
         self.usuario = usuario
         self.pastas = {"/", "/Processos", "/Saída"}
         self.arquivos = {"/Processos/Petição inicial.pdf": sinteticos.peticao(), "/Processos/notas.txt": b"texto simples"}
         self.pedidos: list[tuple[str, str]] = []
+        self.envios: dict[str, dict[str, bytes]] = {}
+        self.antes = lambda req: None   # pode responder no lugar do servidor
+        self.depois = lambda req: None  # o servidor fez, e a resposta se perdeu
+        self.andar = None               # chamado a cada pedaço de um download
+
+    def _envio(self, req: httpx.Request, rel: str) -> httpx.Response:
+        """Envio em partes: MKCOL da pasta, PUT de cada parte e MOVE do `.file` para o destino."""
+        pasta, _, parte = rel.partition("/")
+        destino = unquote(httpx.URL(req.headers["destination"]).path) if "destination" in req.headers else ""
+        if req.method == "MKCOL" and destino:
+            self.envios[pasta] = {}
+            return httpx.Response(201)
+        if pasta not in self.envios:
+            return httpx.Response(404)
+        if req.method == "PUT":
+            assert parte.isdigit() and 1 <= int(parte) <= 10000 and destino
+            self.envios[pasta][parte] = req.content
+            return httpx.Response(201)
+        if req.method == "DELETE":
+            del self.envios[pasta]
+            return httpx.Response(204)
+        if req.method == "MOVE" and parte == ".file":
+            alvo = destino[len(f"/remote.php/dav/files/{self.usuario}"):]
+            if alvo in self.arquivos and req.headers.get("overwrite") == "F":
+                return httpx.Response(412)
+            dados = b"".join(v for _, v in sorted(self.envios.pop(pasta).items()))
+            assert len(dados) == int(req.headers["oc-total-length"])
+            self.arquivos[alvo] = dados
+            return httpx.Response(201)
+        return httpx.Response(405)
 
     def _auth_ok(self, req: httpx.Request) -> bool:
         esperado = "Basic " + base64.b64encode(f"{self.usuario}:{SENHA_APP}".encode()).decode()
@@ -49,6 +80,9 @@ class WebDavSimulado:
             return httpx.Response(401)
         prefixo = f"/remote.php/dav/files/{self.usuario}"
         caminho = unquote(req.url.path)
+        if caminho.startswith(f"/remote.php/dav/uploads/{self.usuario}/"):
+            self.pedidos.append((req.method, "uploads"))
+            return self.antes(req) or (lambda r: self.depois(req) or r)(self._envio(req, caminho.split("/", 5)[5]))
         assert caminho.startswith(prefixo)
         rel = caminho[len(prefixo):].rstrip("/") or "/"
         self.pedidos.append((req.method, rel))
@@ -63,7 +97,7 @@ class WebDavSimulado:
                 return httpx.Response(404)
             return httpx.Response(207, content=f'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">{corpo}</d:multistatus>'.encode())
         if req.method == "GET":
-            return httpx.Response(200, content=self.arquivos[rel]) if rel in self.arquivos else httpx.Response(404)
+            return aos_poucos(self.arquivos[rel], self.andar) if rel in self.arquivos else httpx.Response(404)
         if req.method == "PUT":
             if (rel.rsplit("/", 1)[0] or "/") not in self.pastas:
                 return httpx.Response(409)
@@ -79,7 +113,7 @@ def nextcloud(estado, contas):
     davs = {"ana@teste.local": WebDavSimulado("ana@teste.local")}
 
     def transporte(req: httpx.Request) -> httpx.Response:
-        usuario = unquote(req.url.path).split("/remote.php/dav/files/", 1)[1].split("/", 1)[0]
+        usuario = unquote(req.url.path).split("/", 5)[4]
         return davs.setdefault(usuario, WebDavSimulado(usuario))(req)
 
     estado.config.nextcloud_url = URL_NC

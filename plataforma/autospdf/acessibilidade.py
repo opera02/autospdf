@@ -8,11 +8,10 @@ grava quando o arquivo passa na validação.
 
 from __future__ import annotations
 
-import io
 
 from pypdf import PdfReader
 
-from . import inspecao
+from . import inspecao, pdf_util
 
 ESTADOS = {"passed": "Aprovada", "failed": "Reprovada", "manual": "Conferir manualmente", "skipped": "Não verificada"}
 CATEGORIAS = {"document": "Documento", "page_content": "Conteúdo das páginas", "forms": "Formulários",
@@ -71,9 +70,9 @@ def conferir_correcao(antes: bytes, depois: bytes, *, titulo: str, idioma: str, 
     """Leitura independente com o pypdf: idioma, título mostrado na janela, ordem de tabulação e, se houve marcação,
     a estrutura. O texto de cada página continua o mesmo. A recontagem do verificador vai junto, só como informação."""
     try:
-        r = PdfReader(io.BytesIO(depois))
+        r = PdfReader(pdf_util.como_arquivo(depois))
         raiz = r.trailer["/Root"].get_object()
-        if len(r.pages) != len(PdfReader(io.BytesIO(antes)).pages):
+        if len(r.pages) != len(PdfReader(pdf_util.como_arquivo(antes)).pages):
             return {"estado": "divergente", "motivo": "a quantidade de páginas mudou."}
         if str(raiz.get("/Lang") or "") != idioma:
             return {"estado": "divergente", "motivo": "o idioma do documento não foi gravado."}

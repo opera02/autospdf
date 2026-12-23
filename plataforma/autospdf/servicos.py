@@ -191,6 +191,19 @@ def versao_atual(conexao, documento_id: uuid.UUID) -> dict | None:
     ).fetchone()
 
 
+def versao_publica(conexao, v: dict) -> dict:
+    return {"id": str(v["id"]), "numero": v["numero"], "sha256": v["sha256"], "tamanho": v["tamanho"], "paginas": v["paginas"],
+            "assinado": v["assinado"], "origem": v["origem"], "criado_em": v["criado_em"].isoformat(),
+            "verificacao": verificacao_publica(verificacao_vigente(conexao, v))}
+
+
+def verificacao_publica(ver: dict | None) -> dict | None:
+    if ver is None:
+        return None
+    return {"id": str(ver["id"]), "estado": ver["estado"], "achados": ver["achados"], "motivo": ver["motivo"],
+            "ferramenta": ver["ferramenta"], "em": ver["criado_em"].isoformat()}
+
+
 def verificacao_vigente(conexao, versao: dict) -> dict | None:
     """Última verificação de tarjas feita sobre o conteúdo exato (sha256) desta versão."""
     return conexao.execute(

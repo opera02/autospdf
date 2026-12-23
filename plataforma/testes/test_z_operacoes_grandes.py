@@ -1,0 +1,232 @@
+"""Todas as operações do núcleo com arquivos de centenas de MB (ADR 83): o que cada uma aceita, e as sequências de passos."""
+
+from __future__ import annotations
+
+import dataclasses
+import gc
+import sys
+import tracemalloc
+import uuid
+
+import pytest
+
+from autospdf import blocos, capacidade, catalogo, ia, pdf_util, sinteticos, trabalhos
+from conftest import RAIZ
+from test_z_memoria import _digitalizado
+
+MB = 1024 * 1024
+
+
+def _automacao(ana, *passos: tuple[str, dict]) -> str:
+    r = ana.post("/api/v1/automacoes", json={"nome": "Sequência", "passos": [{"operacao": op, "parametros": p} for op, p in passos]})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+CARIMBO = ("carimbo_texto", {"texto": "Cópia", "paginas": "all", "posicao": "9", "tamanho": 14})
+
+
+def _carimbo_nao_aceita(monkeypatch) -> None:
+    original = capacidade.maximo_mb
+    monkeypatch.setattr(capacidade, "maximo_mb", lambda config, op: 0.0001 if op == "carimbo_texto" else original(config, op))
+
+
+def test_sequencia_que_nao_cabe_e_recusada_no_pedido(contas, monkeypatch):
+    """O segundo passo não aceita um arquivo desse tamanho: a pessoa sabe ao pedir, e nada entra na fila."""
+    ana = contas["ana"]
+    aut = _automacao(ana, ("sanitizar", {}), CARIMBO)
+    vid = ana.enviar("Autos.pdf", sinteticos.peticao()).json()["versao_atual"]["id"]
+    antes = len(ana.get("/api/v1/trabalhos").json()["trabalhos"])
+    _carimbo_nao_aceita(monkeypatch)
+    r = ana.post("/api/v1/operacoes/executar_automacao", json={"entradas": [vid], "parametros": {"automacao": aut}})
+    assert r.status_code == 413 and r.json()["erro"]["codigo"] == "arquivo_grande_para_operacao"
+    assert r.json()["erro"]["mensagem"].startswith("Passo 2 (") and len(ana.get("/api/v1/trabalhos").json()["trabalhos"]) == antes
+
+
+def test_proposta_da_ia_tambem_diz_os_passos_no_pedido(contas, estado):
+    ana = contas["ana"]
+    vid = ana.enviar("Autos.pdf", sinteticos.peticao()).json()["versao_atual"]["id"]
+    with estado.banco.conexao() as c:
+        uid = c.execute("SELECT id FROM usuarios WHERE email = 'ana@teste.local'").fetchone()["id"]
+        pid = uuid.uuid4()
+        chaveiro = estado.arm.chaveiro
+        selado = ia.selar_passos(chaveiro, pid, [{"operacao": "sanitizar", "parametros": {}}, {"operacao": CARIMBO[0], "parametros": CARIMBO[1]}])
+        c.execute("INSERT INTO ia_propostas (id, usuario_id, versao_id, passos_selado, expira_em) VALUES (%s, %s, %s, %s, now() + interval '1 hour')", (pid, uid, vid, selado))
+        assert trabalhos.sequencia(c, chaveiro, uid, "executar_proposta_ia", {"proposta": str(pid)}) == ["sanitizar", "carimbo_texto"]
+        assert trabalhos.sequencia(c, chaveiro, uuid.uuid4(), "executar_proposta_ia", {"proposta": str(pid)}) == []   # a de outra pessoa
+
+
+def test_sequencia_confere_todos_os_passos_antes_de_comecar(contas, executor, monkeypatch):
+    """A memória do servidor pode ter diminuído enquanto o trabalho esperava na fila."""
+    ana, chamadas = contas["ana"], []
+    aut = _automacao(ana, ("sanitizar", {}), CARIMBO)
+    vid = ana.enviar("Autos.pdf", sinteticos.peticao()).json()["versao_atual"]["id"]
+    t = ana.post("/api/v1/operacoes/executar_automacao", json={"entradas": [vid], "parametros": {"automacao": aut}}).json()
+    _carimbo_nao_aceita(monkeypatch)
+    monkeypatch.setattr(executor.stirling, "chamar", lambda *a, **k: chamadas.append(a))
+    executor.executar_pendentes()
+    t = ana.get(f"/api/v1/trabalhos/{t['id']}").json()
+    assert t["estado"] == "falhou" and t["erro"]["codigo"] == "arquivo_grande_para_operacao"
+    assert t["erro"]["mensagem"].startswith("Passo 2 (") and chamadas == []
+
+
+def test_cada_passo_tem_o_prazo_do_tamanho_que_recebe(contas, executor, monkeypatch):
+    ana, prazos, original = contas["ana"], [], executor.stirling.chamar
+    aut = _automacao(ana, ("sanitizar", {}), CARIMBO)
+    vid = ana.enviar("Autos.pdf", sinteticos.peticao()).json()["versao_atual"]["id"]
+    com_prazo = capacidade.com_prazo
+    monkeypatch.setattr(capacidade, "com_prazo", lambda op, tamanho: com_prazo(op, 300 * MB))
+    monkeypatch.setattr(executor.stirling, "chamar", lambda endpoint, *a, **k: (prazos.append((endpoint, k.get("timeout_s"))), original(endpoint, *a, **k))[1])
+    _, t = ana.operar("executar_automacao", [vid], executor, automacao=aut)
+    assert t["estado"] == "concluido", t["erro"]
+    esperados = {catalogo.OPERACOES[op].endpoint: 3 * catalogo.OPERACOES[op].timeout_s for op in ("sanitizar", "carimbo_texto")}
+    assert {e: p for e, p in prazos if e in esperados} == pytest.approx(esperados, abs=15)   # menos o que o trabalho já gastou
+
+
+def test_verificador_nao_recebe_mais_do_que_aguenta(executor, monkeypatch):
+    """A tarja que vira imagem pode devolver um arquivo maior que o original: sem lugar, a verificação é inconclusiva e o serviço fica em pé."""
+    recebidos = []
+    monkeypatch.setattr(executor, "verificador", type("V", (), {"auditar": lambda self, d: recebidos.append(d)})())
+    monkeypatch.setattr(executor, "config", dataclasses.replace(executor.config, pdfcraft_modo="servico", memoria_verificador_mb=201))
+    r = executor._auditar(bytes(MB))
+    assert r.estado == "inconclusiva" and r.codigo == "arquivo_grande" and "MB" in r.motivo and recebidos == []
+    executor._auditar(bytes(1000))
+    assert len(recebidos) == 1
+
+
+def test_a_sequencia_nao_guarda_o_original_depois_do_primeiro_passo(contas, executor, monkeypatch):
+    """Um arquivo a mais na memória durante todos os passos: a conta de cada operação deixaria de valer dentro de uma automação."""
+    ana, vivos, original = contas["ana"], [], executor._passo
+    aut = _automacao(ana, ("girar", {"angulo": 90}), ("girar", {"angulo": 90}))
+    pdf = _digitalizado()
+    vid = ana.enviar("Autos.pdf", pdf).json()["versao_atual"]["id"]
+
+    def passo(op, versao, dados, params):
+        gc.collect()
+        vivos.append(tracemalloc.get_traced_memory()[0])
+        return original(op, versao, dados, params)
+
+    monkeypatch.setattr(executor, "_passo", passo)
+    tracemalloc.start()
+    try:
+        _, t = ana.operar("executar_automacao", [vid], executor, automacao=aut)
+    finally:
+        tracemalloc.stop()
+    assert t["estado"] == "concluido", t["erro"]
+    assert vivos[1] - vivos[0] < 0.5 * len(pdf)
+
+
+def test_blocos_ja_usados_saem_da_memoria(executor, monkeypatch):
+    """Um bloco é pequeno demais para mandar recolher, mas o documento não: sem isso, eles se somam até o Python resolver passar."""
+    pdf = _digitalizado()
+    monkeypatch.setattr(pdf_util, "RECOLHER", len(pdf) * 3 // 4)
+    monkeypatch.setattr(executor, "_avancar", lambda *_: None)
+    vivos = []
+
+    def chamar(bloco, _paginas):
+        vivos.append(tracemalloc.get_traced_memory()[0])
+        return bloco
+
+    gc.collect()
+    gc.disable()   # o que o Python faria sozinho depende de quantos objetos passaram antes
+    tracemalloc.start()
+    try:
+        executor._em_blocos(catalogo.OPERACOES["tarjar_texto"], pdf, 1, chamar, lambda maximo: blocos.NoLugar(pdf, maximo))
+    finally:
+        tracemalloc.stop()
+        gc.enable()
+    um = len(pdf) / 4
+    assert len(vivos) == 4 and vivos[3] - vivos[1] < 1.5 * 2 * um   # só o resultado cresce, um bloco por vez
+
+
+# Pico do trabalhador, em MB, com 100 MB de PDF digitalizado (no Windows, que ao crescer um bloco guarda as duas cópias: em Linux é menos).
+MEDIDAS = {
+    "metadados": 303, "recortar": 410, "numerar_paginas": 307, "marca_dagua": 304, "carimbo_texto": 305, "adicionar_imagem": 409, "marca_dagua_imagem": 410,
+    "assinatura_visual": 408, "proteger_senha": 293, "remover_senha": 307, "sanitizar": 307, "achatar": 295, "reparar": 284, "editar_marcadores": 301,
+    "organizar_paginas": 410, "remover_margens": 516, "redimensionar_paginas": 497, "varias_por_folha": 509, "livreto": 508, "poster": 607,
+    "endireitar_paginas": 301, "dividir_capitulos": 426, "dividir_secoes": 500, "dividir_qr": 507, "preencher_formulario": 308, "criar_campos": 512,
+    "desbloquear_formulario": 306, "exportar_formulario": 202, "adicionar_anexos": 511, "renomear_anexo": 545, "excluir_anexos": 546, "extrair_anexos": 212,
+    "remover_imagens": 205, "informacoes_pdf": 203, "verificar_pdfa": 204, "javascript_pdf": 203, "incorporar_fontes": 408, "remover_assinatura_digital": 301,
+    "renomear_pelo_titulo": 292, "gravar_comentarios": 306, "comparar": 307, "pdf_para_texto": 203, "pdf_para_markdown": 202, "pdf_para_word": 284,
+    "pdf_para_epub": 212, "pdf_para_powerpoint": 208, "pdf_para_excel": 202, "pdf_para_csv": 202, "converter_pdfa": 301, "remover_em_branco": 400, "cores": 308,
+    "tarjar_regioes": 412, "tarjar_texto": 534, "informacao_oculta": 100, "verificar_acessibilidade": 101, "recuperar_revisao": 197, "remover_informacao_oculta": 200,
+    "corrigir_acessibilidade": 199, "cabecalho_rodape": 201, "bates_varios": 209, "executar_javascript": 199}
+
+
+def _recomendado(config, **extra):
+    """Os valores de docs/instalacao.md para PDFs de até 600 MB."""
+    base = dict(max_upload_mb=95, max_arquivo_mb=600, max_entradas_mb=300, memoria_nucleo_mb=6144, tmp_nucleo_mb=3072, memoria_trabalhador_mb=4096,
+                memoria_verificador_mb=4096, tmp_verificador_mb=2048, pdfcraft_modo="servico")
+    return dataclasses.replace(config, **{**base, **extra})
+
+
+# O que não chega a 600 MB com a memória recomendada, e quanto aceita.
+MENORES = {"poster": 540, "sobrepor": 520, "pdf_para_html": 465, "pdf_para_xml": 465}
+PORTFOLIO = {"criar_portfolio", "achatar_portfolio"}   # têm um máximo próprio, por arquivo
+
+
+def test_todas_as_operacoes_chegam_a_600_mb_com_a_memoria_recomendada(config):
+    c, falta = _recomendado(config), {}
+    for op in catalogo.OPERACOES:
+        maximo = capacidade.maximo_mb(c, op)
+        if op in MENORES:
+            assert MENORES[op] <= maximo < 600, (op, maximo)
+        elif op not in PORTFOLIO and maximo != 600:
+            falta[op] = maximo
+    assert falta == {}
+
+
+@pytest.mark.parametrize("op, pico_mb", MEDIDAS.items())
+def test_conta_do_trabalhador_tem_folga_de_15_por_cento(config, op, pico_mb):
+    assert capacidade.memoria_mb(_recomendado(config, memoria_nucleo_mb=0, tmp_nucleo_mb=0, memoria_verificador_mb=0, memoria_trabalhador_mb=300 + int(1.14 * pico_mb)),
+                                 catalogo.OPERACOES[op]) < 100
+
+
+@pytest.mark.parametrize("op, no_minimo, no_maximo", [("informacao_oculta", 550, 600), ("recuperar_revisao", 550, 600), ("remover_informacao_oculta", 200, 230),
+                                                      ("cabecalho_rodape", 200, 230), ("bates_varios", 200, 230), ("executar_javascript", 190, 220)])
+def test_o_que_o_pdfcraft_faz_no_documento_inteiro_depende_da_memoria_do_verificador(config, op, no_minimo, no_maximo):
+    """Com o padrão de uma instalação nova. Medido em Linux com 99 MB, num serviço de 800 MB: 144 a 235 MB para ler, 415 a 624 para gravar."""
+    c = _recomendado(config, memoria_verificador_mb=1800 if no_minimo > 500 else 1536, tmp_verificador_mb=1024)
+    assert no_minimo <= capacidade.maximo_mb(c, op) <= no_maximo
+    assert capacidade.maximo_mb(_recomendado(config, memoria_verificador_mb=800, tmp_verificador_mb=330), op) >= 95
+    assert capacidade.maximo_mb(_recomendado(config, tmp_verificador_mb=128), op) < 130   # o arquivo e o resultado ficam no /tmp
+    sem_servico = _recomendado(config, pdfcraft_modo="processo", memoria_verificador_mb=0, tmp_verificador_mb=0)
+    assert capacidade.maximo_mb(sem_servico, op) < 600   # o processo roda dentro do trabalhador, e soma na memória dele
+
+
+def test_unir_um_arquivo_grande_com_um_pequeno(contas, executor, monkeypatch):
+    """O resultado passa do limite de um pedido vezes o número de arquivos: com 95 MB, 200 MB mais um anexo falhavam."""
+    ana = contas["ana"]
+    grande, pequeno = _digitalizado(), sinteticos.peticao()
+    assert len(grande) > 2.2 * MB
+    vids = [ana.enviar(n, d).json()["versao_atual"]["id"] for n, d in (("Autos.pdf", grande), ("Anexo.pdf", pequeno))]
+    t = ana.post("/api/v1/operacoes/unir", json={"entradas": vids, "parametros": {}}).json()
+    monkeypatch.setattr(executor, "config", dataclasses.replace(executor.config, max_upload_mb=1, max_arquivo_mb=60))
+    executor.executar_pendentes()
+    t = ana.get(f"/api/v1/trabalhos/{t['id']}").json()
+    assert t["estado"] == "concluido", t["erro"]
+
+
+def test_o_verificador_de_arquivo_grande_passa_por_todas_as_operacoes():
+    """Operação nova: entra em scripts/verificar_arquivo_grande.py, ou na lista das que ele não consegue preparar."""
+    sys.path.insert(0, str(RAIZ / "scripts"))
+    import verificar_arquivo_grande as roteiro
+
+    assert set(catalogo.OPERACOES) == set(roteiro.OPERACOES) | roteiro.FORA | set(roteiro.CONVERSOES)
+    for op, parametros in roteiro.OPERACOES.items():
+        catalogo.validar_parametros(catalogo.OPERACOES[op], parametros)
+        assert catalogo.OPERACOES[op].entradas_max >= (2 if op in roteiro.COM_OUTRO else 1)
+
+
+def test_dividir_por_capitulos_pede_mais_do_nucleo(config):
+    """Com 100 MB, o Java passou do teto dele em 374 MB e o /tmp chegou a 437: o núcleo de 1,4 GB caiu numa de duas vezes."""
+    c = _recomendado(config, memoria_nucleo_mb=1400, tmp_nucleo_mb=440)
+    assert capacidade.maximo_mb(c, "dividir_capitulos") < 80 < 99 < capacidade.maximo_mb(c, "dividir")
+
+
+@pytest.mark.parametrize("op", ["pdf_para_imagens", "pdf_para_cbz", "extrair_imagens", "separar_fotos", "efeito_digitalizacao"])
+def test_quem_exporta_imagens_reserva_lugar_para_elas(config, op):
+    """100 MB de PDF viraram 398 MB de imagens: dois desses ao mesmo tempo não cabem em 2 GB, mesmo pequenos no pedido."""
+    c = _recomendado(config, memoria_trabalhador_mb=2048)
+    assert capacidade.parte_da_memoria(c, catalogo.OPERACOES[op], 100 * MB) > 0.7
+    assert capacidade.parte_da_memoria(c, catalogo.OPERACOES[op], 10 * MB) < 0.2

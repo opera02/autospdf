@@ -1,8 +1,12 @@
 // Página aberta pelo QR Code no celular (INT-04): sem login; o token do endereço é a credencial e só permite enviar
 // arquivos para a sessão aberta no computador. Nada de terceiros é carregado.
 
+import { enviarEmPartes, podeIrEmPartes } from "./partes.js";
+
 const token = decodeURIComponent(location.pathname.split("/")[2] || "");
+const base = `/api/v1/celular/${encodeURIComponent(token)}`;
 const $ = (s) => document.querySelector(s);
+const ENVIANDO = "Enviando… mantenha esta página aberta.";
 const fila = [];
 let limites = null;
 
@@ -10,11 +14,40 @@ function texto(el, t) { el.textContent = t; }
 function situacao(t, erro = false) { const s = $("#situacao"); texto(s, t); s.className = erro ? "erro" : "ajuda"; }
 
 async function chamar(metodo, caminho, corpo) {
-  const r = await fetch(caminho, { method: metodo, body: corpo, credentials: "omit", cache: "no-store" });
+  const json = corpo && !(corpo instanceof FormData);
+  const r = await fetch(caminho, { method: metodo, body: json ? JSON.stringify(corpo) : corpo, credentials: "omit", cache: "no-store",
+    headers: json ? { "Content-Type": "application/json" } : {} });
   let dados = null;
   try { dados = await r.json(); } catch { dados = null; }
-  if (!r.ok) throw new Error((dados && dados.erro && dados.erro.mensagem) || "Não foi possível falar com o servidor.");
+  if (!r.ok) {
+    const info = dados && dados.erro, e = new Error((info && info.mensagem) || "Não foi possível falar com o servidor.");
+    e.status = r.status; e.codigo = info && info.codigo;
+    throw e;
+  }
   return dados;
+}
+
+const soma = (arquivos) => arquivos.reduce((s, f) => s + f.size, 0);
+const pedidoCabe = (arquivos) => soma(arquivos) <= limites.max_mb * 1024 * 1024;
+
+/** O que passa de um pedido vai em partes, com o andamento na tela. Devolve null se a pessoa desistiu. */
+async function emPartes(arq, pedido) {
+  const caixa = $("#andamento"), barra = $("#andamento-barra"), frase = $("#andamento-texto"), acoes = $("#andamento-acoes");
+  const opcao = (rotulo, aoTocar, primario = false) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = `botao-grande ${primario ? "primario" : "secundario"}`; texto(b, rotulo); b.addEventListener("click", aoTocar);
+    return b;
+  };
+  caixa.hidden = false; $("#envio").hidden = true;   // na tela pequena, o andamento e a pergunta ficam à vista
+  try {
+    return await enviarEmPartes(arq, pedido, { rota: `${base}/envios`, pedir: chamar, tela: {
+      andamento: (feito, t) => { texto(frase, t); if (feito === null) barra.removeAttribute("value"); else barra.value = feito; },
+      cancelar: (aoCancelar) => acoes.replaceChildren(...(aoCancelar ? [opcao("Cancelar envio", aoCancelar)] : [])),
+      perguntar: (t) => new Promise((resposta) => {
+        situacao(t, true); texto(frase, "Envio parado.");
+        acoes.replaceChildren(opcao("Continuar o envio", () => { situacao(ENVIANDO); resposta(true); }, true), opcao("Desistir", () => resposta(false)));
+      }) } });
+  } finally { caixa.hidden = true; $("#envio").hidden = false; }
 }
 
 function horario(iso) {
@@ -53,17 +86,41 @@ function registrar(recebidos) {
   }
 }
 
-async function enviar(arquivos, nome) {
+async function numPedido(arquivos, nome) {
   const corpo = new FormData();
   for (const f of arquivos) corpo.append("arquivos", f, f.name || "foto.jpg");
   if (nome) corpo.append("nome", nome);
-  const botoes = document.querySelectorAll("button, label.botao-grande");
+  return (await chamar("POST", `${base}/arquivos`, corpo)).recebidos;
+}
+
+/** `nome` só nas fotos, que viram um PDF; cada PDF entra com o nome dele. */
+async function mandar(arquivos, nome) {
+  if (pedidoCabe(arquivos)) { registrar(await numPedido(arquivos, nome)); return true; }
+  if (nome) {
+    const r = await emPartes(new Blob(arquivos), { nome, tipo: "imagens", arquivos: arquivos.map((f) => ({ nome: f.name, tamanho: f.size })) });
+    if (r) registrar([r]);
+    return !!r;
+  }
+  for (const f of arquivos) {
+    if (pedidoCabe([f])) { registrar(await numPedido([f], "")); continue; }
+    const r = await emPartes(f, { nome: f.name });
+    if (!r) return false;
+    registrar([r]);
+  }
+  return true;
+}
+
+async function enviar(arquivos, nome) {
+  const botoes = document.querySelectorAll("#envio button, #envio label.botao-grande");
   botoes.forEach((b) => b.setAttribute("aria-disabled", "true"));
-  situacao("Enviando… mantenha esta página aberta.");
+  situacao(ENVIANDO);
   try {
-    const r = await chamar("POST", `/api/v1/celular/${encodeURIComponent(token)}/arquivos`, corpo);
-    registrar(r.recebidos);
-    situacao(r.restantes > 0 ? `Enviado. Pode mandar mais (${r.restantes} envios restantes nesta sessão).` : "Enviado. Esta sessão chegou ao limite.");
+    if (!(await mandar(arquivos, nome))) { situacao("Envio cancelado."); return false; }
+    situacao("Enviado.");
+    const agora = await chamar("GET", base).catch(() => null);   // o prazo pode ter acabado durante o envio
+    const restantes = agora ? agora.max_envios - agora.envios : 0;
+    if (restantes > 0) situacao(`Enviado. Pode mandar mais (${restantes} ${restantes === 1 ? "envio restante" : "envios restantes"} nesta sessão).`);
+    else situacao("Enviado. Para mandar mais, gere outro QR Code no computador.");
     return true;
   } catch (e) {
     situacao(e.message, true);
@@ -81,7 +138,7 @@ $("#fotos").addEventListener("change", (ev) => {
 $("#limpar").addEventListener("click", () => { fila.length = 0; desenharFila(); });
 $("#enviar-fotos").addEventListener("click", async () => {
   if (!fila.length) return;
-  if (await enviar(fila, nomeDasFotos())) { fila.length = 0; desenharFila(); }
+  if (await enviar([...fila], nomeDasFotos())) { fila.length = 0; desenharFila(); }
 });
 $("#pdfs").addEventListener("change", async (ev) => {
   const arquivos = [...ev.target.files];
@@ -92,8 +149,8 @@ $("#pdfs").addEventListener("change", async (ev) => {
 (async () => {
   if (!token) { situacao("Endereço incompleto. Leia o QR Code de novo.", true); return; }
   try {
-    limites = await chamar("GET", `/api/v1/celular/${encodeURIComponent(token)}`);
-    situacao(`Pronto. Este QR Code vale até ${horario(limites.expira_em)}. Até ${limites.max_mb} MB por envio.`);
+    limites = await chamar("GET", base);
+    situacao(`Pronto. Este QR Code vale até ${horario(limites.expira_em)}. Até ${podeIrEmPartes() ? limites.max_arquivo_mb : limites.max_mb} MB por envio.`);
     $("#envio").hidden = false;
   } catch (e) {
     situacao(e.message, true);

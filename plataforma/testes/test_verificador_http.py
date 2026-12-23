@@ -59,8 +59,42 @@ def verificador(tmp_path_factory):
     registros.close()
 
 
-def test_so_a_verificacao_aceita_arquivo_maior_que_um_pedido(verificador):
-    """As edições guardam várias cópias do arquivo no serviço; a verificação só lê (ADR 79)."""
+def _grande() -> bytes:
+    """Uma petição com 3 MB a mais: acima de um pedido (2 MB, neste serviço), dentro do limite do arquivo (6 MB)."""
+    from pypdf import PdfWriter
+    from pypdf.generic import NameObject, StreamObject
+
+    w = PdfWriter(clone_from=io.BytesIO(sinteticos.peticao()))
+    s = StreamObject()
+    s.set_data(secrets.token_bytes(3 * 1024 * 1024))
+    w.root_object[NameObject("/PieceInfo")] = w._add_object(s)
+    saida = io.BytesIO()
+    w.write(saida)
+    return saida.getvalue()
+
+
+def test_operacoes_do_documento_inteiro_aceitam_arquivo_maior_que_um_pedido(verificador):
+    """O arquivo fica no disco do serviço, e a memória dada ao PdfCraft cresce com ele (ADR 83)."""
+    url, token, tmp, _ = verificador
+    cli, pdf = ClienteVerificador(url, token, timeout_s=30), _grande()
+    paginas = len(PdfReader(io.BytesIO(pdf)).pages)
+    assert len(cli.informacao_oculta(pdf)["revisoes"]) == 1
+    assert cli.verificar_acessibilidade(pdf)["regras"]
+    assert len(PdfReader(io.BytesIO(cli.remover_oculto(pdf, ["metadata"]))).pages) == paginas
+    novo, feito = cli.corrigir_acessibilidade(pdf, titulo="Autos", idioma="pt-BR", ordem_tabulacao=True, marcar_texto=True)
+    assert PdfReader(io.BytesIO(novo)).metadata.title == "Autos" and feito["regras"]["title"] == "passed"
+    novo = cli.cabecalho_rodape(pdf, textos={"footer_center": "Folha <<1>>"}, fonte="Helvetica", tamanho=9, cor="#000000", encolher=False, substituir=False,
+                                passos=[{"paginas": [[1, paginas]], "numero": 1}])
+    assert f"Folha {paginas}" in PdfReader(io.BytesIO(novo)).pages[-1].extract_text()
+    (r,) = _bates(url, token, [pdf], prefixo="G-")
+    assert (r.primeiro, r.ultimo) == (7, 6 + paginas) and "G-0007" in PdfReader(io.BytesIO(r.dados)).pages[0].extract_text()
+    novo, feito = cli.executar_javascript(pdf, None, abertura=[], botao="")
+    assert len(PdfReader(io.BytesIO(novo)).pages) == paginas
+    assert list(tmp.iterdir()) == []
+
+
+def test_edicoes_por_paginas_continuam_no_limite_de_um_pedido(verificador):
+    """Quem manda só as páginas do pedido é a plataforma (recorte.py); a verificação só lê (ADR 79)."""
     url, token, _, _ = verificador
     cab = {"X-Verificador-Token": token}
     corpo = sinteticos.anexo() + b"\n%" + b"x" * (4 * 1024 * 1024)

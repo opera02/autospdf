@@ -25,6 +25,16 @@ DRIVE_RO = "https://www.googleapis.com/auth/drive.readonly"
 DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
 
 
+def aos_poucos(dados: bytes, andar=None, tamanho: int = 64 * 1024, **cab) -> httpx.Response:
+    """O conteúdo em pedaços, como numa rede de verdade. `andar(enviado)` roda antes de cada um: os testes seguram ou derrubam ali."""
+    def pedacos():
+        for i in range(0, len(dados), tamanho):
+            if andar is not None:
+                andar(i)
+            yield dados[i:i + tamanho]
+    return httpx.Response(200, content=pedacos(), headers={"content-length": str(len(dados)), **cab})
+
+
 def _s256(verificador: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verificador.encode()).digest()).rstrip(b"=").decode()
 
@@ -115,7 +125,11 @@ class GoogleSimulado(OAuthSimulado):
         self.arquivos: dict[str, dict] = {}
         self.unidades = {"drv-contencioso": "Contencioso"}
         self.sessoes_envio: dict[str, dict] = {}
+        self.canceladas = 0
         self.pedidos: list[tuple[str, str]] = []
+        self.antes = lambda req: None   # pode responder no lugar do provedor
+        self.depois = lambda req: None  # o provedor recebeu, e a resposta se perdeu
+        self.andar = None               # chamado a cada pedaço de um download
         add = self._add
         add("pasta-proc", "Processos", PASTA_GOOGLE, "root")
         add("arq-peticao", "Petição inicial.pdf", "application/pdf", "pasta-proc", sinteticos.peticao())
@@ -153,7 +167,7 @@ class GoogleSimulado(OAuthSimulado):
             return _json(401, {"error": {"code": 401, "message": "Invalid Credentials"}})
         q = dict(req.url.params)
         if caminho.startswith("/upload/drive/v3/files"):
-            return self._envio(req, cred, q)
+            return self.antes(req) or (lambda r: self.depois(req) or r)(self._envio(req, cred, q))
         if not (cred["escopos"] & {DRIVE_RO, "https://www.googleapis.com/auth/drive"}):
             return _json(403, {"error": {"code": 403, "message": "Insufficient Permission"}})
         if caminho == "/drive/v3/about":
@@ -174,7 +188,7 @@ class GoogleSimulado(OAuthSimulado):
             if q.get("alt") == "media":
                 if a["conteudo"] is None:
                     return _json(403, {"error": {"code": 403, "message": "Only files with binary content can be downloaded."}})
-                return httpx.Response(200, content=a["conteudo"], headers={"content-type": a["mimeType"]})
+                return aos_poucos(a["conteudo"], self.andar, **{"content-type": a["mimeType"]})
             return _json(200, self._publico(a))
         return _json(404, {"error": {"code": 404, "message": "Not Found"}})
 
@@ -203,15 +217,31 @@ class GoogleSimulado(OAuthSimulado):
         if req.method == "POST" and q.get("uploadType") == "resumable":
             meta = json.loads(req.content)
             sid = secrets.token_urlsafe(12)
-            self.sessoes_envio[sid] = {"meta": meta, "tamanho": int(req.headers["x-upload-content-length"])}
+            self.sessoes_envio[sid] = {"meta": meta, "tamanho": int(req.headers["x-upload-content-length"]), "partes": []}
             return httpx.Response(200, headers={"location": f"https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id={sid}"})
-        if req.method == "PUT" and q.get("upload_id") in self.sessoes_envio:
-            s = self.sessoes_envio.pop(q["upload_id"])
-            assert len(req.content) == s["tamanho"]
-            fid = "novo-" + secrets.token_hex(4)
-            meta = s["meta"]
-            self._add(fid, meta["name"], meta["mimeType"], meta["parents"][0], req.content)
-            return _json(200, {"id": fid, "name": meta["name"]})
+        s = self.sessoes_envio.get(q.get("upload_id", ""))
+        if s is not None and req.method == "DELETE":
+            del self.sessoes_envio[q["upload_id"]]
+            self.canceladas += 1
+            return httpx.Response(499)
+        if s is not None and req.method == "PUT":
+            tem = sum(map(len, s["partes"]))
+            faixa = re.fullmatch(r"bytes (?:(\d+)-(\d+)|\*)/(\d+)", req.headers["content-range"])
+            assert int(faixa.group(3)) == s["tamanho"]
+            if faixa.group(1) is not None:
+                ini, fim = int(faixa.group(1)), int(faixa.group(2))
+                assert fim - ini + 1 == len(req.content)
+                assert fim + 1 == s["tamanho"] or len(req.content) % (256 * 1024) == 0, "o Google exige partes múltiplas de 256 KiB"
+                if ini == tem:   # outra posição é ignorada; a resposta diz de onde continuar
+                    s["partes"].append(req.content)
+                    tem += len(req.content)
+            if tem < s["tamanho"]:
+                return httpx.Response(308, headers={"range": f"bytes=0-{tem - 1}"} if tem else {})
+            if "criado" not in s:
+                s["criado"] = "novo-" + secrets.token_hex(4)
+                meta = s["meta"]
+                self._add(s["criado"], meta["name"], meta["mimeType"], meta["parents"][0], b"".join(s["partes"]))
+            return _json(200, {"id": s["criado"], "name": s["meta"]["name"]})
         return _json(400, {"error": {"code": 400, "message": "Bad Request"}})
 
 
@@ -229,6 +259,10 @@ class MicrosoftSimulado(OAuthSimulado):
         self.itens: dict[str, dict] = {}
         self.downloads: dict[str, bytes] = {}
         self.sessoes: dict[str, dict] = {}
+        self.canceladas = 0
+        self.antes = lambda req: None
+        self.depois = lambda req: None
+        self.andar = None
         self.pedidos: list[tuple[str, str, bool]] = []  # (método, host+caminho, levava Authorization?)
         add = self._add
         add("me", "it-proc", "Processos", "root", pasta=True)
@@ -315,12 +349,27 @@ class MicrosoftSimulado(OAuthSimulado):
         assert "authorization" not in req.headers, "o token não pode ir para o link pré-autenticado"
         if caminho == "/_layouts/15/download.aspx":
             dados = self.downloads.pop(req.url.params.get("UniqueId", ""), None)
-            return httpx.Response(200, content=dados) if dados is not None else httpx.Response(404)
+            return aos_poucos(dados, self.andar) if dados is not None else httpx.Response(404)
         m = re.fullmatch(r"/upload/sessao/(.+)", caminho)
-        if m and req.method == "PUT" and m.group(1) in self.sessoes:
-            s = self.sessoes[m.group(1)]
+        if m and m.group(1) in self.sessoes:
+            return self.antes(req) or (lambda r: self.depois(req) or r)(self._sessao(req, m))
+        return httpx.Response(404)
+
+    def _sessao(self, req: httpx.Request, m) -> httpx.Response:
+        s = self.sessoes[m.group(1)]
+        tem = sum(len(p) for p in s["partes"])
+        if req.method == "DELETE":
+            del self.sessoes[m.group(1)]
+            self.canceladas += 1
+            return httpx.Response(204)
+        if req.method == "GET":
+            return _json(200, {"expirationDateTime": "2026-12-21T10:00:00Z", "nextExpectedRanges": [f"{tem}-"]})
+        if req.method == "PUT":
             ini, fim, total = map(int, re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", req.headers["content-range"]).groups())
-            assert ini == sum(len(p) for p in s["partes"]) and fim - ini + 1 == len(req.content)
+            assert fim - ini + 1 == len(req.content)
+            assert fim + 1 == total or len(req.content) % (320 * 1024) == 0, "o Graph exige partes múltiplas de 320 KiB"
+            if ini != tem:
+                return _json(416, {"error": {"code": "invalidRange"}})
             s["partes"].append(req.content)
             if fim + 1 < total:
                 return _json(202, {"nextExpectedRanges": [f"{fim + 1}-"]})
@@ -352,4 +401,4 @@ def transporte(*simuladores) -> httpx.MockTransport:
     return httpx.MockTransport(rotear)
 
 
-__all__ = ["GoogleSimulado", "MicrosoftSimulado", "transporte", "quote", "DRIVE_RO", "DRIVE_FILE"]
+__all__ = ["GoogleSimulado", "MicrosoftSimulado", "transporte", "aos_poucos", "quote", "DRIVE_RO", "DRIVE_FILE"]

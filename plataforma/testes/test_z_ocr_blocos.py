@@ -359,7 +359,7 @@ def test_ocr_numa_sequencia_tambem_vai_em_blocos(estado):
     ex = estado.executor()
     ex.stirling = nucleo = NucleoFalso(ilegiveis=[22])
     ex._avancar = lambda feitas, total: None
-    saidas, passos, _ = ex._em_sequencia({"documento_nome": "Autos.pdf"}, _digitalizado(30), [{"operacao": "ocr", "parametros": {}}], {"ocr"}, "a automação")
+    saidas, passos, _ = ex._em_sequencia({"documento_nome": "Autos.pdf"}, [_digitalizado(30)], [{"operacao": "ocr", "parametros": {}}], {"ocr"}, "a automação")
     assert passos[0]["paginas_sem_texto"] == [22]
     assert nucleo.paginas() == [20, 10] and len(PdfReader(io.BytesIO(saidas[0].dados)).pages) == 30
 

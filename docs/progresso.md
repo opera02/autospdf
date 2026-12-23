@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-22 (página mantida ao recarregar, instruções da API e PRs 11 a 13, seção 3.23).
+Última atualização: 2026-12-22 (arquivos de até 600 MB em todas as funções e conferência ICP-Brasil, seções 3.26 e 3.25).
 
 ## 1. Revisões fixadas
 
@@ -29,6 +29,7 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 
 ## 3. Última verificação
 
+- **Arquivos de até 600 MB em todas as funções e conferência ICP-Brasil** (seções 3.26 e 3.25), em 2026-12-23 00:53–01:16 UTC: suíte completa **2.033 passed, 2 failed, 16 skipped, 1 xfailed**; os dois, de tempo, passaram depois de acertados (`pytest-20261223T005318Z-*`).
 - **Página mantida ao recarregar, instruções da API e PRs 11 a 13** (seção 3.23), em 2026-12-22 20:43–20:56 UTC: suíte completa **1.636 passed, 0 failed, 17 skipped, 1 xfailed** (`pytest-20261222T204317Z-*`).
 - **PDFs de centenas de MB** (seção 3.22), em 2026-12-22: `verificar_arquivo_grande.py` **ok** com 302 MB, com os contêineres no limite calculado, e com 600 MB só no envio, nas páginas e no download; suíte completa **1.609 passed, 1 failed, 16 skipped, 1 xfailed**, e o que falhou passou contra a imagem do núcleo (`pytest-20261222T193339Z-*`).
 - **OCR de páginas com borda escura e aviso das páginas sem texto** (seção 3.21), em 2026-12-22: no servidor, em `4649b5a`, **20/20**, **79/79**, **13/13** e 400 páginas em 380 s; aqui, 15:42–16:00 UTC, suíte completa **1.556 passed, 0 failed, 16 skipped** (`pytest-20261222T154238Z-*`), contando 3 testes repetidos depois de acertar a configuração do contêiner de teste, e OCR de verdade nas imagens novas do núcleo e da plataforma.
@@ -170,6 +171,40 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
 
+### 3.26 Arquivos de até 600 MB em todas as funções (2026-12-22)
+
+Pedido: levar a 600 MB tudo o que ainda parava em 95, 200 ou 300 MB, num só desenvolvimento. ADR 83; a tabela por função e os valores do `.env` estão em [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”.
+
+| O que parava | Agora | Testes |
+|---|---|---|
+| Trazer das nuvens e enviar a elas | Em blocos e em segundo plano, com andamento e cancelamento | [`test_z_transferencias.py`](../plataforma/testes/test_z_transferencias.py) |
+| Celular, Office e imagens | Envio em partes; a conversão é um trabalho da fila | [`test_z_envio_convertido.py`](../plataforma/testes/test_z_envio_convertido.py) |
+| Baixar, e anexo de dentro do PDF | Link direto depois de conferir o acesso, sem passar pela memória da página | [`test_z_baixar.py`](../plataforma/testes/test_z_baixar.py) |
+| Edições do PdfCraft e revisão de OCR | Só as páginas do pedido vão ao PdfCraft; o resto é conferido objeto por objeto | [`test_z_edicoes_grandes.py`](../plataforma/testes/test_z_edicoes_grandes.py) |
+| Demais operações do núcleo e do PdfCraft | Conta de memória por operação; páginas em imagem saem em blocos | [`test_z_operacoes_grandes.py`](../plataforma/testes/test_z_operacoes_grandes.py), [`test_z_imagem_em_blocos.py`](../plataforma/testes/test_z_imagem_em_blocos.py) |
+| Assistente de IA | Lê só as páginas da pergunta | [`test_z_ia_grande.py`](../plataforma/testes/test_z_ia_grande.py) |
+
+- **Não chegam a 600 MB** com a memória recomendada: pôster (cerca de 540), sobrepor (520), PDF para HTML e XML (470), portfólio (100) e a saída com marca d'água obrigatória (200).
+- **Medido × projeção:** cada operação foi medida aqui com arquivos de 50 a 302 MB, em contêiner com a memória limitada, e o limite para 600 MB é conta sobre essa medida. O ensaio com 600 MB em todas ainda não foi feito.
+- **Defeitos achados e corrigidos com teste:** "Unir" recusava o próprio resultado quando um arquivo grande ia com um pequeno; exportar páginas em imagem com 100 MB derrubava um núcleo de 1,4 GB; a conferência trazia as imagens do PDF à memória; no lote e em Atividade, um PDF com assinatura adulterada aparecia só como "Concluído, 1 assinatura analisada".
+- **Tela** conferida em computador e em 375 px, com o limite do servidor de teste em 2 MB por pedido: nuvens, celular, Office, imagens, edições por páginas e o assistente num PDF de 8 MB, que citou a página certa. Não foram vistos na tela a tarja e o anexo num PDF grande: só nos testes.
+- `verificar_arquivo_grande.py --operacoes tudo` repete a prova com todas as operações e as conversões. Aqui o roteiro só rodou com arquivos pequenos.
+- **Suíte completa** com tudo junto, em 2026-12-23 00:53–01:16 UTC, com o núcleo local e um Nextcloud 31 de teste: **2.033 passed, 2 failed, 16 skipped, 1 xfailed**. Os dois que falharam medem tempo, e a máquina estava sem memória livre: um contava no prazo a carga do Python, o outro comparava com uma espera curta demais. Os testes foram acertados, sem mudar o código do produto, e os dois arquivos passaram inteiros em três rodadas seguidas (138 passed cada) (`pytest-20261223T005318Z-*`).
+- **Falta** (seção 4, item 20): o ensaio com 600 MB em todas as operações, num servidor. A imagem do Docker não foi recompilada aqui.
+
+### 3.25 Conferência ICP-Brasil das assinaturas (2026-12-22)
+
+Pedido: implementar a conferência ICP-Brasil, inclusive a parte de internet. ADR 84; uso em [`instalacao.md`](instalacao.md), seções 4.3.8 e 4.3.9. SIG-07 fica **parcial**: tudo foi provado só com autoridades, certificados e listas sintéticos.
+
+- **Validar assinaturas** responde item por item (confirmado, reprovado, não conferido), com o motivo e uma frase de conclusão. Os mesmos dados saem na tela, na API e no MCP. Sem lista de revogados, a frase diz "revogação não conferida", nunca "válido".
+- **Administração → ICP-Brasil:** raízes (proposta com SHA-512, o que muda, aceitar uma a uma), listas de revogados por arquivo e a chave da internet. Nenhuma raiz vem no código.
+- **Internet:** serviço isolado `icp` (`compose.icp-brasil.yaml`), desligado por padrão, só para os endereços liberados.
+- **Testes** ([`test_z_icp_brasil.py`](../plataforma/testes/test_z_icp_brasil.py)), escritos antes do código: 82 falhas e 15 erros com os módulos vazios; todos passam agora. Cobrem as cadeias pedidas (boa, adulterada, de fora, gov.br, revogada, revogada depois do carimbo, vencida, sem LCR, LCR vencida ou falsa), SSRF, redirecionamento interno, lista gigante, várias assinaturas e a troca de raízes.
+- **Achados na conferência hostil, corrigidos com teste:** um certificado de carimbo de tempo usado para assinar saía como bom; o titular saía confirmado num documento adulterado; com o núcleo real, a assinatura de um PDF adulterado aparecia duas vezes.
+- **Memória a mais**, com duas assinaturas: 5 MB num PDF de 200 MB com poucos objetos; 107 MB num de 15 MB com 300 mil objetos. O que pesa é a quantidade de objetos, não o tamanho. O arquivo não é carregado outra vez.
+- **Tela:** computador e 375 px, tema claro e escuro, aceite de raiz só pelo teclado. Os quatro casos principais também passaram com o núcleo real (3.6.2).
+- **Falta** (seção 4, item 21): raízes do ITI, documentos assinados com certificados reais, LCR real, comparação com o VALIDAR e o serviço no Docker. Não confirmados: os nomes exatos das autoridades do gov.br e os endereços de LCR da Serasa e da Caixa.
+
 ### 3.24 PDF de 600 MB num servidor e páginas de PDF longo (2026-12-22)
 
 - **Ensaio num servidor Linux** com a memória recomendada em [`instalacao.md`](instalacao.md), pela versão `fb75acd` pública: `verificar_arquivo_grande.py` passou em **16 de 16** etapas com 150, 300 e 600 MB, sem reinício nem morte por falta de memória.
@@ -201,7 +236,7 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **“Como usar” em Conta → Chaves de API** ([`ajuda_api.js`](../plataforma/autospdf/web/ajuda_api.js)): do primeiro pedido ao resultado com curl, o mesmo em Python, a configuração do MCP e o que fazer em cada erro, com o endereço da própria instalação. Os exemplos foram executados com curl e Python contra a plataforma com OCR de verdade, e [`test_ajuda_api.py`](../plataforma/testes/test_ajuda_api.py) executa todos como estão escritos.
 - **PRs 11 e 12** (ADR 80): os dois problemas existiam, e as correções são próprias. As propostas interromperiam um OCR legítimo a partir de 650 a 2.300 páginas, conforme a máquina, e protegeriam da falta de memória só o OCR.
 - **PR 13** (ADR 81): um envio grande ainda na fila de montagem gravava o arquivo mesmo depois de a chave ou a conta ser encerrada. Reproduzido em seis casos, corrigido com a regra que a fila de operações já usava.
-- **ICP-Brasil:** estudo em [`viabilidade-icp-brasil.md`](viabilidade-icp-brasil.md). Nada implementado.
+- **ICP-Brasil:** estudo em [`viabilidade-icp-brasil.md`](viabilidade-icp-brasil.md). Implementado depois (seção 3.25).
 - **Suíte completa**, 20:43–20:56 UTC, com o núcleo local: **1.636 passed, 0 failed, 17 skipped, 1 xfailed** (`pytest-20261222T204317Z-*`). Os pulados dependem de serviços de teste desligados (Nextcloud, Keycloak, MinIO, token) ou da imagem do núcleo.
 - **Falta:** a imagem do Docker não foi recompilada com estas mudanças.
 
@@ -611,12 +646,13 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 
 18. **Concluída em 2026-12-21: assinar com o token físico** (só o titular, no terminal dele). Para repetir: `.venv/Scripts/python scripts/testar_token_real.py`. Pede o PIN sem mostrá-lo, tenta uma vez e assina um PDF sintético; recusa se o contador do PIN estiver baixo. É uma assinatura de verdade com o certificado do token. O relatório, sem dados pessoais, fica em `build/token-real/`.
 19. **Token A3 num servidor Linux** (com ela, SIG-06 passa a validado): numa instância de homologação, seguir [`instalacao.md`](instalacao.md), seção 4.3.6, até o `--diagnostico` sem falhas; assinar um PDF sintético por uma conta autorizada; tirar e recolocar o token; reiniciar o servidor.
-20. **PDFs de até 600 MB num servidor com a memória recomendada**: o ensaio passou, com as páginas e o OCR de um PDF de 3.000 páginas (seção 3.24). Falta medir ali o salto para uma página distante; com isso, DOC-10 passa a validado. Para repetir, numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e cerca de 10 GB livres no volume `dados`:
+20. **PDFs de até 600 MB num servidor com a memória recomendada**: o ensaio passou, com as páginas e o OCR de um PDF de 3.000 páginas (seção 3.24). Faltam ali as demais operações com 600 MB (seção 3.26) e o salto para uma página distante; com isso, DOC-10 passa a validado. Para repetir, numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e o espaço livre no volume `dados` que a seção indica (com `--operacoes tudo`, cerca de 60 vezes o arquivo):
     ```sh
-    .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
+    .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --operacoes tudo --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
         --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt
     ```
     Depois, com o token ligado, assinar um PDF desse tamanho pela tela (só o titular).
+21. **Conferência ICP-Brasil com material real** (com ela, SIG-07 passa a validado): numa instância de teste, instalar as raízes do ITI ([`instalacao.md`](instalacao.md), seção 4.3.8), subir `compose.icp-brasil.yaml`, ligar a busca e comparar com o VALIDAR documentos de teste, sem dado de cliente, assinados com A1, A3, gov.br, certificado vencido e revogado.
 
 ## 5. Próximas etapas (ordem definida pelo usuário)
 

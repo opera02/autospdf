@@ -113,11 +113,15 @@ def test_arquivo_feito_para_travar_termina_logo(caso):
                 "SVG = '<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\">%s</svg>'\n"
                 f"dados = ({dados}).encode()\nprint('pronto', flush=True)\n"
                 f"try:\n    entradas.preparar({nome!r}, dados)\nexcept entradas.EntradaInvalida:\n    pass\nprint('fim')\n")
-    try:
-        r = subprocess.run([sys.executable, "-c", programa], cwd=Path(entradas.__file__).parents[1], capture_output=True, text=True, timeout=15)
-    except subprocess.TimeoutExpired:
-        pytest.fail("a leitura não terminou em 15 segundos")
-    assert r.stdout.split() == ["pronto", "fim"], r.stderr
+    with subprocess.Popen([sys.executable, "-c", programa], cwd=Path(entradas.__file__).parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True) as p:
+        comecou = p.stdout.readline().strip()   # o prazo conta daqui: carregar o Python já passou de 14 s numa máquina com o disco ocupado
+        try:
+            saida, erro = p.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            pytest.fail("a leitura não terminou em 15 segundos")
+    assert [comecou, *saida.split()] == ["pronto", "fim"], erro
 
 
 # ---------------------------------------------------------------------------- memória

@@ -1,0 +1,62 @@
+# Internet da conferência ICP-Brasil (SIG-07, ADR 84): sobreposição opcional, desligada por padrão. Use junto do compose.yaml:
+#
+#   docker compose -f compose.yaml -f compose.icp-brasil.yaml up -d
+#
+# Antes, em instalação que já existia, rode ./scripts/gerar-segredos.sh de novo: ele cria só o que falta (icp_token.txt).
+# Depois, ligue a busca em Administração > ICP-Brasil: subir o serviço não basta.
+#
+# Este serviço busca as listas de certificados revogados (LCR) e o pacote de raízes do ITI. Os endereços das listas vêm de
+# dentro dos certificados, que não são confiáveis: por isso ele roda separado, sem banco, volumes nem os segredos dos outros,
+# só abre os endereços liberados (AUTOSPDF_ICP_ENDERECOS) e recusa os de rede interna. Só ele fica na rede "saida_icp", com
+# acesso à internet. Nada do documento passa por aqui. No firewall do servidor, a saída só precisa de DNS e das portas 80 e
+# 443; a lista dos endereços está em docs/instalacao.md.
+
+services:
+  icp:
+    image: ${AUTOSPDF_IMAGEM_PLATAFORMA:-autospdf/plataforma:0.1.0}
+    command: ["icp", "--porta", "8097"]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    read_only: true
+    logging:
+      driver: local
+      options: { max-size: "10m", max-file: "5" }
+    environment:
+      AUTOSPDF_ICP_TOKEN_ARQUIVO: /run/secrets/icp_token
+      AUTOSPDF_ICP_ENDERECOS: ${AUTOSPDF_ICP_ENDERECOS:-}
+    secrets: [icp_token]
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    mem_limit: ${AUTOSPDF_MEMORIA_ICP:-384m}
+    memswap_limit: ${AUTOSPDF_MEMORIA_ICP:-384m}
+    cpus: ${AUTOSPDF_CPUS_ICP:-0.5}
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "autospdf", "saude", "--url", "http://127.0.0.1:8097/saude"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    networks: [icp, saida_icp]
+
+  plataforma:
+    environment:
+      AUTOSPDF_URL_ICP: http://icp:8097
+      AUTOSPDF_ICP_TOKEN_ARQUIVO: /run/secrets/icp_token
+    secrets: [icp_token]
+    networks: [borda, interna, motor, isolada, icp]
+
+  trabalhador:
+    environment:
+      AUTOSPDF_URL_ICP: http://icp:8097
+      AUTOSPDF_ICP_TOKEN_ARQUIVO: /run/secrets/icp_token
+    secrets: [icp_token]
+    networks: [interna, motor, isolada, icp]
+
+networks:
+  icp: { internal: true }
+  saida_icp: {}
+
+secrets:
+  icp_token:
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/icp_token.txt

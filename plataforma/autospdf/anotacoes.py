@@ -6,15 +6,14 @@ independente lê o original e o resultado: páginas fora do pedido não podem mu
 
 from __future__ import annotations
 
-import io
 import re
 import unicodedata
 
 from pypdf import PdfReader
 
-from . import layout
+from . import layout, pdf_util
 from .adaptadores.pdfcraft import MARCAS_DE_TEXTO, MOTIVOS_IGNORADOS
-from .ferramentas_pdf import ErroPdf
+from .ferramentas_pdf import ErroPdf, paginas_so_texto
 
 _ESPACOS = re.compile(r"\s+")
 
@@ -79,12 +78,12 @@ def _normal(t: str, maiusculas: bool = True) -> str:
 
 
 def _textos(dados: bytes) -> list[str]:
-    return [_normal(p.extract_text() or "") for p in PdfReader(io.BytesIO(dados)).pages]
+    return [_normal(p.extract_text() or "") for p in paginas_so_texto(PdfReader(pdf_util.como_arquivo(dados)))]
 
 
 def _anotacoes(dados: bytes) -> list[int]:
     contagem = []
-    for p in PdfReader(io.BytesIO(dados)).pages:
+    for p in PdfReader(pdf_util.como_arquivo(dados)).pages:
         anots = p.get("/Annots")
         anots = anots.get_object() if anots is not None else []
         contagem.append(sum(1 for a in anots if a.get_object().get("/Subtype") not in ("/Link", "/Widget", "/Popup")))

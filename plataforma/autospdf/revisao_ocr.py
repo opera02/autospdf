@@ -13,7 +13,6 @@ coincidir com a leitura revisada (`coincidem`). Este módulo não importa o cat�
 from __future__ import annotations
 
 import hashlib
-import io
 import re
 import unicodedata
 
@@ -21,6 +20,7 @@ from pypdf import PdfReader
 from pypdf.errors import LimitReachedError
 from pypdf.generic import IndirectObject, StreamObject
 
+from . import pdf_util
 from .adaptadores.pdfcraft import PULADA_JA_TEM_TEXTO as JA_TEM_TEXTO, PULADA_SEM_IDIOMA as SEM_IDIOMA
 
 MAX_CORRECOES = 65_536  # o mesmo teto do ocr_review_apply
@@ -233,7 +233,7 @@ def conferir(original: bytes, novo: bytes, leitura: dict, correcoes: list[dict])
     """Conferência independente do PDF revisado, feita com pypdf (outro leitor, não o PdfCraft):
     mesmas páginas, imagens das páginas intactas (a camada de texto não muda a aparência), texto nas páginas lidas
     e cada palavra corrigida presente no texto extraído da sua página."""
-    a, b = PdfReader(io.BytesIO(original)), PdfReader(io.BytesIO(novo))
+    a, b = PdfReader(pdf_util.como_arquivo(original)), PdfReader(pdf_util.como_arquivo(novo))
     if len(a.pages) != len(b.pages):
         return {"estado": "divergente", "motivo": "o número de páginas mudou."}
     try:

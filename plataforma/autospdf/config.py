@@ -80,6 +80,7 @@ class Config:
     tmp_nucleo_mb: int = 0
     memoria_trabalhador_mb: int = 0
     memoria_verificador_mb: int = 0
+    tmp_verificador_mb: int = 0
     nextcloud_url: str = ""           # vazio = integração desligada
     nextcloud_ca: str = ""            # arquivo de CA extra (opcional); o TLS é sempre verificado
     nextcloud_exportar: bool = True   # permite enviar cópias ao Nextcloud (com confirmação a cada envio)
@@ -90,6 +91,8 @@ class Config:
     tsa_url: str = ""                  # autoridade de carimbo de tempo RFC 3161 (vazio = carimbo desligado)
     # Página da web → PDF (ADR 70): o serviço coletor, único com saída para a internet; vazio = função desligada.
     url_coletor: str = ""
+    # Conferência ICP-Brasil (SIG-07, ADR 84): o serviço que busca LCRs e raízes na internet; vazio = só com o que está guardado.
+    url_icp: str = ""
     # Token A3 ligado ao servidor (SIG-06, ADR 65): o serviço assinador, numa rede interna; vazio = função desligada.
     url_assinador: str = ""
     timeout_assinador_s: int = 90      # inclui a espera na fila do token (uma assinatura de cada vez)
@@ -250,6 +253,7 @@ def carregar() -> Config:
         tmp_nucleo_mb=_mb("TMP_NUCLEO"),
         memoria_trabalhador_mb=_mb("MEMORIA_TRABALHADOR"),
         memoria_verificador_mb=_mb("MEMORIA_VERIFICADOR"),
+        tmp_verificador_mb=_mb("TMP_VERIFICADOR"),
         timeout_nucleo_s=int(_env("TIMEOUT_NUCLEO_S", "300")),
         timeout_pdfcraft_s=int(_env("TIMEOUT_PDFCRAFT_S", "60")),
         memoria_pdfcraft_mb=int(_env("MEMORIA_PDFCRAFT_MB", "1024")),
@@ -271,6 +275,7 @@ def carregar() -> Config:
         permitir_javascript_pdf=_bool("PERMITIR_JAVASCRIPT_PDF", True),
         tsa_url=_env("TSA_URL", "").strip(),
         url_coletor=(_env("URL_COLETOR", "") or "").strip().rstrip("/"),
+        url_icp=(_env("URL_ICP", "") or "").strip().rstrip("/"),
         url_assinador=(_env("URL_ASSINADOR", "") or "").strip().rstrip("/"),
         timeout_assinador_s=max(5, int(_env("TIMEOUT_ASSINADOR_S", "90"))),
         retencao_resultados_dias=max(0, int(_env("RETENCAO_RESULTADOS_DIAS", "30"))),
@@ -343,5 +348,6 @@ def carregar() -> Config:
             "token_verificador": _segredo("VERIFICADOR_TOKEN") or "",
             "token_assinador": _segredo("ASSINADOR_TOKEN") or "",
             "token_coletor": _segredo("COLETOR_TOKEN") or "",
+            "token_icp": _segredo("ICP_TOKEN") or "",
         },
     )

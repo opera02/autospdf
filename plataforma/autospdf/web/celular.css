@@ -10,6 +10,11 @@ h2 { font-size: var(--font-size-lg); margin: 0.625rem 0 0.25rem; }
 .erro { color: var(--c-danger-text); font-size: var(--font-size-lg); margin: 0; font-weight: var(--font-weight-semibold); }
 #envio { display: flex; flex-direction: column; gap: 0.75rem; }
 #envio[hidden] { display: none; }
+#andamento { display: flex; flex-direction: column; gap: 0.625rem; padding: 0.875rem; border: 1px solid var(--c-border); border-radius: var(--radius-md); background: var(--c-surface); }
+#andamento[hidden] { display: none; }
+#andamento p { margin: 0; font-size: var(--font-size-md); overflow-wrap: anywhere; }
+#andamento progress { width: 100%; height: 0.5rem; accent-color: var(--c-primary-solid); }
+#andamento-acoes { display: flex; flex-direction: column; gap: 0.5rem; }
 .botao-grande { display: flex; align-items: center; justify-content: center; min-height: 3.1rem; padding: 0.625rem 1rem; border-radius: var(--radius-md);
   font: inherit; font-weight: var(--font-weight-semibold); border: 1px solid var(--c-border); cursor: pointer; text-align: center; }
 .botao-grande.primario { background: var(--c-primary-solid); color: var(--c-text-on-primary); border-color: transparent; }

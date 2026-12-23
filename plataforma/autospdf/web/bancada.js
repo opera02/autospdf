@@ -2,7 +2,7 @@
 // seleção ordenada e o painel "Biblioteca" (pastas, donos, fontes).
 
 import { $, abrirMenu, acompanharTrabalho, api, app, avisar, baixarComo, botao, comAceiteDeRiscos, dialogo, el, esqueleto, estado, imagemPreguicosa, MAX_LOTE, plural, quando, seloAssinado, seloVerificacao, SITUACAO, tamanho, vazio } from "./base.js";
-import { enviarPdf, passaDoLimite, vaiEmPartes } from "./envio_partes.js";
+import { enviarImagens, enviarOffice, enviarPdf, passaDoLimite, vaiEmPartes } from "./envio_partes.js";
 import { icone } from "./icones.js";
 import { rotuloNuvem } from "./nuvens.js";
 
@@ -522,7 +522,8 @@ const ehImagem = (f) => ["image/png", "image/jpeg"].includes(f.type) || /\.(png|
 /** Imagens (fotos, digitalizações) → um PDF novo, na ordem escolhida no diálogo (POST /arquivos/de-imagens). */
 async function converterImagens(imagens) {
   const pasta = pastaDeEnvio();
-  const r = await dialogo(`Converter ${plural(imagens.length, "imagem", "imagens")} em um PDF`, (corpo, fechar) => {
+  const grande = vaiEmPartes(new Blob(imagens));   // o andamento aparece fora do diálogo, que fecha
+  let r = await dialogo(`Converter ${plural(imagens.length, "imagem", "imagens")} em um PDF`, (corpo, fechar) => {
     const ordem = [...imagens];
     const lista = el("ol", { class: "lista-imagens", "aria-label": "Ordem das páginas" });
     const mover = (i, delta) => {
@@ -547,14 +548,17 @@ async function converterImagens(imagens) {
       el("div", { class: "dialogo-acoes" }, botao("Cancelar", { classe: "secundario", onclick: () => fechar(null) }), ok));
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault(); erro.textContent = ""; ok.disabled = true;
-      const f = new FormData();
-      for (const x of ordem) f.append("arquivos", x);
-      f.append("nome", nome.value.trim() || "Imagens.pdf"); f.append("pasta", pasta); f.append("ajuste", ajuste.value); f.append("cores", cores.value);
-      try { fechar(await api("POST", "/api/v1/arquivos/de-imagens", f)); }
+      const enviar = () => enviarImagens(ordem, { nome: nome.value.trim() || "Imagens.pdf", pasta, ajuste: ajuste.value, cores: cores.value });
+      if (grande) { fechar(enviar); return; }
+      try { fechar(await enviar()); }
       catch (e) { erro.textContent = e.message; ok.disabled = false; }
     });
     corpo.append(form);
   });
+  if (r && grande) {
+    try { r = await r(); }
+    catch (e) { avisar(e.message, "erro", { duracao: 10000 }); return; }
+  }
   if (!r) return;
   avisar(`“${r.nome}” criado em Meus arquivos${r.pasta !== "/" ? ` (pasta ${r.pasta})` : ""}.`, "ok");
   const au = r.automacao;
@@ -573,13 +577,13 @@ app.enviarArquivos = async (arquivos) => {
   const documentos = todos.filter((f) => !ehPdf(f) && !ehImagem(f) && !ehOffice(f) && ehDocumento(f));
   const ignorados = todos.length - pdfs.length - imagens.length - office.length - documentos.length;
   if (ignorados) avisar(`${plural(ignorados, "arquivo ignorado", "arquivos ignorados")}: envie PDF, imagem PNG ou JPEG, documento do Office (${FORMATOS_OFFICE.join(", ")}) ou ${FORMATOS_DOCUMENTO.join(", ")}.`, "erro");
-  if (pdfs.length) await enviarUmAUm(pdfs, "/api/v1/arquivos", { gerundio: "Enviando", um: "arquivo enviado", varios: "arquivos enviados" });
+  if (pdfs.length) await enviarUmAUm(pdfs, enviarPdf, { gerundio: "Enviando", um: "arquivo enviado", varios: "arquivos enviados" });
   const conversao = { gerundio: "Convertendo em PDF:", um: "documento convertido em PDF", varios: "documentos convertidos em PDF" };
-  if (office.length) await enviarUmAUm(office, "/api/v1/arquivos/de-office", conversao);
-  if (documentos.length) await enviarUmAUm(documentos, "/api/v1/arquivos/de-documento", conversao);
+  if (office.length) await enviarUmAUm(office, enviarOffice, conversao);
+  if (documentos.length) await enviarUmAUm(documentos, enviarDocumento, conversao);
   if (imagens.length > MAX_IMAGENS) avisar(`Converta até ${MAX_IMAGENS} imagens por vez (foram escolhidas ${imagens.length}).`, "erro");
   else if (imagens.length) {
-    const recusa = passaDoLimite(imagens.reduce((s, f) => s + f.size, 0), false);
+    const recusa = passaDoLimite(imagens.reduce((s, f) => s + f.size, 0), true);
     if (recusa) avisar(`A soma das imagens ${recusa}`, "erro", { duracao: 10000 });
     else await converterImagens(imagens);
   }
@@ -610,8 +614,14 @@ async function paginaDaWeb() {
   avisar(`“${novo.nome}” foi criado.${novo.avisos.length ? ` ${novo.avisos.join(" ")}` : ""}`, novo.avisos.length ? "info" : "ok", { duracao: novo.avisos.length ? 15000 : 6000 });
 }
 
-async function enviarUmAUm(arquivos, rota, rotulos) {
-  const pdf = rota === "/api/v1/arquivos";
+async function enviarDocumento(arq, { pasta }) {
+  const recusa = passaDoLimite(arq.size, false);
+  if (recusa) throw new Error(`O arquivo ${recusa}`);
+  const f = new FormData(); f.append("arquivo", arq); f.append("pasta", pasta);
+  return api("POST", "/api/v1/arquivos/de-documento", f);
+}
+
+async function enviarUmAUm(arquivos, enviar, rotulos) {
   const pasta = pastaDeEnvio();
   let ok = 0;
   const iniciadas = [], naoExecutadas = [];
@@ -619,17 +629,9 @@ async function enviarUmAUm(arquivos, rota, rotulos) {
   $("#avisos").append(progresso);
   for (const [i, arq] of arquivos.entries()) {
     progresso.querySelector("p").textContent = `${rotulos.gerundio} ${i + 1} de ${arquivos.length}…`;
-    progresso.hidden = pdf && vaiEmPartes(arq) && arquivos.length === 1; // o envio em partes tem o próprio andamento
-    const mandar = async (aceite) => {
-      if (pdf) return enviarPdf(arq, { pasta });
-      const recusa = passaDoLimite(arq.size, false);
-      if (recusa) throw new Error(`O arquivo ${recusa}`);
-      const f = new FormData(); f.append("arquivo", arq); f.append("pasta", pasta);
-      if (aceite) f.append("aceite_riscos", aceite);
-      return api("POST", rota, f);
-    };
+    progresso.hidden = vaiEmPartes(arq) && arquivos.length === 1; // o envio em partes tem o próprio andamento
     try {
-      const r = await comAceiteDeRiscos(arq.name, mandar);
+      const r = await comAceiteDeRiscos(arq.name, (aceite) => enviar(arq, { pasta, aceite }));
       if (!r) continue; // a pessoa desistiu deste arquivo
       ok++;
       if (r && r.avisos && r.avisos.length) avisar(`“${arq.name}”: ${r.avisos.join(" ")}`, "info", { duracao: 15000 });

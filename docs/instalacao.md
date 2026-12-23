@@ -102,39 +102,49 @@ Para conferir, erre a senha de uma conta de teste cinco vezes num computador: el
 
 ### Arquivos acima de 100 MB
 
-Há dois limites. `AUTOSPDF_MAX_UPLOAD_MB` é o maior tamanho de **um pedido** e precisa caber no proxy da frente. `AUTOSPDF_MAX_ARQUIVO_MB` é o maior **PDF** aceito: acima do primeiro limite, a tela envia o arquivo em partes de até 50 MB, repete só a parte que falhar e continua depois de uma queda. Vem desligado. Decisão em [`arquitetura.md`](arquitetura.md), ADR 79.
+Há dois limites. `AUTOSPDF_MAX_UPLOAD_MB` é o maior tamanho de **um pedido** e precisa caber no proxy da frente. `AUTOSPDF_MAX_ARQUIVO_MB` é o maior **arquivo** aceito: acima do primeiro limite, a tela envia em partes de até 50 MB, repete só a parte que falhar e continua depois de uma queda. Vem desligado. Vale para PDF, documentos do Office, imagens, envio pelo celular e cópias de e para o Nextcloud, o Google e o Microsoft. Decisões em [`arquitetura.md`](arquitetura.md), ADRs 79 e 83.
 
-As operações precisam do PDF inteiro na memória. Antes de aumentar o limite, dê memória aos contêineres. Para PDFs de até 600 MB:
+A maior parte das operações precisa do PDF inteiro na memória. Antes de aumentar o limite, dê memória aos contêineres. Para arquivos de até 600 MB:
 
 ```sh
 AUTOSPDF_MAX_ARQUIVO_MB=600
 AUTOSPDF_MEMORIA_NUCLEO=6g          # com menos, o limite do núcleo cai: 5g dá cerca de 500 MB, e 3g, 300 MB
 AUTOSPDF_TMP_NUCLEO=3g              # é memória e conta nos 6g do núcleo
 AUTOSPDF_MEMORIA_TRABALHADOR=4g
-AUTOSPDF_MEMORIA_VERIFICADOR=3g
-AUTOSPDF_TMP_VERIFICADOR=1g
+AUTOSPDF_MEMORIA_VERIFICADOR=4g     # com 3g, as que gravam pelo PdfCraft param em cerca de 490 MB
+AUTOSPDF_TMP_VERIFICADOR=2g         # é memória e conta nos 4g do verificador
 ```
 
-Com o resto nos padrões, os limites somam cerca de 15,5 GB. São tetos: a memória só é usada durante o trabalho. No disco, deixe livre no volume `dados` pelo menos três vezes o maior arquivo, além do que já está guardado: as partes e o arquivo montado existem ao mesmo tempo.
+Com o resto nos padrões, os limites somam cerca de 16,5 GB. São tetos: a memória só é usada durante o trabalho. No disco, deixe livre no volume `dados` pelo menos três vezes o maior arquivo, além do que já está guardado: as partes e o arquivo montado existem ao mesmo tempo.
 
 | Com esses valores | Até |
 |---|---|
-| Enviar, ver as páginas, baixar e enviar nova versão | 600 MB |
-| Dividir (nas páginas ou por tamanho), extrair, reordenar, girar e remover páginas, unir (soma dos arquivos), comprimir, OCR, assinar com o token ou com certificado, validar assinaturas, verificar tarjas | 600 MB |
-| As outras operações do núcleo | 300 MB (`AUTOSPDF_MAX_ENTRADAS_MB`) |
-| Perguntar ao assistente de IA, baixar um anexo do PDF, enviar ao Nextcloud, ao Google ou ao Microsoft | 200 MB (metade de `AUTOSPDF_MEMORIA_DOCUMENTOS_MB`) |
-| Edições e revisão de OCR feitas pelo PdfCraft, Office, imagens, envio pelo celular e importação do Nextcloud, do Google e do Microsoft | `AUTOSPDF_MAX_UPLOAD_MB` |
+| Enviar (pelo computador ou pelo celular), ver as páginas, baixar e enviar nova versão | 600 MB |
+| Importar do Nextcloud, do Google e do Microsoft, e enviar para eles | 600 MB |
+| Office e imagens para PDF | 600 MB; nas imagens, a soma das 50 |
+| Baixar um anexo de dentro do PDF; perguntar ao assistente de IA | 600 MB |
+| Todas as operações, menos as das linhas abaixo; quando há mais de um arquivo, a soma deles | 600 MB |
+| Editar parágrafos, trocar texto, anotar, desenhar e revisar o OCR | 600 MB, com até `AUTOSPDF_MAX_UPLOAD_MB` nas páginas do pedido: só elas vão ao PdfCraft |
+| Pôster | 540 MB |
+| Sobrepor | 520 MB |
+| PDF para HTML e para XML | 470 MB |
+| Montar um portfólio | 100 MB, qualquer que seja a memória |
+| Baixar, compartilhar ou enviar às nuvens **com a marca d'água obrigatória ligada** | 200 MB, a metade de `AUTOSPDF_MEMORIA_DOCUMENTOS_MB`; sem ela, 600 MB |
+
+Numa automação vale o menor limite entre os passos, e o pedido é recusado antes de começar, dizendo qual passo não aceita o arquivo.
+
+Nas operações que transformam páginas em imagem, o que limita é o **resultado**, que pesa mais que o PDF: 100 MB de páginas digitalizadas viraram 398 MB em “PDF para imagens”, a 150 pontos por polegada, e 50 MB viraram 395 MB no “Efeito de digitalização” com qualidade alta. Com 4 GB no trabalhador, o resultado pode ter cerca de 1 GB. Acima disso, a operação para e avisa; use menos pontos por polegada ou qualidade menor, ou divida o arquivo.
 
 O que passa do limite é recusado antes de começar, e a mensagem diz o tamanho aceito. Com menos memória, a plataforma calcula sozinha um limite menor para cada operação; não é preciso ajustar nada além das variáveis acima. Dois trabalhos grandes que juntos não cabem na memória rodam um depois do outro.
 
-O consumo foi medido com PDFs digitalizados sintéticos de 150 e 300 MB, com os contêineres no limite que a conta dá para 300 MB, e de 600 MB num servidor com os valores acima: nenhum contêiner reiniciou, e o maior pico foi de 2,9 GB no núcleo e 2,8 GB no trabalhador. Numa instalação de teste, confira com um arquivo do tamanho do seu maior processo antes de liberar o uso. O ambiente Python e o certificado são os da verificação (seção 3):
+**O que foi medido e o que é projeção.** Com 600 MB, num servidor: enviar, ver as páginas, baixar e nove operações (dividir nas páginas e por tamanho, reordenar, remover e girar páginas, comprimir, OCR, validar assinaturas e verificar tarjas). Nenhum contêiner reiniciou, e o maior pico foi de 2,9 GB no núcleo e 2,8 GB no trabalhador. As outras operações foram medidas uma a uma com 100 MB (o efeito de digitalização, com 50), em contêiner limitado, e as edições por páginas, com 150 e 302 MB: o limite de 600 MB delas é uma projeção com cerca de 15% de folga, até o ensaio com arquivo desse tamanho. Numa instalação de teste, confira com um arquivo do tamanho do seu maior processo antes de liberar o uso. O ambiente Python e o certificado são os da verificação (seção 3):
 
 ```sh
 .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
   --admin-email admin@exemplo.local --admin-senha-arquivo segredos/admin_senha.txt
 ```
 
-O script cria uma conta e um PDF sintético, envia em partes, confere páginas e download, roda nove operações, duas delas também ao mesmo tempo, e confere que nenhum contêiner reiniciou nem perdeu processo por falta de memória. Precisa de disco livre: o dobro do tamanho onde roda e cerca de 15 vezes no servidor. Os arquivos vão para a lixeira da conta de teste e continuam ocupando espaço: use uma instalação que você possa apagar.
+O script cria uma conta e um PDF sintético, envia em partes, confere páginas e download, roda nove operações, duas delas também ao mesmo tempo, e confere que nenhum contêiner reiniciou nem perdeu processo por falta de memória. Com `--operacoes tudo`, passa também pelas outras e pela conversão de Office e de imagens; dá para dividir em rodadas, com os nomes separados por vírgula. Precisa de disco livre: o dobro do tamanho onde roda e, no servidor, cerca de 15 vezes para as nove e 60 para todas. Os arquivos vão para a lixeira da conta de teste e continuam ocupando espaço: use uma instalação que você possa apagar.
 
 ### Caminhos e volumes
 
@@ -281,7 +291,7 @@ Para ver como a máquina se comporta com muitos arquivos de 90 MB e logins ao me
 
 - Cada usuário cadastra o próprio certificado PKCS#12 (`.p12`/`.pfx`, tipo A1) em Conta → Certificados. A senha confere o arquivo e é descartada; o arquivo fica selado no chaveiro.
 - Cada assinatura pede a senha de novo. Cinco senhas erradas seguidas bloqueiam o certificado por 15 minutos. Assistentes de IA (MCP) não podem assinar.
-- O resultado é conferido pelo validador do núcleo antes de ser salvo. A plataforma **não afirma validade jurídica nem conformidade com a ICP-Brasil**; para isso, confira o documento num validador oficial (por exemplo, o Verificador de Conformidade do ITI).
+- O resultado é conferido pelo validador do núcleo antes de ser salvo. A plataforma **não afirma validade jurídica**. A ferramenta Validar assinaturas confere se o certificado é da ICP-Brasil (seção 4.3.8); para um resultado oficial, use o [VALIDAR](https://validar.iti.gov.br), do ITI.
 - Certificado A3: o token precisa estar ligado ao **servidor** (seção 4.3.6). O token ligado ao computador de cada pessoa não é alcançado pela plataforma.
 - **Pedidos de assinatura:** o dono do arquivo escolhe até 10 pessoas da plataforma e a ordem (detalhes do arquivo → seção Pedidos de assinatura → Pedir assinaturas). Cada uma vê o pedido em Atividade → Assinaturas e assina com o próprio certificado, na sua vez. Ninguém é avisado por e-mail. Recusar encerra o pedido; o dono pode cancelar.
 
@@ -409,6 +419,65 @@ Os dois são recusados por padrão. Quem usa pode liberar **um arquivo de cada v
 - **JavaScript do PDF** (ferramenta "Executar JavaScript"): roda no verificador, sem rede, e só pode mudar os campos do formulário.
 
 Para proibir em toda a instalação, no `.env`: `AUTOSPDF_PERMITIR_MACRO_OFFICE=false` ou `AUTOSPDF_PERMITIR_JAVASCRIPT_PDF=false`, e `docker compose up -d`. O que já estiver na fila também deixa de rodar.
+
+### 4.3.8 Conferência ICP-Brasil
+
+A ferramenta **Validar assinaturas** confere a integridade, a cadeia até uma raiz ICP-Brasil, o tipo do certificado, o titular, a data, a revogação e a política de assinatura. Cada item sai como confirmado, reprovado ou não conferido, com o motivo. É uma conferência técnica: não conclui pela validade jurídica nem substitui o [VALIDAR](https://validar.iti.gov.br), do ITI.
+
+**Antes de usar, instale as raízes.** Nenhuma vem com o AutosPDF. Sem elas, o resultado é "não foi possível confirmar".
+
+1. Na [página do ITI](https://www.gov.br/iti/pt-br/assuntos/repositorio/certificados-das-acs-da-icp-brasil-arquivo-unico-compactado), baixe um pacote e o resumo SHA-512 dele:
+
+   | Pacote | Arquivo | Resumo |
+   |---|---|---|
+   | Completo, com as vencidas (confere também assinaturas antigas) | `ACcompactadox.zip` (cerca de 630 KB) | `hashsha512x.txt` |
+   | Só as vigentes | `ACcompactado.zip` (cerca de 360 KB) | `hashsha512.txt` |
+
+2. Em **Administração → ICP-Brasil**, envie o pacote e cole o SHA-512 publicado. Se não conferir, o pacote é recusado.
+3. A tela mostra o que mudaria. Compare a impressão digital de cada raiz nova com a do [repositório da AC Raiz](https://www.gov.br/iti/pt-br/assuntos/repositorio/repositorio-ac-raiz), marque as que aceita e confirme. As v3, v8 e v9 foram revogadas e não podem ser aceitas.
+
+Repita quando o ITI publicar uma raiz nova. Só a administração da instalação, com login, faz isso; chave de API não faz. Tudo fica na auditoria.
+
+**gov.br (opcional):** a assinatura do gov.br não é ICP-Brasil e aparece com o próprio nome. Para conferir também a cadeia dela, envie `http://repo.iti.br/docs/Cadeia_GovBr-der.p7b` escolhendo a cadeia gov.br. Não encontramos SHA-512 publicado para esse arquivo: a tela avisa.
+
+**Revogação.** Saber se o certificado foi revogado exige a lista de revogados (LCR) da autoridade que o emitiu. Sem ela, a tela diz "revogação não conferida". Há dois caminhos:
+
+- **Sem internet:** baixe a LCR em outro computador e importe em Administração → ICP-Brasil. Ela vale até a data de vencimento. Só entra lista assinada por uma autoridade já conhecida.
+- **Pela internet:** seção abaixo.
+
+### 4.3.9 Internet da conferência ICP-Brasil (opcional)
+
+Desligada por padrão. Quem acessa a internet é um contêiner separado, o `icp`, sem banco, arquivos nem os segredos dos outros serviços.
+
+1. Numa instalação que já existia, crie o segredo que falta: `./scripts/gerar-segredos.sh` (os existentes são mantidos).
+2. Suba com a sobreposição, junto das que você já usa:
+
+   ```sh
+   docker compose -f compose.yaml -f compose.icp-brasil.yaml up -d
+   ```
+
+3. Em Administração → ICP-Brasil, ligue a busca. Subir o serviço não basta. Para desligar, desligue na tela ou suba sem a sobreposição, com `--remove-orphans`.
+
+**No firewall**, o serviço `icp` só precisa de DNS e das portas 80 e 443 para estes endereços (muitas autoridades publicam a LCR só em `http`; por isso a assinatura da lista é sempre conferida). Bloqueie ali também as redes internas, como segunda barreira.
+
+| Autoridade | Endereços |
+|---|---|
+| AC Raiz (ITI) | `acraiz.icpbrasil.gov.br` |
+| Certisign | `icp-brasil.certisign.com.br`, `icp-brasil.outralcr.com.br` |
+| Soluti | `ccd.acsoluti.com.br`, `ccd2.acsoluti.com.br` |
+| Safeweb | `repositorio.acsafeweb.com.br`, `repositorio2.acsafeweb.com.br` |
+| Serpro | `repositorio.serpro.gov.br`, `certificados2.serpro.gov.br` |
+| Valid | `icp-brasil.validcertificadora.com.br`, `icp-brasil2.validcertificadora.com.br` |
+| Receita Federal | `www.receita.fazenda.gov.br` |
+| AC-JUS | `www.acjus.jus.br` |
+
+Responderam em 2026-12-22. Os da Serasa e da Caixa não puderam ser confirmados e ficaram de fora. Quando faltar um endereço, o resultado diz qual: confira se é mesmo de uma autoridade credenciada e acrescente-o em `AUTOSPDF_ICP_ENDERECOS`. Preencher essa variável troca a lista inteira, então copie também os acima.
+
+O que saber antes de ligar:
+
+- **O que sai:** o pedido da lista de revogados. Nome, conteúdo e CPF não saem. A autoridade vê o endereço IP do servidor. Quando nenhuma LCR serve e o certificado indica consulta OCSP, a consulta leva o número de série dele.
+- A lista é guardada até vencer. Um certificado revogado há poucas horas pode ainda não constar dela.
+- O pacote de raízes também pode ser buscado daqui, e continua dependendo da sua confirmação.
 
 ### 4.4 Métricas (Prometheus)
 
@@ -763,6 +832,7 @@ O AutosPDF publica as métricas de todos os servidores do conjunto em `/api/v1/m
   - Cabeçalhos CSP estrita, HSTS, `nosniff`, `DENY` e `no-referrer`.
   - Telemetria do núcleo desligada. Envio a serviços externos desligado.
   - Página da web para PDF desligada; quando ligada, roda num serviço isolado que só abre endereços públicos (seção 4.8.1).
+  - Busca de listas de revogados e raízes da ICP-Brasil desligada; quando ligada, roda num serviço isolado que só abre os endereços liberados das autoridades (seção 4.3.9).
   - Assistente de IA desligado por padrão. Com provedor externo, cada envio pede a confirmação de quem usa. As ações propostas pelo modelo são validadas no servidor e só rodam depois de confirmadas.
 
 Esse conjunto segue as recomendações OWASP aplicáveis. Isso **não** é declaração de conformidade com a LGPD.
@@ -780,6 +850,7 @@ python -m venv .venv && .venv/Scripts/pip install -e "plataforma[teste]" -c plat
 #   --nuvem-simulada liga o Google Drive e o Microsoft com os simuladores dos testes (página de consentimento local)
 #   --ia-simulada [local|externo] liga o assistente de IA com os modelos simulados dos testes (nada sai para a rede)
 #   --pagina-simulada liga a página da web em PDF com um site sintético local (http://site.teste/)
+#   --icp-simulada liga a busca da ICP-Brasil com autoridades sintéticas e grava PDFs e o pacote de raízes de teste em build/dev/icp-simulada/
 #   --tsa-simulada liga o carimbo de tempo com a autoridade simulada dos testes (porta 18318; pare o dev_local antes da suíte)
 #   --keycloak-teste liga OIDC, SAML e SCIM com o Keycloak de teste (antes: scripts/keycloak_teste.py subir; --sso-exclusivo opcional)
 # login único contra um Keycloak real, local e descartável (contêiner autospdf-teste-kc, portas 18080/18444 só em 127.0.0.1):

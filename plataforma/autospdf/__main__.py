@@ -36,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("assinador", help="serviço do token A3 ligado ao servidor (ADR 65); opções em AUTOSPDF_TOKEN_*", add_help=False)
     w = sub.add_parser("coletor", help="serviço isolado que abre páginas da web para converter em PDF (ADR 70)")
     w.add_argument("--porta", type=int, default=8096)
+    icp = sub.add_parser("icp", help="serviço isolado que busca as listas de revogados e as raízes da ICP-Brasil (ADR 84)")
+    icp.add_argument("--porta", type=int, default=8097)
     v = sub.add_parser("verificador", help="serviço isolado do PdfCraft")
     v.add_argument("--porta", type=int, default=8090)
     sub.add_parser("migrar", help="aplica migrações do banco")
@@ -100,6 +102,11 @@ def main(argv: list[str] | None = None) -> int:
         from .coletor import servir as servir_coletor
 
         servir_coletor(args.porta)
+        return 0
+    if args.cmd == "icp":
+        from .icp_rede import servir as servir_icp
+
+        servir_icp(args.porta)
         return 0
     if args.cmd == "verificador":
         from .verificador import servir

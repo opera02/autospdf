@@ -371,7 +371,7 @@ def test_recorte_leva_so_as_paginas_pedidas():
     w.add_annotation(4, Link(rect=(10, 10, 50, 50), target_page_index=11))   # um link não pode trazer a página de destino
     b = io.BytesIO()
     w.write(b)
-    recorte = ocr_blocos.recortar_paginas(io.BytesIO(b.getvalue()), 5, 7)
+    recorte = ocr_blocos.recortar_paginas(io.BytesIO(b.getvalue()), range(5, 8))
     assert [float(p.mediabox.width) for p in PdfReader(io.BytesIO(recorte)).pages] == [204, 205, 206]
     assert b"/MediaBox [ 0 0 211 300 ]" not in recorte and b"211" not in recorte
 
@@ -385,18 +385,17 @@ def _cap(config, **extra):
 
 
 def test_operacoes_grandes_cabem_com_a_memoria_recomendada(config):
+    """As medidas de cada operação estão em test_z_operacoes_grandes.py."""
     c = _cap(config)
-    assert capacidade.GRANDES <= set(catalogo.OPERACOES)
-    for op in capacidade.GRANDES:
+    for op in ("dividir", "dividir_tamanho", "comprimir", "girar", "unir", "ocr", "assinar_token", "validar_assinaturas", "verificar_tarjas"):
         assert capacidade.maximo_mb(c, op) == 600, op
-    assert capacidade.maximo_mb(c, "tarjar_texto") == 300   # sem medida própria: fica na soma das entradas
 
 
 def test_valores_recomendados_sao_os_do_guia():
     guia = (Path(__file__).resolve().parents[2] / "docs" / "instalacao.md").read_text(encoding="utf-8")
     trecho = guia[guia.index("### Arquivos acima de 100 MB"):]
     for linha in ("AUTOSPDF_MAX_ARQUIVO_MB=600", "AUTOSPDF_MEMORIA_NUCLEO=6g", "AUTOSPDF_TMP_NUCLEO=3g", "AUTOSPDF_MEMORIA_TRABALHADOR=4g",
-                  "AUTOSPDF_MEMORIA_VERIFICADOR=3g"):
+                  "AUTOSPDF_MEMORIA_VERIFICADOR=4g", "AUTOSPDF_TMP_VERIFICADOR=2g"):
         assert linha in trecho, linha
 
 
@@ -441,7 +440,8 @@ def test_arquivo_que_nao_cabe_e_recusado_antes_da_fila(ana, grande, e, monkeypat
 
 
 def test_automacao_da_pasta_que_nao_cabe_nao_impede_a_entrada(ana, grande, e, monkeypatch):
-    monkeypatch.setattr(e, "config", dataclasses.replace(e.config, max_entradas_mb=5))
+    """O limite é o do passo: o núcleo desta instalação não aguenta comprimir um arquivo desse tamanho."""
+    monkeypatch.setattr(e, "config", dataclasses.replace(e.config, memoria_nucleo_mb=632))
     r = ana.post("/api/v1/automacoes", json={"nome": "Ao chegar", "pasta_monitorada": "/Entrada", "destino": "novo_documento",
                                              "passos": [{"operacao": "comprimir", "parametros": {}}]})
     assert r.status_code == 201, r.text

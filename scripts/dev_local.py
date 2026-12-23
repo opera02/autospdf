@@ -9,6 +9,9 @@ Uso:  .venv/Scripts/python scripts/dev_local.py [--novo]
                     "local" imita um modelo do escritório; "externo" imita a API da Anthropic (pede confirmação a cada envio).
   --pagina-simulada  liga "Página da web em PDF" com o coletor de verdade e o site sintético dos testes
                     (testes/test_z_pagina_web.py): http://site.teste/ abre esse site; nada sai para a rede.
+  --icp-simulada  liga a busca da conferência ICP-Brasil com o serviço de verdade e autoridades sintéticas (testes/icp_simulada.py), e
+                    grava em build/dev/icp-simulada o pacote de raízes, as LCRs e PDFs assinados para experimentar. As autoridades
+                    mudam a cada partida: use com --novo.
   --tsa-simulada  liga o carimbo de tempo com a autoridade simulada dos testes (testes/tsa_simulada.py) em
                     http://127.0.0.1:18318/tsr, endereço que o núcleo local (scripts/nucleo-local.sh) aceita.
   --keycloak-teste  liga o login único (OIDC e SAML) e o SCIM com o Keycloak de teste já no ar
@@ -40,6 +43,7 @@ def main() -> None:
     ap.add_argument("--nuvem-simulada", action="store_true")
     ap.add_argument("--ia-simulada", nargs="?", const="local", choices=("local", "externo"))
     ap.add_argument("--pagina-simulada", action="store_true")
+    ap.add_argument("--icp-simulada", action="store_true")
     ap.add_argument("--tsa-simulada", action="store_true")
     ap.add_argument("--keycloak-teste", action="store_true")
     ap.add_argument("--sso-exclusivo", action="store_true")
@@ -77,6 +81,8 @@ def main() -> None:
         simular_ia(a.ia_simulada)
     if a.pagina_simulada:
         simular_pagina()
+    if a.icp_simulada:
+        simular_icp(dev / "icp-simulada")
     if a.keycloak_teste:
         ligar_keycloak(a.sso_exclusivo)
     if a.minio_teste:
@@ -213,6 +219,40 @@ def simular_pagina() -> None:
     for s in (site, servico):
         threading.Thread(target=s.serve_forever, daemon=True).start()
     os.environ["AUTOSPDF_URL_COLETOR"] = f"http://127.0.0.1:{servico.server_address[1]}"
+
+
+def simular_icp(pasta: Path) -> None:
+    """Serviço de busca de verdade (ADR 84), com a resolução de nomes e a conexão trocadas pelas do repositório sintético dos testes."""
+    sys.path.insert(0, str(RAIZ / "plataforma" / "testes"))
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    import icp_simulada as sim
+    from autospdf import icp_rede
+    from test_z_icp_brasil import LIBERADOS, NOMES, PUBLICO, Repositorio, _buscador
+
+    m = sim.Mundo()
+    titular = m.ac2.emitir()
+    pacote, conferencia = sim.pacote_zip(m.raiz, m.ac1, m.ac2, m.tempo)
+    govbr, conferencia_govbr = sim.pacote_p7b(m.gov_raiz, m.gov)
+    boa = sim.assinar(titular)
+    arquivos = {"raizes.zip": pacote, "raizes-sha512.txt": conferencia.encode(), "govbr.p7b": govbr, "govbr-sha512.txt": conferencia_govbr.encode(),
+                "raiz.crl": m.raiz.lcr(), "ac1.crl": m.ac1.lcr(), "ac2.crl": m.ac2.lcr(), "boa.pdf": boa, "adulterada.pdf": sim.adulterar(boa),
+                "govbr.pdf": sim.assinar(m.gov.emitir("PESSOA DO GOVBR")), "de-fora.pdf": sim.assinar(m.estranha.emitir("DE FORA"))}
+    pasta.mkdir(parents=True, exist_ok=True)
+    for nome, dados in arquivos.items():
+        (pasta / nome).write_bytes(dados)
+    Repositorio.conteudo = {f"/{n}": d for n, d in arquivos.items() if n.endswith(".crl")} | {
+        "/credenciadas/CertificadosAC-ICP-Brasil/ACcompactado.zip": pacote, "/credenciadas/CertificadosAC-ICP-Brasil/hashsha512.txt": conferencia.encode()}
+    NOMES["acraiz.icpbrasil.gov.br"] = [PUBLICO]
+    icp_rede.PACOTES = {k: tuple(u.replace("https:", "http:").replace("ACcompactadox", "ACcompactado").replace("hashsha512x", "hashsha512") for u in v)
+                        for k, v in icp_rede.PACOTES.items()}
+    repositorio = ThreadingHTTPServer(("127.0.0.1", 0), Repositorio)
+    os.environ["AUTOSPDF_ICP_TOKEN"] = secrets.token_urlsafe(32)
+    servico = icp_rede.criar_servidor(0, "127.0.0.1", lambda: _buscador(repositorio.server_address[1], liberados=(*LIBERADOS, "acraiz.icpbrasil.gov.br")))
+    for s in (repositorio, servico):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    os.environ["AUTOSPDF_URL_ICP"] = f"http://127.0.0.1:{servico.server_address[1]}"
 
 
 def simular_ia(tipo: str) -> None:

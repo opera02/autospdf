@@ -18,7 +18,7 @@ import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from . import auditoria, envios
+from . import auditoria, envios, icp_guarda, transferencias
 
 log = logging.getLogger("autospdf.manutencao")
 
@@ -80,8 +80,12 @@ def aplicar_retencao_auditoria(banco, dias: int, *, agora: datetime | None = Non
 
 
 def executar(banco, arm, config, *, agora: datetime | None = None) -> dict:
+    with banco.conexao() as c:
+        lcrs = icp_guarda.limpar_vencidas(c)
     return {
+        "lcrs": lcrs,
         "envios": envios.limpar_abandonados(banco, arm),
+        "transferencias": transferencias.limpar(banco),
         "resultados": limpar_resultados(banco, arm, config.retencao_resultados_dias, agora=agora),
         "auditoria": aplicar_retencao_auditoria(banco, config.retencao_auditoria_dias, agora=agora),
     }

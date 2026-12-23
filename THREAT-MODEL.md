@@ -6,7 +6,7 @@ Os títulos e códigos em inglês seguem o formato lido pela ferramenta de audit
 ## System
 Plataforma web de PDF hospedada pelo próprio escritório (Docker Compose, Linux). Um proxy Caddy publica uma única porta com
 TLS; atrás dele ficam a plataforma (FastAPI), o trabalhador (fila no PostgreSQL), o núcleo Stirling-PDF (parte MIT, sem
-login), o verificador (PdfCraft) e, opcionalmente, o assinador do token A3 e o coletor de páginas da web. Pode ficar exposta à internet ou só na rede
+login), o verificador (PdfCraft) e, opcionalmente, o assinador do token A3, o coletor de páginas da web e o buscador da ICP-Brasil. Pode ficar exposta à internet ou só na rede
 interna. Uma instalação pode ter várias organizações isoladas. Os documentos são sigilosos (advocacia).
 Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/dev_local.py`, `scripts/ensaio_*.py`, `relatorios/**`.
 
@@ -27,6 +27,8 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - P10 Modelo de IA (local ou externo): devolve texto e propostas. Trusted for: nothing; suas ações dependem da confirmação da pessoa.
 - P11 Site aberto pelo coletor: controla a página, os redirecionamentos, as folhas de estilo e as imagens. Trusted for: nothing.
 
+- P12 Autor de um certificado que vem num PDF, e quem responde pelos endereços de LCR: controla os endereços, as listas e os redirecionamentos. Trusted for: nothing; a lista só vale se assinada por uma autoridade de cadeia aceita.
+
 ## Assets
 - A1 Conteúdo dos documentos, nomes de arquivos e comentários: sigilo profissional.
 - A2 Certificados A1 e senhas, PIN e uso do token A3: assinatura em nome de outra pessoa.
@@ -38,7 +40,7 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 ## Wanted
 - W1 Uma pessoa ou organização lê, altera ou apaga dados de outra sem permissão. Where: S1, S2, S4, S6. Why: A1.
 - W2 Entrar como outra pessoa, manter o acesso depois de encerrado ou ganhar papel de administração. Where: S1, S3. Why: A3.
-- W3 Um arquivo malicioso executa código, lê arquivos do servidor ou faz a plataforma acessar a rede (SSRF). Where: S5, S6, S11. Why: A1, A4.
+- W3 Um arquivo malicioso executa código, lê arquivos do servidor ou faz a plataforma acessar a rede (SSRF). Where: S5, S6, S11, S12. Why: A1, A4.
 - W4 Script de um arquivo ou nome de arquivo roda no navegador de outra pessoa. Where: S7, S2. Why: A3.
 - W5 Assinar em nome de outra pessoa, ou gastar tentativas do PIN do token. Where: S8, S2. Why: A2.
 - W6 Segredos, senhas ou texto de documentos em log, métrica, erro, URL ou relatório. Where: S1, S4, S9. Why: A1, A3.
@@ -49,7 +51,7 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - N1 Ações de P9 (quem administra o servidor lê segredos, PIN e volumes). Reason: principal confiável. Source: `docs/instalacao.md`, 4.3.6.
 - N2 Falhas do núcleo Stirling, do PdfCraft ou de outra dependência que não sejam alcançáveis pela plataforma. Reason: corrigidas no projeto de origem; aqui interessa o alcance.
 - N3 Falhas só em código de teste, ensaio ou demonstração. Reason: não é implantado. Source: seção System.
-- N4 Validade jurídica da assinatura e confiança na cadeia ICP-Brasil. Reason: a plataforma não promete. Source: `README.md`.
+- N4 Validade jurídica da assinatura. Reason: a plataforma não promete. Já um resultado "ICP-Brasil" ou "não revogado" sem cadeia até uma raiz aceita, ou sem lista conferida, interessa. Source: `README.md`, `docs/arquitetura.md`, ADR 84.
 - N5 O login OIDC liga a conta existente pelo e-mail confirmado, inclusive de administração e de outra organização. Reason: decisão documentada; o provedor é confiável para identificar pessoas. Source: `docs/arquitetura.md`, ADR 58 e 62.
 - N6 Redefinir a senha não revoga as chaves de API. Reason: a tela avisa, e elas são revogadas à parte. Source: `docs/arquitetura.md`, ADR 66.
 - N7 O cadastro e o SCIM respondem que um e-mail já existe na instalação. Reason: o e-mail é único por desenho. Source: `docs/arquitetura.md`, ADR 62.
@@ -164,6 +166,16 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
   - I25 Só endereço público, conferido depois da resolução do nome e a cada redirecionamento, com a conexão presa ao IP conferido. Enforced: `plataforma/autospdf/coletor.py` `Buscador`.
   - I26 O coletor não tem banco, volumes nem segredos de outros serviços; fica fora das redes do banco, do núcleo e do verificador, e é o único que abre o endereço digitado. Enforced: `compose.pagina-web.yaml`.
   - I27 Estilo e texto da página não buscam recurso por fora do coletor nem cobrem o endereço e a data do topo do PDF. Enforced: `plataforma/autospdf/folhas_estilo.py` `_so_aparencia`, `plataforma/autospdf/coletor.py` `_arrumar_estilos`.
+
+### S12 Conferência ICP-Brasil
+- paths: `plataforma/autospdf/icp_brasil.py`, `plataforma/autospdf/icp_guarda.py`, `plataforma/autospdf/icp_rede.py`, `plataforma/autospdf/icp_rotas.py`, `compose.icp-brasil.yaml`
+- reached by: P3, P4, P5, P8, P12
+- input: assinaturas e certificados do PDF, pacote de raízes, listas de revogados, respostas das autoridades
+- invariants:
+  - I35 Uma raiz só passa a valer depois de aceita por P8, com login; pacote da ICP-Brasil sem o SHA-512 publicado, ou com raiz revogada (v3, v8, v9), não dá confiança. Enforced: `plataforma/autospdf/icp_guarda.py`, `plataforma/autospdf/icp_rotas.py`.
+  - I36 Sem lista de revogados conferida, o resultado nunca diz "válido" nem "não revogado". Enforced: `plataforma/autospdf/icp_brasil.py`.
+  - I37 O endereço indicado num certificado só é aberto depois de a cadeia fechar numa raiz aceita, se estiver na lista liberada e for público, conferido a cada redirecionamento e com a conexão presa ao IP. Enforced: `plataforma/autospdf/icp_brasil.py`, `plataforma/autospdf/icp_rede.py` `BuscadorICP`.
+  - I38 O serviço de busca não tem banco, volumes nem segredos de outros serviços, e nada do documento chega a ele. Enforced: `compose.icp-brasil.yaml`, `plataforma/autospdf/icp_rede.py` `ClienteICP`.
 
 ## Global invariants
 - G1 Nenhuma consulta SQL é montada com texto de quem usa. Enforced: `plataforma/autospdf/db.py` e parâmetros `%s` em todas as consultas.

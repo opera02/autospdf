@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -256,7 +257,7 @@ def test_envio_microsoft_em_partes(provedores, monkeypatch):
     monkeypatch.setattr(nuvem, "PARTE_ENVIO", 320 * 1024)
     cliente = nuvem.Microsoft(tok, transporte=transporte(m), dominios=nuvem.DOMINIOS_MICROSOFT)
     dados = b"%PDF-1.7\n" + b"0" * 700_000
-    item = cliente.enviar(None, "it-proc", "grande.pdf", dados)
+    item = cliente.enviar(None, "it-proc", "grande.pdf", io.BytesIO(dados), len(dados))
     assert m.itens[item["id"]]["conteudo"] == dados
     partes = [p for p in m.pedidos if "/upload/sessao/" in p[1]]
     assert len(partes) == 3 and not any(p[2] for p in partes)

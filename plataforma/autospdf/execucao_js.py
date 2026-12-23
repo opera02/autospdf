@@ -12,7 +12,7 @@ import io
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import NameObject, StreamObject
 
-from . import inspecao
+from . import inspecao, pdf_util
 
 MAX_SCRIPTS = 100
 MAX_SCRIPT = 256 * 1024
@@ -44,7 +44,7 @@ def preparar(dados: bytes, botao: str) -> tuple[dict, bytes | None]:
 
 
 def botoes(dados: bytes) -> set[str]:
-    campos = PdfReader(io.BytesIO(dados)).get_fields() or {}
+    campos = PdfReader(pdf_util.como_arquivo(dados)).get_fields() or {}
     return {nome for nome, c in campos.items() if c.get("/FT") == "/Btn" and int(c.get("/Ff") or 0) & _BOTAO_DE_ACAO}
 
 
@@ -134,7 +134,7 @@ def conferir(antes: bytes, depois: bytes) -> dict:
     """Só os campos podem ter mudado, e nunca o que eles fazem. {"estado", "motivo"?, "mudancas": [(campo, antes, depois)],
     "propriedades"}: a última conta os campos que ficaram com outra configuração, posição ou visibilidade."""
     try:
-        a, d = PdfReader(io.BytesIO(antes)), PdfReader(io.BytesIO(depois))
+        a, d = PdfReader(pdf_util.como_arquivo(antes)), PdfReader(pdf_util.como_arquivo(depois))
         if _paginas(a) != _paginas(d):
             return {"estado": "divergente", "motivo": "o código mudou as páginas ou as ações dos campos, e não só os valores.", "mudancas": [], "propriedades": 0}
         ca, cd = _campos(a), _campos(d)

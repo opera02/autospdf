@@ -1,8 +1,9 @@
 // Painel de ferramentas (à moda do ToolPanel/ToolPicker do Stirling-PDF v2): busca, categorias e,
 // ao escolher uma ferramenta, o formulário de opções gerado a partir do catálogo do servidor.
 
-import { $, api, app, avisar, baixarComo, baixarResultado, botao, comAceiteDeRiscos, resultadoDisponivel, dialogo, el, estado, executarLote, executarOperacao, MAX_LOTE, nomeDocumento, nomeOperacao, operacao, plural, quando, recusaDasAreas, resumoLote, resumoTrabalho, ROTULO_VERIF, SITUACAO, seloVerificacao, tamanho, TERMINAIS, tipoArquivo, vazio, versaoEntrada, revelarFase } from "./base.js";
+import { $, api, app, avisar, baixarComo, baixarResultado, botao, comAceiteDeRiscos, resultadoDisponivel, dialogo, el, estado, executarLote, executarOperacao, MAX_LOTE, nomeDocumento, nomeOperacao, operacao, pedeAtencao, plural, quando, recusaDasAreas, resumoLote, resumoTrabalho, ROTULO_VERIF, SITUACAO, seloVerificacao, tamanho, TERMINAIS, tipoArquivo, vazio, versaoEntrada, revelarFase } from "./base.js";
 import { icone, iconeOperacao } from "./icones.js";
+import { avisoIcp, cartaoIcp } from "./icp.js";
 
 const ORDEM_GRUPOS = ["Organizar", "Layout da página", "Editar", "Formulários", "Anexos", "Segurança", "Revisão", "Assinatura", "Otimizar", "Converter", "Automação", "Avançado"];
 // Atalhos do topo da lista, como as recomendadas do Stirling. O que a pessoa favoritar sai daqui e vai para "Favoritas".
@@ -1004,12 +1005,13 @@ app.cancelarLote = cancelarLote;
 
 function resultadoLote(op, lote, nomes = new Map()) {
   const r = resumoLote(lote || {});
-  const tudoOk = r.concluidos === r.total;
+  const atencao = ((lote && lote.trabalhos) || []).filter(pedeAtencao).length;
+  const tudoOk = r.concluidos === r.total && !atencao;
   const caixa = el("div", { class: "resultado resultado-lote" });
   caixa.append(el("div", { class: "resultado-titulo" + (tudoOk ? "" : " com-falhas") },
     el("span", { class: "resultado-icone" }, icone(tudoOk ? "check" : "alerta", 16)),
     el("strong", { texto: `${op.nome}: lote ${tudoOk ? "concluído" : "terminado"}` })));
-  caixa.append(el("p", { class: "ajuda", texto: [`${r.concluidos} de ${r.total} concluídos`, r.falhas ? plural(r.falhas, "falhou", "falharam") : null,
+  caixa.append(el("p", { class: "ajuda", texto: [`${r.concluidos} de ${r.total} concluídos`, atencao ? `${atencao} com problema` : null, r.falhas ? plural(r.falhas, "falhou", "falharam") : null,
     r.cancelados ? plural(r.cancelados, "cancelado", "cancelados") : null].filter(Boolean).join(" · ") + "." }));
   const ul = el("ul", { class: "lista-lote" });
   const trabalhos = [...((lote && lote.trabalhos) || [])].sort((a, b) => (nomes.get(versaoEntrada(a)) || "").localeCompare(nomes.get(versaoEntrada(b)) || "", "pt-BR"));
@@ -1019,8 +1021,9 @@ function resultadoLote(op, lote, nomes = new Map()) {
     const detalhe = (t.erro && t.erro.mensagem) || resumoTrabalho(t);
     ul.append(el("li", { class: "item-lote" },
       el("span", { class: "selo selo-trabalho-" + t.estado, texto: SITUACAO[t.estado] || t.estado }),
-      el("span", { class: "item-lote-texto" }, el("span", { class: "saida-nome", texto: nome, title: nome }), detalhe ? el("span", { class: t.erro ? "erro" : "sutil", texto: detalhe }) : null),
+      el("span", { class: "item-lote-texto" }, el("span", { class: "saida-nome", texto: nome, title: nome }), detalhe ? el("span", { class: t.erro || pedeAtencao(t) ? "erro" : "sutil", texto: detalhe, title: detalhe }) : null),
       el("span", { class: "saida-acoes" },
+        temAssinaturas(t) ? botao(`Ver a conferência de “${nome}”`, { icone: "olho", soIcone: true, classe: "fantasma mini", onclick: () => abrirAssinaturas(t, nome) }) : null,
         resultadoDisponivel(t) && t.resultado.arquivo ? botaoBaixarTrabalho(t) : null,
         saida && app.arquivo(saida.documento_id) ? botao(`Abrir o resultado de “${nome}”`, { icone: "olho", soIcone: true, classe: "fantasma mini", onclick: () => {
           estado.ativo = saida.documento_id; estado.vista = "visualizador"; app.desenharBarra($("#barra-bancada")); app.desenharVista($("#conteudo"));
@@ -1407,12 +1410,21 @@ app.rotuloChave = (k, mapa = {}) => mapa[k] || (k.charAt(0).toUpperCase() + k.sl
 function resultadoAssinaturas(r) {
   const lista = r.assinaturas;
   const caixa = el("div", { class: "assinaturas" });
-  if (r.aviso) caixa.append(el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("info", 16), el("strong", { texto: "Importante" })), el("p", { texto: r.aviso })));
+  if (r.aviso) caixa.append(el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("info", 16), el("strong", { texto: "Importante" })), avisoIcp(r.aviso)));
   if (!lista.length) { caixa.append(el("p", { class: "ajuda", texto: "Nenhuma assinatura digital encontrada no arquivo." })); return caixa; }
   caixa.append(el("p", { class: "sutil", texto: plural(r.total ?? lista.length, "assinatura encontrada", "assinaturas encontradas") }));
-  lista.forEach((a, i) => caixa.append(cartaoAssinatura(a, i)));
+  lista.forEach((a, i) => caixa.append(a && a.icp ? cartaoIcp(a, i) : cartaoAssinatura(a, i)));   // sem `icp`: relatório de antes da ADR 84
   return caixa;
 }
+
+const temAssinaturas = (t) => t.estado === "concluido" && !!t.resultado && Array.isArray(t.resultado.assinaturas);
+
+/** O mesmo resultado da ferramenta, para quem validou em lote ou volta depois pela Atividade. */
+function abrirAssinaturas(t, nome = "") {
+  return dialogo(nome ? `Assinaturas de “${nome}”` : "Assinaturas", (corpo) => { corpo.append(resultadoAssinaturas(t.resultado)); }, { largo: true });
+}
+app.temAssinaturas = temAssinaturas;
+app.abrirAssinaturas = abrirAssinaturas;
 
 function cartaoAssinatura(a, i) {
   {

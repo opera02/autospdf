@@ -1,6 +1,6 @@
 # Conferência ICP-Brasil das assinaturas: estudo de viabilidade
 
-Estudo de 2026-12-22. **Nada disto está implementado.** Hoje a plataforma confere a integridade da assinatura e avisa que não confirma a ICP-Brasil.
+Estudo de 2026-12-22, anterior ao código. **Depois foi implementado:** ADR 84 em [`arquitetura.md`](arquitetura.md), uso em [`instalacao.md`](instalacao.md), seções 4.3.8 e 4.3.9, e o que falta provar em [`progresso.md`](progresso.md), seção 3.25. O texto abaixo fica como registro do estudo.
 
 ## Resposta curta
 

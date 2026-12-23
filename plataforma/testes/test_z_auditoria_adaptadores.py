@@ -5,10 +5,15 @@ Sem banco, sem a aplicação e sem rede externa: transporte simulado, um process
 
 from __future__ import annotations
 
+import os
+import shutil
 import socket
 import sys
 import threading
 import time
+import tracemalloc
+from contextlib import contextmanager
+from pathlib import Path
 
 import httpx
 import pytest
@@ -211,7 +216,7 @@ def test_prazo_de_conexao_com_o_provedor_e_curto():
 
 
 # ------------------------------------------------------------------ serviço verificador
-class _ComponenteParado:
+class _ComponenteParado(pdfcraft.PdfCraft):
     """No lugar do PdfCraft: cada leitura de campos fica presa até o teste soltar."""
 
     def __init__(self, *a, **k):
@@ -223,9 +228,10 @@ class _ComponenteParado:
         return []
 
 
-def test_fila_cheia_do_verificador_responde_503(monkeypatch):
-    token = "t" * 32
-    servidores: list = []
+@contextmanager
+def _servico(monkeypatch, componente, **ambiente):
+    """O serviço verificador neste processo, com `componente` no lugar do PdfCraft."""
+    token, servidores = "t" * 32, []
 
     class _Servidor(verificador.ThreadingHTTPServer):
         def __init__(self, *a, **k):
@@ -234,10 +240,10 @@ def test_fila_cheia_do_verificador_responde_503(monkeypatch):
 
     monkeypatch.setenv("AUTOSPDF_VERIFICADOR_TOKEN", token)
     monkeypatch.delenv("AUTOSPDF_VERIFICADOR_TOKEN_ARQUIVO", raising=False)
+    for nome, valor in ambiente.items():
+        monkeypatch.setenv(nome, valor)
     monkeypatch.setattr(verificador, "ThreadingHTTPServer", _Servidor)
-    monkeypatch.setattr(verificador, "PdfCraft", _ComponenteParado)
-    monkeypatch.setattr(verificador, "ESPERA_VAGA_S", 1.0, raising=False)
-    monkeypatch.setattr(verificador, "MAX_FILA", 1, raising=False)
+    monkeypatch.setattr(verificador, "PdfCraft", componente)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         porta = s.getsockname()[1]
@@ -247,6 +253,75 @@ def test_fila_cheia_do_verificador_responde_503(monkeypatch):
         if servidores:
             break
         time.sleep(0.02)
+    try:
+        yield url, token
+    finally:
+        servidores[0].shutdown()
+        servidores[0].server_close()
+
+
+class _ComponenteDeDisco(pdfcraft.PdfCraft):
+    """No lugar do PdfCraft: devolve o que recebeu. Os arquivos chegam e saem pelo disco."""
+
+    def __init__(self, executavel, dir_temp, *a, **k):
+        _ComponenteDeDisco.pasta = dir_temp
+        dir_temp.mkdir(parents=True, exist_ok=True)
+
+    def remover_oculto(self, dados, categorias):
+        assert isinstance(dados, Path)
+        saida = dados.with_name("saida.pdf")
+        shutil.copyfile(dados, saida)
+        return saida
+
+    def corrigir_acessibilidade(self, dados, **pedido):
+        return self.remover_oculto(dados, []), {"marcacao": "nao_pedida", "marcados": 0, "regras": {"title": "passed"}}
+
+    def numerar_bates(self, documentos, **pedido):
+        return [pdfcraft.DocumentoNumerado(d, i, i, 1) for i, d in enumerate(documentos, 1)]
+
+
+def test_arquivo_grande_nao_e_copiado_na_memoria_nem_no_servico_nem_na_plataforma(monkeypatch, tmp_path):
+    """Serviço e cliente juntos, neste processo: além do que já existia, só o resultado, uma vez."""
+    pdf = b"%PDF-1.7" + os.urandom(30 * 1024 * 1024)
+    with _servico(monkeypatch, _ComponenteDeDisco, AUTOSPDF_DIR_TEMP=str(tmp_path / "v"), AUTOSPDF_MAX_UPLOAD_MB="2", AUTOSPDF_MAX_ARQUIVO_MB="60") as (url, token):
+        cli = verificador.ClienteVerificador(url, token, timeout_s=30)
+        for pedir in (lambda: cli.remover_oculto(pdf, ["metadata"]), lambda: cli.numerar_bates([pdf], prefixo="", sufixo="", digitos=4, inicio=1)[0].dados,
+                      lambda: cli.corrigir_acessibilidade(pdf, titulo="T", idioma="pt-BR", ordem_tabulacao=True, marcar_texto=False)[0]):
+            tracemalloc.start()
+            try:
+                igual = pedir() == pdf
+                pico = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            assert igual and pico < 1.4 * len(pdf), pico / len(pdf)
+            assert list(_ComponenteDeDisco.pasta.iterdir()) == []   # a resposta só termina depois de o serviço apagar tudo
+
+
+def test_pedido_fora_do_contrato_nao_deixa_arquivo_no_servico(monkeypatch, tmp_path):
+    with _servico(monkeypatch, _ComponenteDeDisco, AUTOSPDF_DIR_TEMP=str(tmp_path / "v")) as (url, token):
+        bom = verificador.empacotar({"categorias": ["metadata"]}, [b"%PDF-1.7 um", b"%PDF-1.7 dois"])
+        for corpo in (b"", b"abc", b"\xff\xff\xff\xff" + b"0" * 100, b"\0\0\0\x05[1,2]" + b"0" * 5000, bom, bom[:-3], bom + b"sobra"):
+            r = httpx.post(url + "/oculto/remover", content=corpo, headers={"X-Verificador-Token": token}, timeout=10)
+            assert r.status_code in (400, 413), corpo[:20]
+            assert list(_ComponenteDeDisco.pasta.iterdir()) == []
+
+
+def test_prazo_e_memoria_do_pdfcraft_crescem_com_o_arquivo(tmp_path):
+    pc = pdfcraft.PdfCraft("nada", tmp_path, 60, 1024)
+    mb = 1024 * 1024
+    assert (pc.memoria_para(10 * mb), pc.memoria_para(140 * mb)) == (1024, 1024)   # o JavaScript de um PDF comum continua no limite de antes
+    assert 3000 < pc.memoria_para(600 * mb) < 3800   # gravar 91 MB pediu 468 MB de memória virtual
+    assert (pdfcraft.prazo_para(60, 100 * mb), pdfcraft.prazo_para(60, 600 * mb)) == (60, 360)
+
+
+def test_fila_cheia_do_verificador_responde_503(monkeypatch, tmp_path):
+    monkeypatch.setattr(verificador, "ESPERA_VAGA_S", 3.0, raising=False)
+    monkeypatch.setattr(verificador, "MAX_FILA", 1, raising=False)
+    with _servico(monkeypatch, _ComponenteParado, AUTOSPDF_DIR_TEMP=str(tmp_path)) as (url, token):
+        _fila_cheia(url, token)
+
+
+def _fila_cheia(url: str, token: str) -> None:
     pdf = b"%PDF-1.7" + b"0" * (2 * 1024 * 1024)
 
     http = httpx.Client(timeout=30)  # criado antes: montar o cliente não entra nos tempos medidos; a folga é para máquina carregada
@@ -268,9 +343,9 @@ def test_fila_cheia_do_verificador_responde_503(monkeypatch):
         b.start()
         time.sleep(0.3)  # o segundo já está esperando a vaga
         pedir(terceiro)
-        assert terceiro[0][0] == 503 and terceiro[0][1]["erro"] == "verificador_ocupado" and terceiro[0][2] < 0.8
-        b.join(5)
-        assert segundo[0][0] == 503 and segundo[0][2] >= 0.9
+        assert terceiro[0][0] == 503 and terceiro[0][1]["erro"] == "verificador_ocupado" and terceiro[0][2] < 2.5   # sem esperar a vaga
+        b.join(15)
+        assert segundo[0][0] == 503 and segundo[0][2] >= 2.9
         with pytest.raises(pdfcraft.FalhaExecucao) as e:  # o código que a fila da plataforma repete
             verificador.ClienteVerificador(url, token, timeout_s=5).detectar_campos(pdf)
         assert e.value.codigo == "verificador_ocupado" and "ocupado" in e.value.mensagem
@@ -282,6 +357,4 @@ def test_fila_cheia_do_verificador_responde_503(monkeypatch):
         assert depois[0][0] == 200
     finally:
         _ComponenteParado.soltar.set()
-        servidores[0].shutdown()
-        servidores[0].server_close()
         http.close()

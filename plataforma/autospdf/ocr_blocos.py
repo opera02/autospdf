@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import functools
 import io
+from collections.abc import Callable
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NullObject, NumberObject, PdfObject
@@ -58,7 +59,7 @@ class Blocos:
 
     @_so_nao_separa
     def __init__(self, dados: bytes) -> None:
-        self._leitor = PdfReader(io.BytesIO(dados), strict=False)
+        self._leitor = PdfReader(pdf_util.como_arquivo(dados), strict=False)
         if self._leitor.is_encrypted:
             raise ValueError("PDF protegido")
         self._escritor = PdfWriter(clone_from=self._leitor)
@@ -68,17 +69,29 @@ class Blocos:
         self._idioma: PdfObject | None = None
 
     @_so_nao_separa
-    def bloco(self, inicio: int) -> bytes:
+    def bloco(self, inicio: int, quantas: int = PAGINAS_POR_BLOCO) -> bytes:
         w = _caderno(self._leitor)
-        for n in range(inicio, min(inicio + PAGINAS_POR_BLOCO, self.total)):
+        for n in range(inicio, min(inicio + quantas, self.total)):
             nova = _folha(w, self._leitor.pages[n])
             nova[NameObject(_MARCA)] = NumberObject(n + 1)
             nova["/Annots"].append(w._add_object(_sonda(self._leitor.pages[n])))
         return _gravar(w)
 
     @_so_nao_separa
+    def trocar(self, inicio: int, quantas: int, resultado: bytes, limpar: Callable[[DictionaryObject], None]) -> None:
+        """As páginas viraram imagem, seja qual for a operação: cada uma entra no lugar da original, depois de `limpar`."""
+        r = PdfReader(pdf_util.como_arquivo(resultado), strict=False)
+        if len(r.pages) != quantas:
+            raise ValueError("o núcleo devolveu outro número de páginas")
+        for k, lida in enumerate(r.pages):
+            limpar(lida)
+            self._trocar(self._escritor.pages[inicio + k], lida)
+        self._trocadas += quantas
+        self._escritor.reset_translation(r)
+
+    @_so_nao_separa
     def receber(self, inicio: int, resultado: bytes) -> None:
-        r = PdfReader(io.BytesIO(resultado), strict=False)
+        r = PdfReader(pdf_util.como_arquivo(resultado), strict=False)
         if len(r.pages) != min(PAGINAS_POR_BLOCO, self.total - inicio):
             raise ValueError("o OCR devolveu outro número de páginas")
         for k, lida in enumerate(r.pages):
@@ -102,7 +115,7 @@ class Blocos:
             raiz[NameObject("/Lang")] = self._idioma.clone(w)
         w.compress_identical_objects(remove_duplicates=False, remove_unreferenced=True)   # páginas trocadas não ficam no arquivo
         novo = _gravar(w)
-        if len(PdfReader(io.BytesIO(novo), strict=False).pages) != self.total:
+        if len(PdfReader(pdf_util.como_arquivo(novo), strict=False).pages) != self.total:
             raise ValueError("o arquivo montado ficou com outro número de páginas")
         return novo
 
@@ -157,8 +170,8 @@ class Blocos:
             pagina[NameObject("/Annots")] = restantes
 
 
-def recortar_paginas(pdf, inicio: int, fim: int, onde: list[list[int]] | None = None) -> bytes:
-    """Um PDF só com as páginas de `inicio` a `fim`, para desenhar: mandar um arquivo de centenas de MB ao núcleo a cada tela
+def recortar_paginas(pdf, paginas, onde: list[list[int]] | None = None) -> bytes:
+    """Um PDF só com essas páginas, para desenhar ou ler: mandar um arquivo de centenas de MB ao núcleo a cada tela
     não é viável (ADR 79). `pdf`: bytes ou arquivo de acesso direto. Com `onde` (ferramentas_pdf.info_paginas), só se lê o que
     estas páginas usam; sem ele, a busca de uma página passa por todas as outras."""
     if onde is not None:
@@ -166,8 +179,8 @@ def recortar_paginas(pdf, inicio: int, fim: int, onde: list[list[int]] | None = 
             leitor = ferramentas_pdf.abrir_sem_conferir(pdf)
             if not leitor.is_encrypted:
                 w = _caderno(leitor)
-                for n in range(inicio - 1, fim):
-                    _folha(w, ferramentas_pdf.pagina_em(leitor, onde[n]))
+                for n in paginas:
+                    _folha(w, ferramentas_pdf.pagina_em(leitor, onde[n - 1]))
                 return _gravar(w)
         except Exception:   # defeito que só a leitura tolerante contorna
             pass
@@ -175,8 +188,8 @@ def recortar_paginas(pdf, inicio: int, fim: int, onde: list[list[int]] | None = 
     if leitor.is_encrypted:
         raise ValueError("PDF protegido")
     w = _caderno(leitor)
-    for n in range(inicio - 1, fim):
-        _folha(w, leitor.pages[n])
+    for n in paginas:
+        _folha(w, leitor.pages[n - 1])
     return _gravar(w)
 
 

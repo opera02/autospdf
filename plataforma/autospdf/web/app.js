@@ -143,6 +143,7 @@ async function iniciar(respostaLogin) {
   if (posicao) estado.secao = posicao.secao;
   ir(estado.secao || "ferramentas");
   if (posicao && ["painel", "bancada"].includes(posicao.area)) mostrarArea(posicao.area);
+  app.retomarTransferencias();
   if (app.retornoNuvem) app.retornoNuvem(); // voltando da página de login do Google ou do Microsoft
 }
 

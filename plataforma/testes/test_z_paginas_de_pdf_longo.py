@@ -74,9 +74,9 @@ def test_recorte_le_so_as_paginas_pedidas_e_devolve_as_mesmas(e, monkeypatch, ra
     with e.arm.reter(pdf) as c:
         info = ferramentas_pdf.info_paginas(c.direto())
         lidos = _contar(monkeypatch)
-        recorte = ocr_blocos.recortar_paginas(c.direto(), 81, 88, info["onde"])
+        recorte = ocr_blocos.recortar_paginas(c.direto(), range(81, 89), info["onde"])
         assert sum(lidos) < len(pdf) / 5, f"{sum(lidos)} de {len(pdf)} bytes"
-    assert _paginas(recorte) == _paginas(ocr_blocos.recortar_paginas(io.BytesIO(pdf), 81, 88)) == _paginas(pdf)[80:88]
+    assert _paginas(recorte) == _paginas(ocr_blocos.recortar_paginas(io.BytesIO(pdf), range(81, 89))) == _paginas(pdf)[80:88]
     assert [p[2] for p in _paginas(recorte)] == [b"%% pagina %d" % n for n in range(81, 89)]
 
 
@@ -94,7 +94,7 @@ def test_arvore_que_nao_confere_volta_ao_caminho_seguro():
     pdf = _longo(ramo=25, pai_errado=100)
     info = ferramentas_pdf.info_paginas(pdf)
     assert info["paginas"] == PAGINAS and info["onde"] is None
-    assert _paginas(ocr_blocos.recortar_paginas(io.BytesIO(pdf), 97, 104, info["onde"])) == _paginas(pdf)[96:104]
+    assert _paginas(ocr_blocos.recortar_paginas(io.BytesIO(pdf), range(97, 105), info["onde"])) == _paginas(pdf)[96:104]
 
 
 def test_indice_de_objetos_errado_volta_a_leitura_tolerante():
@@ -104,7 +104,7 @@ def test_indice_de_objetos_errado_volta_a_leitura_tolerante():
     pdf = certo[:i] + b"0000000007" + certo[i + 10:]   # a posição da página 12 aponta para o meio do cabeçalho
     info = ferramentas_pdf.info_paginas(pdf)
     assert info["paginas"] == 30
-    assert _paginas(ocr_blocos.recortar_paginas(io.BytesIO(pdf), 10, 14, info["onde"])) == _paginas(pdf)[9:14]
+    assert _paginas(ocr_blocos.recortar_paginas(io.BytesIO(pdf), range(10, 15), info["onde"])) == _paginas(pdf)[9:14]
 
 
 def test_a_tela_de_paginas_usa_o_indice_e_nao_o_mostra(ana, e, monkeypatch):   # noqa: F811

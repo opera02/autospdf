@@ -3,6 +3,7 @@
 
 import { $, api, app, avisar, baixarComo, botao, confirmarExplicito, copiar, dialogo, el, esqueleto, estado, executarOperacao, imagemPreguicosa, plural, quando, seloAssinado, seloVerificacao, tamanho } from "./base.js";
 import { enviarPdf } from "./envio_partes.js";
+import { enviarANuvem } from "./transferencias.js";
 import { icone } from "./icones.js";
 
 let atual = null; // resposta de GET /arquivos/{id}
@@ -369,6 +370,6 @@ async function exportarNextcloud(d) {
     corpo.append(form);
   });
   if (!r) return;
-  try { await api("POST", `/api/v1/arquivos/${d.id}/nextcloud`, { pasta: r.pasta, confirmar: true }); avisar("Cópia enviada ao Nextcloud.", "ok"); }
+  try { await enviarANuvem("nextcloud", d.id, { pasta: r.pasta }); }
   catch (e) { avisar(e.message, "erro", { duracao: 10000 }); }
 }

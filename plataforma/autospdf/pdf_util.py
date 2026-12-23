@@ -7,8 +7,11 @@ falhar, devolve None (o arquivo segue como "não verificado" e o núcleo decide)
 
 from __future__ import annotations
 
+import gc
 import io
 import re
+import shutil
+import zipfile
 
 MAGICO = b"%PDF-"
 _NAO_E_PDF = "O arquivo não é um PDF (o conteúdo não corresponde ao formato declarado)."
@@ -22,12 +25,32 @@ class ArquivoInvalido(Exception):
         self.mensagem = mensagem
 
 
+RECOLHER = 20 * 1024 * 1024
+
+
+def recolher(tamanho: int) -> None:
+    """Antes de abrir ou mandar ao núcleo um arquivo grande: os leitores de PDF têm ciclos de referências, e o que a etapa anterior leu
+    ficaria na memória, uma cópia do arquivo por etapa, até o Python resolver passar."""
+    if tamanho > RECOLHER:
+        gc.collect()
+
+
 def como_arquivo(dados):
     """Os leitores aceitam os bytes do PDF ou um arquivo de acesso direto (armazenamento.LeituraDireta)."""
     if isinstance(dados, (bytes, bytearray, memoryview)):
+        recolher(len(dados))
         return io.BytesIO(dados)
     dados.seek(0)
     return dados
+
+
+def ler_membro(z: zipfile.ZipFile, membro: zipfile.ZipInfo) -> bytes:
+    """Um arquivo de dentro do ZIP, aos poucos: de uma vez, o zipfile guarda também o comprimido inteiro e mais uma cópia. Nunca lê mais
+    do que o membro declara (`file_size`)."""
+    saida = io.BytesIO()
+    with z.open(membro) as f:
+        shutil.copyfileobj(f, saida, 1024 * 1024)
+    return saida.getvalue()
 
 
 def validar_pdf(dados: bytes, max_bytes: int) -> None:

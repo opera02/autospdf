@@ -32,7 +32,7 @@ _OOXML = {"docx": ("word/document.xml", "wordprocessingml.document.main+xml"), "
           "pptx": ("ppt/presentation.xml", "presentationml.presentation.main+xml")}
 _ODF = {"odt": "application/vnd.oasis.opendocument.text", "ods": "application/vnd.oasis.opendocument.spreadsheet",
         "odp": "application/vnd.oasis.opendocument.presentation"}
-_TEXTO = {"txt", "csv"}
+TEXTO = {"txt", "csv"}
 # extensão → (formato real, fluxos principais possíveis, pacote novo que às vezes vem com a extensão antiga)
 _ANTIGOS = {**dict.fromkeys(("doc", "dot"), ("doc", ("WordDocument",), "docx")), **dict.fromkeys(("xls", "xlt"), ("xls", ("Workbook", "Book"), "xlsx")),
             **dict.fromkeys(("ppt", "pps", "pot"), ("ppt", ("PowerPoint Document",), "pptx"))}
@@ -41,7 +41,7 @@ _COM_MACRO = {"docm": ("docx", "word.document.macroEnabled.main"), "dotm": ("doc
               "xlsm": ("xlsx", "excel.sheet.macroEnabled.main"), "xltm": ("xlsx", "excel.template.macroEnabled.main"),
               "pptm": ("pptx", "powerpoint.presentation.macroEnabled.main"), "ppsm": ("pptx", "powerpoint.slideshow.macroEnabled.main"),
               "potm": ("pptx", "powerpoint.template.macroEnabled.main")}
-FORMATOS = (*_OOXML, *_ODF, "rtf", *sorted(_TEXTO), *_ANTIGOS)
+FORMATOS = (*_OOXML, *_ODF, "rtf", *sorted(TEXTO), *_ANTIGOS)
 _PARTE_MACRO = re.compile(r"(^|/)vba[^/]*\.(bin|xml)$|^xl/(intl)?macrosheets/|^(basic|scripts)/", re.I)
 _PARTE_VBA = re.compile(r"(^|/)vba[^/]*\.(bin|xml)$", re.I)
 # O nome da parte é livre: quem diz o que ela é são o tipo da ligação (.rels) e o tipo de conteúdo ([Content_Types].xml).
@@ -54,6 +54,21 @@ class OfficeInvalido(ValueError):
     pass
 
 
+def max_expandido(tamanho: int) -> int:
+    """Foto já vem comprimida e quase não cresce: num arquivo grande, o limite de expansão vale para o que passa do tamanho dele."""
+    return MAX_EXPANDIDO + tamanho
+
+
+def extensao(nome: str) -> str:
+    """A extensão, se o formato é aceito."""
+    ext = PurePosixPath((nome or "").replace("\\", "/")).suffix.lower().lstrip(".")
+    if ext == "xlsb":
+        raise OfficeInvalido("A planilha binária .xlsb não é aceita. Abra no editor, salve como .xlsx e envie de novo.")
+    if ext not in FORMATOS and ext not in _COM_MACRO:
+        raise OfficeInvalido("Formatos aceitos: " + ", ".join(FORMATOS) + ".")
+    return ext
+
+
 @dataclass(frozen=True)
 class Documento:
     formato: str
@@ -62,14 +77,10 @@ class Documento:
 
 
 def validar(nome: str, dados: bytes, *, max_expandido: int = MAX_EXPANDIDO) -> Documento:
-    ext = PurePosixPath((nome or "").replace("\\", "/")).suffix.lower().lstrip(".")
-    if ext == "xlsb":
-        raise OfficeInvalido("A planilha binária .xlsb não é aceita. Abra no editor, salve como .xlsx e envie de novo.")
-    if ext not in FORMATOS and ext not in _COM_MACRO:
-        raise OfficeInvalido("Formatos aceitos: " + ", ".join(FORMATOS) + ".")
+    ext = extensao(nome)
     if not dados:
         raise OfficeInvalido("O arquivo está vazio.")
-    if ext in _TEXTO:
+    if ext in TEXTO:
         return Documento(ext, _texto(dados))
     if ext == "rtf":
         if not dados.startswith(b"{\\rtf"):

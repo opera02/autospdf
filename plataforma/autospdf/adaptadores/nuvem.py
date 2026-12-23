@@ -3,7 +3,7 @@
 Os endereços dos provedores são fixos; a pessoa escolhe unidades, pastas e arquivos por identificador, nunca por endereço.
 Redirecionamentos não são seguidos com o token. Os links pré-autenticados do Microsoft (download e sessão de envio) só são
 usados em HTTPS, nos domínios permitidos e sem o cabeçalho Authorization. Respostas têm tamanho máximo; a listagem para em
-2000 itens.
+2000 itens. O arquivo sobe em partes, e depois de uma falha continua de onde o provedor parou (ADR 83).
 
 Validado contra contratos simulados (testes/nuvem_simulada.py), feitos pela documentação pública dos provedores. Falta
 validar com contas reais (ver docs/progresso.md).
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode, urlparse
 
@@ -21,7 +22,9 @@ MAX_JSON = 8 * 1024 * 1024
 MAX_ITENS = 2000
 MAX_PAGINAS = 20
 MAX_SITES = 20
-PARTE_ENVIO = 10 * 1024 * 1024  # múltiplo de 320 KiB, como o Graph exige nas sessões de envio
+PARTE_ENVIO = 10 * 1024 * 1024  # múltiplo de 320 KiB, como o Graph exige nas sessões de envio, e de 256 KiB, como o Google
+TENTATIVAS = 4                  # falhas seguidas, sem o provedor receber nada, até desistir do envio
+ESPERA_S = 2.0
 DOMINIOS_MICROSOFT = ("sharepoint.com", "1drv.com", "onedrive.com", "livefilestore.com")  # e seus subdomínios
 
 PASTA_GOOGLE = "application/vnd.google-apps.folder"
@@ -59,6 +62,10 @@ def validar_id(valor: str | None, provedor: str, *, opcional: bool = True) -> st
 
 def _ext(nome: str) -> str:
     return nome.rsplit(".", 1)[-1].lower() if "." in nome else ""
+
+
+def _passageiro(e: ErroNuvem) -> bool:
+    return e.codigo in ("tempo_excedido", "nuvem_indisponivel", "nuvem_ocupado") or (e.codigo == "falha_nuvem" and (e.status or 0) >= 500)
 
 
 def _texto(v, limite: int = 300) -> str | None:
@@ -185,6 +192,7 @@ class _Api:
         tempo = httpx.Timeout(timeout_s, connect=10.0)
         self._c = httpx.Client(timeout=tempo, transport=transporte, follow_redirects=False,
                                headers={"User-Agent": "AutosPDF", "Authorization": f"Bearer {acesso}"})
+        self._demorado = httpx.Timeout(timeout_s, connect=10.0, read=max(timeout_s, 300))   # na última parte, o provedor junta o arquivo
         # Para os links pré-autenticados: sem o token.
         self._livre = httpx.Client(timeout=tempo, transport=transporte, follow_redirects=False, headers={"User-Agent": "AutosPDF"})
 
@@ -243,15 +251,17 @@ class _Api:
         def pedir():
             with self._c.stream(metodo, url, **kw) as r:
                 self._conferir(r)
-                corpo = self._ler(r, MAX_JSON)
-            try:
-                dados = json.loads(corpo or b"{}")
-            except ValueError:
-                raise ErroNuvem("nuvem_resposta_invalida", "O provedor devolveu uma resposta inválida.") from None
-            if not isinstance(dados, dict):
-                raise ErroNuvem("nuvem_resposta_invalida", "O provedor devolveu uma resposta inválida.")
-            return dados
+                return self._objeto(r)
         return self._rede(pedir)
+
+    def _objeto(self, r: httpx.Response) -> dict:
+        try:
+            dados = json.loads(self._ler(r, MAX_JSON) or b"{}")
+        except ValueError:
+            raise ErroNuvem("nuvem_resposta_invalida", "O provedor devolveu uma resposta inválida.") from None
+        if not isinstance(dados, dict):
+            raise ErroNuvem("nuvem_resposta_invalida", "O provedor devolveu uma resposta inválida.")
+        return dados
 
     def _baixar(self, cliente: httpx.Client, url: str, max_bytes: int, saida) -> None:
         def pedir():
@@ -259,6 +269,52 @@ class _Api:
                 self._conferir(r)
                 self._ler(r, max_bytes, "arquivo_grande", saida)
         self._rede(pedir)
+
+    def _enviar_partes(self, cliente: httpx.Client, sessao: str, arquivo, total: int, andar, situacao, pergunta: dict) -> dict:
+        """Manda o arquivo pela sessão de envio. `situacao(resposta, enviado)` devolve (o arquivo criado ou None, quanto o provedor já
+        tem); `pergunta` é o pedido que consulta a sessão depois de uma falha: a parte pode ter chegado, e a resposta não."""
+        def pedir(enviado: int, metodo: str, **kw):
+            def ir():
+                with cliente.stream(metodo, sessao, timeout=self._demorado, **kw) as r:
+                    return situacao(r, enviado)
+            return self._rede(ir)
+
+        pos, falhas, perguntar = 0, 0, False
+        erro = ErroNuvem("nuvem_resposta_invalida", "O provedor não confirmou o envio. Confira a pasta de destino antes de enviar de novo.")
+        try:
+            while falhas < TENTATIVAS:
+                andar(pos)
+                perguntou = perguntar or pos == total
+                try:
+                    if perguntou:
+                        time.sleep(ESPERA_S * max(falhas, 1))
+                        criado, novo = pedir(pos, **pergunta)
+                    else:
+                        arquivo.seek(pos)
+                        parte = arquivo.read(min(PARTE_ENVIO, total - pos))
+                        fim = pos + len(parte)
+                        criado, novo = pedir(fim, "PUT", content=parte, headers={"Content-Range": f"bytes {pos}-{fim - 1}/{total}"})
+                except ErroNuvem as e:
+                    if not _passageiro(e):
+                        raise
+                    erro, falhas, perguntar = e, falhas + 1, True
+                    continue
+                if criado is not None:
+                    return criado
+                if not pos <= novo <= total:
+                    break
+                if novo > pos:
+                    falhas = 0
+                elif not perguntou or pos == total:
+                    falhas += 1
+                pos, perguntar = novo, False
+            raise erro
+        except BaseException:
+            try:
+                cliente.delete(sessao)   # cancela a sessão incompleta
+            except httpx.HTTPError:
+                pass
+            raise
 
     @staticmethod
     def _ordenar(itens: list[dict]) -> list[dict]:
@@ -344,10 +400,12 @@ class Google(_Api):
         else:
             url = f"{self.API}/drive/v3/files/{arquivo}?{urlencode({'alt': 'media', 'supportsAllDrives': 'true'})}"
             nome = item["nome"]
+        saida.comecar(None if item["converter"] else item["tamanho"], nome)
         self._baixar(self._c, url, max_bytes, saida)
         return nome
 
-    def enviar(self, unidade: str | None, pasta: str | None, nome: str, dados: bytes) -> dict:
+    def enviar(self, unidade: str | None, pasta: str | None, nome: str, arquivo, total: int, andar=lambda feito: None) -> dict:
+        """`arquivo`: de acesso direto, com `total` bytes. `andar(feito)` é chamado antes de cada parte e pode interromper o envio."""
         unidade, pasta = validar_id(unidade, "google"), validar_id(pasta, "google")
         if unidade == "compartilhados" and pasta is None:
             raise ErroNuvem("destino_invalido", "Escolha uma pasta dentro de “Compartilhados comigo”.")
@@ -357,15 +415,24 @@ class Google(_Api):
             with self._c.stream("POST", f"{self.API}/upload/drive/v3/files",
                                 params={"uploadType": "resumable", "supportsAllDrives": "true", "fields": "id,name"},
                                 json={"name": nome, "mimeType": "application/pdf", "parents": [pai]},
-                                headers={"X-Upload-Content-Type": "application/pdf", "X-Upload-Content-Length": str(len(dados))}) as r:
+                                headers={"X-Upload-Content-Type": "application/pdf", "X-Upload-Content-Length": str(total)}) as r:
                 self._conferir(r)
                 return r.headers.get("location", "")
         sessao = self._rede(iniciar)
         u = urlparse(sessao)
         if u.scheme != "https" or u.hostname != "www.googleapis.com" or not u.path.startswith("/upload/drive/v3/files"):
             raise ErroNuvem("nuvem_resposta_invalida", "O provedor indicou um endereço de envio inesperado.")
-        d = self._json("PUT", sessao, content=dados, headers={"Content-Type": "application/pdf"})
-        return {"id": _texto(d.get("id")), "nome": _texto(d.get("name")) or nome}
+
+        def situacao(r: httpx.Response, enviado: int):
+            if r.status_code == 308:   # falta arquivo; sem o cabeçalho, ainda não chegou nada
+                m = re.fullmatch(r"bytes=0-(\d{1,15})", r.headers.get("range", ""))
+                return None, int(m.group(1)) + 1 if m else 0
+            self._conferir(r)
+            d = self._objeto(r)
+            return {"id": _texto(d.get("id")), "nome": _texto(d.get("name")) or nome}, total
+
+        return self._enviar_partes(self._c, sessao, arquivo, total, andar, situacao,
+                                   {"metodo": "PUT", "content": b"", "headers": {"Content-Range": f"bytes */{total}"}})
 
 
 # ====================================================================== Microsoft Graph
@@ -459,6 +526,7 @@ class Microsoft(_Api):
             raise ErroNuvem("arquivo_grande", "O arquivo excede o tamanho máximo permitido.")
         url = f"{base}/content" + ("?format=pdf" if item["converter"] else "")
         nome = item["nome"].rsplit(".", 1)[0] + ".pdf" if item["converter"] else item["nome"]
+        saida.comecar(None if item["converter"] else item["tamanho"], nome)
 
         def pedir():
             with self._c.stream("GET", url) as r:
@@ -471,7 +539,7 @@ class Microsoft(_Api):
             self._baixar(self._livre, destino, max_bytes, saida)
         return nome
 
-    def enviar(self, unidade: str | None, pasta: str | None, nome: str, dados: bytes) -> dict:
+    def enviar(self, unidade: str | None, pasta: str | None, nome: str, arquivo, total: int, andar=lambda feito: None) -> dict:
         unidade, pasta = validar_id(unidade, "microsoft"), validar_id(pasta, "microsoft")
         pai = "/root" if pasta is None else f"/items/{quote(pasta, safe='!')}"
         url = f"{self.API}{self._base(unidade)}{pai}:/{quote(nome, safe='')}:/createUploadSession"
@@ -479,27 +547,14 @@ class Microsoft(_Api):
         if not isinstance(sessao, str):
             raise ErroNuvem("nuvem_resposta_invalida", "O provedor não abriu a sessão de envio.")
         self._permitido(sessao)
-        total = len(dados)
-        try:
-            for ini in range(0, max(total, 1), PARTE_ENVIO):
-                parte = dados[ini:ini + PARTE_ENVIO]
-                fim = ini + len(parte) - 1
 
-                def pedir(parte=parte, ini=ini, fim=fim):
-                    r = self._livre.put(sessao, content=parte, headers={"Content-Range": f"bytes {ini}-{fim}/{total}"})
-                    self._conferir(r)
-                    return r
-                r = self._rede(pedir)
-                if r.status_code in (200, 201):
-                    try:
-                        d = r.json()
-                    except ValueError:
-                        d = {}
-                    return {"id": _texto(d.get("id")), "nome": _texto(d.get("name")) or nome}
-        except ErroNuvem:
-            try:
-                self._livre.delete(sessao)  # cancela a sessão incompleta
-            except httpx.HTTPError:
-                pass
-            raise
-        raise ErroNuvem("nuvem_resposta_invalida", "O provedor não confirmou o envio.")
+        def situacao(r: httpx.Response, enviado: int):
+            self._conferir(r)
+            d = self._objeto(r)
+            faltam = d.get("nextExpectedRanges")
+            if r.status_code == 202 or isinstance(faltam, list):
+                m = re.match(r"\d{1,15}", faltam[0]) if isinstance(faltam, list) and faltam and isinstance(faltam[0], str) else None
+                return None, int(m.group()) if m else enviado
+            return {"id": _texto(d.get("id")), "nome": _texto(d.get("name")) or nome}, total
+
+        return self._enviar_partes(self._livre, sessao, arquivo, total, andar, situacao, {"metodo": "GET"})

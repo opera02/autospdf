@@ -23,7 +23,7 @@ from pypdf.generic import IndirectObject
 
 from . import pdf_util, servicos
 from .adaptadores.stirling import ErroNucleo
-from .ferramentas_pdf import ErroPdf
+from .ferramentas_pdf import ErroPdf, paginas_so_texto
 
 MAX_SCRIPTS = 200
 MAX_CODIGO = 20_000  # caracteres de cada script mostrados no relatório
@@ -507,7 +507,7 @@ def fontes_sem_incorporar(dados: bytes) -> list[str]:
 
 def palavras_por_pagina(dados: bytes) -> list[list[str]]:
     saida = []
-    for p in _ler(dados).pages:
+    for p in paginas_so_texto(_ler(dados)):
         try:
             saida.append(re.findall(r"\w+", (p.extract_text() or "").lower()))
         except Exception:  # noqa: BLE001

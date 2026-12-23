@@ -12,7 +12,6 @@ cadeia de certificados e de quem a administra) e não é validação jurídica n
 from __future__ import annotations
 
 import hashlib
-import io
 from datetime import datetime, timezone
 
 from cryptography import x509
@@ -20,6 +19,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from pypdf import PdfReader
+
+from . import pdf_util
 
 OID_SIGNED_DATA = "1.2.840.113549.1.7.2"
 OID_TSTINFO = "1.2.840.113549.1.9.16.1.4"
@@ -198,7 +199,7 @@ def _assinaturas(reader: PdfReader):
 
 def carimbos(pdf: bytes) -> list[dict]:
     """Carimbos de tempo de documento (/DocTimeStamp) do PDF, na ordem em que aparecem no arquivo."""
-    reader = PdfReader(io.BytesIO(pdf))
+    reader = PdfReader(pdf_util.como_arquivo(pdf))
     out = []
     for v in _assinaturas(reader):
         if v.get("/Type") != "/DocTimeStamp" and v.get("/SubFilter") != "/ETSI.RFC3161":

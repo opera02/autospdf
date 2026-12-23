@@ -16,6 +16,11 @@
   <header class="celular-topo"><img src="/web/icone.svg" alt="" width="32" height="32"><span>AutosPDF</span></header>
   <h1>Enviar do celular</h1>
   <p id="situacao" class="ajuda" aria-live="polite">Conferindo o QR Code…</p>
+  <section id="andamento" aria-label="Envio em andamento" hidden>
+    <p id="andamento-texto"></p>
+    <progress id="andamento-barra" max="1" aria-labelledby="andamento-texto"></progress>
+    <div id="andamento-acoes"></div>
+  </section>
   <section id="envio" hidden>
     <label class="botao-grande primario" for="fotos">Tirar foto ou escolher fotos</label>
     <input id="fotos" type="file" accept="image/jpeg,image/png" capture="environment" multiple hidden>

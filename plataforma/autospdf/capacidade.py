@@ -8,60 +8,114 @@ from __future__ import annotations
 
 import dataclasses
 
-from . import catalogo
+from . import blocos, catalogo
 
 MB = 1024 * 1024
 # Medido: quantas vezes o tamanho do arquivo, além de uma parte fixa em MB.
 # Núcleo: o Java ocupa o teto dele (metade do contêiner, em compose.yaml) antes de limpar, e o /tmp, que também é memória, soma
 # por cima. Dividir 302 MB num contêiner de 3 GB usou 1.711 MB no Java e 1.242 no /tmp; com 2,7 GB, o sistema matou o núcleo.
 PARTE_JAVA = 0.5
+# Um .docx de 299 MB, só de fotos, usou 1.635 e 1.141; cem fotos de 12 megapixels, 269 MB, 1.756 e 269: a mesma conta serve.
 JAVA = 5.1                    # vezes o arquivo que cabem no teto do Java
 TMP_NUCLEO = (40, 4.0)
 FORA_DO_JAVA = 300            # o programa, fora do teto e do /tmp
+_NUCLEO = {                   # as que gastam mais: (fora do Java, vezes o arquivo no /tmp)
+    "dividir_capitulos": (400, 4.1),   # com 100 MB em 1,4 GB, o Java passou do teto em 374 MB, e o contêiner caiu numa de duas vezes
+    "sobrepor": (300, 5.3),            # o núcleo repete a imagem da folha de cima em cada página: papel timbrado digitalizado dobrou o resultado
+    "pdf_para_html": (300, 5.9), "pdf_para_xml": (300, 5.9)}   # o LibreOffice grava as imagens em texto: 275 MB no /tmp com 50 MB de PDF
 # Trabalhador: a conta tem uns 15% de folga sobre o maior pico medido. Com 2% (1.570 MB para um pico de 1.533), um trabalho sozinho
-# passava, e o segundo de uma sequência derrubou o contêiner.
-TRABALHADOR = (300, 3.9)      # dividir usou 1.276 MB com 302 MB de PDF
+# passava, e o segundo de uma sequência derrubou o contêiner. Os picos de todas as operações com 100 MB estão em test_z_operacoes_grandes.py.
+TRABALHADOR = (300, 3.9)      # guarda o arquivo e o resultado: dividir usou 1.276 MB com 302 MB de PDF
 TRABALHADOR_PYPDF = (300, 4.8)   # a plataforma monta com o pypdf: dividir por tamanho usou 1.533 MB com 302 MB; o OCR em blocos, 1.269 MB
-VERIFICADOR = (200, 3.2)      # o corpo, a cópia no /tmp e o programa
+TRABALHADOR_DUAS_VEZES = (300, 6.3)   # ela regrava antes e depois do núcleo: até 546 MB com 100
+_TRABALHADOR = {
+    **dict.fromkeys(("ocr", "dividir_tamanho", "organizar_paginas", "recortar", "comparar", "adicionar_imagem", "marca_dagua_imagem", "assinatura_visual",
+                     "incorporar_fontes", "remover_em_branco", "tarjar_regioes"), TRABALHADOR_PYPDF),
+    **dict.fromkeys(("remover_margens", "redimensionar_paginas", "varias_por_folha", "livreto", "criar_campos", "editar_campos", "adicionar_anexos",
+                     "renomear_anexo", "excluir_anexos", "dividir_capitulos", "dividir_secoes", "dividir_qr", "tarjar_texto", "executar_automacao", "executar_proposta_ia"), TRABALHADOR_DUAS_VEZES),
+    "poster": (300, 7.0)}
+# Quantas vezes o PDF as imagens feitas dele pesam: 100 MB viraram 398 a 150 pontos por polegada, e 50 MB, 395 no efeito de digitalização
+_IMAGENS = {**dict.fromkeys(blocos.EXPORTA_IMAGENS, 4), "efeito_digitalizacao": 8}
+TRABALHADOR_PAGINAS = (150, 3.6)   # vezes o arquivo mais as páginas do pedido: 829 MB com 150 MB de PDF, 1.305 com 302, e 90 MB nas páginas
+VERIFICADOR = (200, 3.2)      # verificar tarjas: o arquivo no /tmp e o programa
+# As que o PdfCraft faz no documento inteiro: (memória do verificador, o /tmp dele), que também é memória. Com 99 MB, ler usou 235 MB, e
+# gravar, 624 (o programa guarda o arquivo e o resultado, e os dois ficam ainda no /tmp).
+_LE, _GRAVA = ((200, 2.6), (16, 1.0)), ((200, 5.9), (16, 2.05))
+_PDFCRAFT_INTEIRO = {"informacao_oculta": _LE, "verificar_acessibilidade": _LE, "recuperar_revisao": _LE, "remover_informacao_oculta": _GRAVA,
+                     "corrigir_acessibilidade": _GRAVA, "cabecalho_rodape": _GRAVA, "bates_varios": _GRAVA,
+                     "executar_javascript": ((200, 6.3), (16, 3.1))}   # recebe também a cópia sem os scripts de abertura
 
-# Medidas com arquivos grandes. As demais ficam no limite de antes, a soma das entradas (AUTOSPDF_MAX_ENTRADAS_MB).
-GRANDES = {"dividir", "dividir_tamanho", "comprimir", "girar", "remover_paginas", "reorganizar_paginas", "unir", "ocr", "assinar_token",
-           "assinar_certificado", "validar_assinaturas", "verificar_tarjas"}
-_PYPDF = {"ocr", "dividir_tamanho"}
+# O portfólio tem um máximo próprio, por arquivo. Uma operação nova entra aqui, ou é medida antes: o teste das medidas cobra.
+GRANDES = set(catalogo.OPERACOES) - {"criar_portfolio", "achatar_portfolio"}
+# O núcleo recebe poucas páginas de cada vez: o arquivo inteiro não precisa caber nele.
+_EM_BLOCOS = {"ocr", "tarjar_texto", "tarjar_regioes", "efeito_digitalizacao", "cores", *blocos.EXPORTA_IMAGENS}
+# Acima do que o PdfCraft recebe inteiro, só as páginas do pedido vão para ele, e a plataforma remonta o arquivo (ADR 83).
+POR_PAGINAS = {"ler_ocr", "aplicar_revisao_ocr", "ler_paragrafos", "editar_paragrafos", "anotar", "desenhar", "substituir_texto"}
+
+
+def _trabalhador(op_id: str) -> tuple[float, float]:
+    return _TRABALHADOR.get(op_id, TRABALHADOR)
 
 
 def _cabe(total_mb: float, fixo: float, vezes: float) -> float:
     return max(0.0, (total_mb - fixo) / vezes) if total_mb else float("inf")
 
 
-def nucleo_mb(config) -> float:
+def nucleo_mb(config, op_id: str = "") -> float:
     """O maior arquivo que o núcleo recebe inteiro."""
-    java = config.memoria_nucleo_mb * PARTE_JAVA
-    return min(_cabe(java, 0, JAVA), _cabe(config.memoria_nucleo_mb, java + FORA_DO_JAVA, TMP_NUCLEO[1]), _cabe(config.tmp_nucleo_mb, *TMP_NUCLEO))
+    java, (fora, tmp) = config.memoria_nucleo_mb * PARTE_JAVA, _NUCLEO.get(op_id, (FORA_DO_JAVA, TMP_NUCLEO[1]))
+    return min(_cabe(java, 0, JAVA), _cabe(config.memoria_nucleo_mb, java + fora, tmp), _cabe(config.tmp_nucleo_mb, TMP_NUCLEO[0], tmp))
+
+
+def verificador_mb(config) -> float:
+    return _cabe(config.memoria_verificador_mb, *VERIFICADOR)
 
 
 def memoria_mb(config, op: catalogo.Operacao) -> float:
     """O maior arquivo que cabe na memória de todos os contêineres por onde a operação passa."""
-    limites = [_cabe(config.memoria_trabalhador_mb, *(TRABALHADOR_PYPDF if op.id in _PYPDF or op.componente == "plataforma" else TRABALHADOR))]
-    if (op.componente == "nucleo-stirling" and op.id != "ocr") or op.id == "assinar_token":   # o OCR vai em blocos; a assinatura é conferida lá
-        limites.append(nucleo_mb(config))
+    limites = [_cabe(config.memoria_trabalhador_mb, *_trabalhador(op.id))]
+    if (op.componente == "nucleo-stirling" and op.id not in _EM_BLOCOS) or op.id == "assinar_token":   # a assinatura do token é conferida lá
+        limites.append(nucleo_mb(config, op.id))
     if op.id == "verificar_tarjas" or op.verificar_apos:
-        limites.append(_cabe(config.memoria_verificador_mb, *VERIFICADOR))
+        limites.append(verificador_mb(config))
+    if op.id in _PDFCRAFT_INTEIRO:
+        da_memoria, do_tmp = _PDFCRAFT_INTEIRO[op.id]
+        if config.pdfcraft_modo == "servico":
+            limites += [_cabe(config.memoria_verificador_mb, *da_memoria), _cabe(config.tmp_verificador_mb, *do_tmp)]
+        else:   # o programa roda dentro do trabalhador
+            limites.append(_cabe(config.memoria_trabalhador_mb, *(a + b for a, b in zip(_trabalhador(op.id), da_memoria))))
+    return min(limites)
+
+
+def inteiro_mb(config, op_id: str) -> float:
+    """O maior arquivo que a operação recebe de uma vez só. Nas de POR_PAGINAS, também o maior recorte."""
+    op = catalogo.OPERACOES[op_id]
+    limites = [config.max_soma_mb if op_id in GRANDES else config.max_entradas_mb, memoria_mb(config, op)]
+    if op_id in POR_PAGINAS and config.pdfcraft_modo == "servico":
+        limites.append(config.max_upload_mb)   # acima disso vão só as páginas do pedido
     return min(limites)
 
 
 def maximo_mb(config, op_id: str) -> float:
-    op = catalogo.OPERACOES[op_id]
-    limites = [config.max_soma_mb if op_id in GRANDES else config.max_entradas_mb, memoria_mb(config, op)]
-    if op.componente == "pdfcraft" and op_id != "verificar_tarjas" and config.pdfcraft_modo == "servico":
-        limites.append(config.max_upload_mb)   # as edições guardam várias cópias no verificador
-    return min(limites)
+    inteiro = inteiro_mb(config, op_id)
+    if op_id not in POR_PAGINAS:
+        return inteiro
+    return max(inteiro, min(config.max_soma_mb, _cabe(config.memoria_trabalhador_mb, *TRABALHADOR_PAGINAS) - inteiro))
 
 
 def parte_da_memoria(config, op: catalogo.Operacao, tamanho: int) -> float:
     """Quanto da memória disponível o trabalho ocupa, de 0 a 1: dois que somam mais que 1 não rodam ao mesmo tempo."""
-    maximo = memoria_mb(config, op)
-    return min(1.0, tamanho / MB / maximo) if 0 < maximo < float("inf") else 0.0
+    ocupa, maximo = tamanho / MB, memoria_mb(config, op)
+    if op.id in POR_PAGINAS and ocupa > inteiro_mb(config, op.id):
+        ocupa, maximo = ocupa + inteiro_mb(config, op.id), _cabe(config.memoria_trabalhador_mb, *TRABALHADOR_PAGINAS)
+    if op.id in _IMAGENS:   # as imagens pesam mais que o PDF, e resultado_mb deixa que ocupem o resto da memória
+        maximo = _cabe(config.memoria_trabalhador_mb, TRABALHADOR[0], 1 + 3 * _IMAGENS[op.id])
+    return min(1.0, ocupa / maximo) if 0 < maximo < float("inf") else 0.0
+
+
+def resultado_mb(config, tamanho: int) -> float:
+    """O maior resultado que o trabalhador monta com o arquivo na memória: ele guarda o que recebe, e gravar faz mais uma cópia e meia."""
+    return _cabe(config.memoria_trabalhador_mb, TRABALHADOR[0] + tamanho / MB, 3)
 
 
 def com_prazo(op: catalogo.Operacao, tamanho: int) -> catalogo.Operacao:

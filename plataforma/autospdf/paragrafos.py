@@ -17,13 +17,13 @@ arquivo sem ninguém ver. Este módulo não importa o catálogo (o catálogo o i
 
 from __future__ import annotations
 
-import io
 import math
 import re
 import unicodedata
 
 from pypdf import PdfReader
 
+from . import pdf_util
 from .adaptadores.pdfcraft import (FONTES_PARAGRAFO as FONTES, MAX_EDICOES_PARAGRAFOS as MAX_EDICOES,
                                    MAX_PAGINAS_PARAGRAFOS as MAX_PAGINAS, MAX_TEXTO_EDICAO as MAX_TEXTO,
                                    MAX_TEXTO_EDICOES as MAX_TEXTO_TOTAL)
@@ -187,7 +187,7 @@ def pedido_componente(leitura: dict, edicoes: list[dict]) -> list[dict]:
 def geometria(dados: bytes) -> list[tuple[float, float, int]]:
     """(largura, altura, rotação) de cada página como é exibida: a caixa visível (CropBox), já girada."""
     saida = []
-    for pg in PdfReader(io.BytesIO(dados)).pages:
+    for pg in PdfReader(pdf_util.como_arquivo(dados)).pages:
         try:
             r = int(pg.rotation) % 360
         except (TypeError, ValueError):
@@ -243,7 +243,7 @@ def conferir(original: bytes, novo: bytes, leitura: dict, edicoes: list[dict], f
     (no mesmo processo, depois de editar): cada texto novo presente e, quando o parágrafo continua separado dos vizinhos,
     o tamanho pedido e, se só foi movido, a posição. O PdfCraft reagrupa as linhas ao reler: um parágrafo editado que
     cruza outro texto ou passou a ser lido junto com ele marca a página em "sobreposicoes", para a pessoa conferir."""
-    a, b = PdfReader(io.BytesIO(original)), PdfReader(io.BytesIO(novo))
+    a, b = PdfReader(pdf_util.como_arquivo(original)), PdfReader(pdf_util.como_arquivo(novo))
     if len(a.pages) != len(b.pages):
         return {"estado": "divergente", "motivo": "o número de páginas mudou."}
     editadas = sorted({e["pagina"] for e in edicoes})

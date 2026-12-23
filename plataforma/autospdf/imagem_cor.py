@@ -13,16 +13,19 @@ import io
 import re
 import struct
 import zipfile
+import zlib
+from collections.abc import Callable
+from functools import partial
 
 from pypdf import PdfReader
 
-from . import catalogo, imagens
+from . import catalogo, imagens, pdf_util
 from .adaptadores.stirling import ErroNucleo
-from .ferramentas_pdf import ErroPdf
+from .ferramentas_pdf import ErroPdf, paginas_so_texto
 
 PNG = b"\x89PNG\r\n\x1a\n"
 JPEG = b"\xff\xd8\xff"
-MAX_MEMBROS = 2000
+MAX_MEMBROS = 20_000   # um processo digitalizado de 600 MB tem milhares de páginas, com uma imagem em cada
 MAX_CHAMADAS_IMAGEM = 50  # pedidos diferentes ao núcleo para pôr uma imagem no documento
 
 OPERACOES_PDF = {"remover_imagens", "adicionar_imagem", "carimbo_texto", "marca_dagua_imagem", "cores", "efeito_digitalizacao"}
@@ -47,7 +50,7 @@ _MARGEM = {"small": 0.02, "medium": 0.035, "large": 0.05, "x-large": 0.075}  # f
 # ---------------------------------------------------------------------------------------------- leitura
 def _ler(dados: bytes) -> PdfReader:
     try:
-        return PdfReader(io.BytesIO(dados))
+        return PdfReader(pdf_util.como_arquivo(dados))
     except Exception as e:  # noqa: BLE001
         raise ErroPdf("pdf_ilegivel", "Não foi possível ler o PDF.") from e
 
@@ -80,7 +83,7 @@ def imagens_da_pagina(pg, limite: int = 4096) -> int:
 
 def _textos(r: PdfReader) -> list[str]:
     saida = []
-    for p in r.pages:
+    for p in paginas_so_texto(r):
         try:
             saida.append(p.extract_text() or "")
         except Exception:  # noqa: BLE001 — página que o leitor não decifra conta como sem texto
@@ -260,60 +263,71 @@ def _conferir_rasterizado(d: PdfReader) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------- arquivos (ZIP, PNG)
-def _membros_zip(dados: bytes, max_total: int) -> list[tuple[str, bytes]]:
+def membros_zip(dados: bytes, max_total: int) -> list[tuple[str, Callable[[], bytes]]]:
+    """(nome, como ler) de cada arquivo da resposta do núcleo: as imagens de um processo inteiro não cabem duas vezes na memória."""
+    invalida = ErroPdf("resposta_invalida", "O núcleo devolveu um formato de resultado inesperado.")
     try:
         z = zipfile.ZipFile(io.BytesIO(dados))
     except zipfile.BadZipFile as e:
-        raise ErroPdf("resposta_invalida", "O núcleo devolveu um formato de resultado inesperado.") from e
+        raise invalida from e
     infos = [i for i in z.infolist() if not i.is_dir()]
     if len(infos) > MAX_MEMBROS:
         raise ErroPdf("resultado_grande", f"O resultado tem mais de {MAX_MEMBROS} arquivos.")
-    saida, total = [], 0
-    for i in infos:
-        with z.open(i) as f:
-            conteudo = f.read(max_total - total + 1)
-        total += len(conteudo)
-        if total > max_total:
-            raise ErroPdf("resultado_grande", "O resultado excede o tamanho máximo permitido.")
-        saida.append((i.filename, conteudo))
-    return saida
+    if sum(i.file_size for i in infos) > max_total:   # o zipfile não lê de um membro mais do que ele declara
+        raise ErroPdf("resultado_grande", "O resultado excede o tamanho máximo permitido.")
+
+    def ler(info: zipfile.ZipInfo) -> bytes:
+        try:
+            return pdf_util.ler_membro(z, info)
+        except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError) as e:
+            raise invalida from e
+
+    return [(i.filename, partial(ler, i)) for i in infos]
 
 
-def _zipar(partes: list[tuple[str, bytes]]) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:  # PNG e JPEG já são comprimidos
-        for nome, conteudo in partes:
-            z.writestr(zipfile.ZipInfo(nome, date_time=(2026, 1, 1, 0, 0, 0)), conteudo)
-    return buf.getvalue()
+class ZipDeImagens:
+    def __init__(self) -> None:
+        self._buf, self.membros = io.BytesIO(), 0
+        self._zip = zipfile.ZipFile(self._buf, "w", zipfile.ZIP_STORED)   # PNG e JPEG já são comprimidos
+
+    def incluir(self, nome: str, conteudo: bytes) -> None:
+        self._zip.writestr(zipfile.ZipInfo(nome, date_time=(2026, 1, 1, 0, 0, 0)), conteudo)
+        self.membros += 1
+
+    def terminar(self) -> bytes:
+        self._zip.close()
+        return self._buf.getvalue()
 
 
 def _dimensoes_png(c: bytes) -> tuple[int, int]:
     return struct.unpack(">II", c[16:24]) if len(c) >= 24 and c[12:16] == b"IHDR" else (0, 0)
 
 
-def exportar(stirling, op: catalogo.Operacao, dados: bytes, params: dict, max_bytes: int) -> tuple[bytes, tuple[str, str], dict]:
-    campos = catalogo.campos_nucleo(op, params)
-    try:
-        r = stirling.chamar(op.endpoint, [("entrada.pdf", dados)], campos, timeout_s=op.timeout_s)
-    except ErroNucleo as e:
-        raise traduzir_erro(op.id, e) from e
-    if op.id == "extrair_imagens":
-        return _imagens_extraidas(dados, r.conteudo, params.get("formato", "png"), max_bytes)
-    return _fotos(r.conteudo, max_bytes)
+def exportar(op_id: str, dados: bytes, resposta: bytes, params: dict, max_bytes: int) -> tuple[bytes, tuple[str, str], dict]:
+    if op_id == "extrair_imagens":
+        return _imagens_extraidas(dados, resposta, params.get("formato", "png"), max_bytes)
+    return _fotos(resposta, max_bytes)
 
 
 def _imagens_extraidas(pdf: bytes, resposta: bytes, formato: str, max_bytes: int) -> tuple[bytes, tuple[str, str], dict]:
     ext, magica = ("png", PNG) if formato == "png" else ("jpg", JPEG)
     padrao = re.compile(r"_page_(\d+)_(\d+)\.(png|jpe?g)$", re.I)
+    inesperado = ErroPdf("resposta_invalida", "O núcleo devolveu um arquivo de imagem inesperado.")
     achadas = []
-    for nome, conteudo in _membros_zip(resposta, max_bytes):
+    for nome, ler in membros_zip(resposta, max_bytes):
         m = padrao.search(nome)
-        if not m or not conteudo.startswith(magica):
-            raise ErroPdf("resposta_invalida", "O núcleo devolveu um arquivo de imagem inesperado.")
-        achadas.append(((int(m[1]), int(m[2])), conteudo))
+        if not m:
+            raise inesperado
+        achadas.append(((int(m[1]), int(m[2])), ler))
     if not achadas:
         raise ErroPdf("sem_imagens", "O PDF não tem imagens para extrair.")
     achadas.sort(key=lambda x: x[0])
+    novo = ZipDeImagens()
+    for (p, k), ler in achadas:
+        conteudo = ler()
+        if not conteudo.startswith(magica):
+            raise inesperado
+        novo.incluir(f"pagina-{p:03d}-imagem-{k:02d}.{ext}", conteudo)
     r = _ler(pdf)
     distintas: set = set()
     for p in r.pages:  # imagens ligadas direto à página (o que o núcleo extrai), cada objeto uma vez
@@ -324,8 +338,7 @@ def _imagens_extraidas(pdf: bytes, resposta: bytes, formato: str, max_bytes: int
                 distintas.add((ref.idnum, ref.generation) if hasattr(ref, "idnum") else id(ref))
     conferencia = {"estado": "conferida" if len(achadas) <= len(distintas) else "divergente", "leitor": "pypdf",
                    "imagens": len(achadas), "imagens_no_pdf": len(distintas)}
-    zipado = _zipar([(f"pagina-{p:03d}-imagem-{k:02d}.{ext}", c) for (p, k), c in achadas])
-    return zipado, ("application/zip", "zip"), conferencia
+    return novo.terminar(), ("application/zip", "zip"), conferencia
 
 
 # Menor lado de um recorte que conta como foto, a 300 dpi (~8,5 mm). No Docker, o núcleo recorta linhas de texto
@@ -337,23 +350,29 @@ _SEM_FOTOS = ("Nenhuma foto foi encontrada nas páginas. Se as fotos estão muit
 
 def _fotos(resposta: bytes, max_bytes: int) -> tuple[bytes, tuple[str, str], dict]:
     if resposta.startswith(PNG):
-        recortes = [(1, resposta)]
+        recortes = [(1, lambda: resposta)]
     else:
         padrao = re.compile(r"_processed_(\d+)\.png$", re.I)
         recortes = []
-        for nome, conteudo in _membros_zip(resposta, max_bytes):
+        for nome, ler in membros_zip(resposta, max_bytes):
             m = padrao.search(nome)
-            if not m or not conteudo.startswith(PNG):
+            if not m:
                 raise ErroPdf("resposta_invalida", "O núcleo devolveu um arquivo de imagem inesperado.")
-            recortes.append((int(m[1]), conteudo))
+            recortes.append((int(m[1]), ler))
         recortes.sort(key=lambda x: x[0])
-    fotos = [(c, _dimensoes_png(c)) for _, c in recortes]
-    fotos = [(c, d) for c, d in fotos if min(d) >= LADO_MINIMO_FOTO_PX]
-    if not fotos:
+    novo, dimensoes, foto = ZipDeImagens(), [], b""
+    for _, ler in recortes:
+        conteudo = ler()
+        if not conteudo.startswith(PNG):
+            raise ErroPdf("resposta_invalida", "O núcleo devolveu um arquivo de imagem inesperado.")
+        d = _dimensoes_png(conteudo)
+        if min(d) >= LADO_MINIMO_FOTO_PX:
+            dimensoes.append(list(d))
+            novo.incluir(f"foto-{len(dimensoes):02d}.png", conteudo)
+            foto = conteudo
+    if not dimensoes:
         raise ErroPdf("sem_fotos", _SEM_FOTOS)
-    conferencia = {"estado": "conferida", "fotos": len(fotos), "descartadas": len(recortes) - len(fotos),
-                   "dimensoes": [list(d) for _, d in fotos]}
-    if len(fotos) == 1:
-        return fotos[0][0], ("image/png", "png"), conferencia
-    zipado = _zipar([(f"foto-{i:02d}.png", c) for i, (c, _) in enumerate(fotos, 1)])
-    return zipado, ("application/zip", "zip"), conferencia
+    conferencia = {"estado": "conferida", "fotos": len(dimensoes), "descartadas": len(recortes) - len(dimensoes), "dimensoes": dimensoes}
+    if len(dimensoes) == 1:
+        return foto, ("image/png", "png"), conferencia
+    return novo.terminar(), ("application/zip", "zip"), conferencia

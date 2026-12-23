@@ -45,12 +45,19 @@ def docker(*args: str, tempo: int = 600, verificar: bool = True, env: dict | Non
 
 def occ(*args: str, env: dict | None = None) -> str:
     extra = [x for k in (env or {}) for x in ("-e", k)]
-    return docker("exec", "-u", "www-data", *extra, NC, "php", "occ", *args, env=env).stdout
+    for _ in range(20):   # "instalado" aparece antes de a instalação soltar o banco SQLite
+        r = docker("exec", "-u", "www-data", *extra, NC, "php", "occ", *args, env=env, verificar=False)
+        if r.returncode == 0:
+            return r.stdout
+        if "database is locked" not in r.stdout + r.stderr:
+            break
+        time.sleep(3)
+    raise SystemExit(f"o comando {args[0]} do Nextcloud falhou: {(r.stderr or r.stdout).strip()[-400:]}")
 
 
 def subir() -> None:
     DIR.mkdir(parents=True, exist_ok=True)
-    if docker("ps", "-q", "-f", f"name=^{NC}$").stdout.strip():
+    if (DIR / "ambiente.json").exists() and docker("ps", "-q", "-f", f"name=^{NC}$").stdout.strip():
         print("instância já no ar:", json.loads((DIR / "ambiente.json").read_text(encoding="utf-8"))["url"])
         return
     descer(silencioso=True)

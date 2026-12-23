@@ -440,3 +440,106 @@ def test_temporario_do_envio_confere_e_descarta(tmp_path):
     pequeno.write(b"abc")
     pequeno.seek(0)
     assert not pequeno._rolled and pequeno.read() == b"abc"
+
+
+# ---------------------------------------------------------------------- conferências
+def _digitalizado() -> bytes:
+    """Quatro folhas, cada uma com uma imagem de 3 MB que não comprime."""
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import NameObject, StreamObject
+    folhas = [sinteticos.Pagina(linhas=[(100, 700, 14, f"Folha {i}")], imagens=[(100, 100, 50, 50, (10 * i, 0, 0))]) for i in range(1, 5)]
+    w = PdfWriter(clone_from=PdfReader(io.BytesIO(sinteticos.montar_pdf(folhas))))
+    for p in w.pages:
+        desenhos = p["/Resources"]["/XObject"]
+        for nome in list(desenhos):
+            s = StreamObject()
+            s.update({k: v for k, v in desenhos[nome].items() if k not in ("/Length", "/Filter")})
+            s._data = os.urandom(3 * MB)
+            desenhos[NameObject(nome)] = w._add_object(s)
+    b = io.BytesIO()
+    w.write(b)
+    return b.getvalue()
+
+
+def test_conferir_o_texto_nao_traz_as_imagens_a_memoria(caplog):
+    """Num processo digitalizado o arquivo é quase todo imagem: conferir o antes e o depois guardava as duas versões outra vez."""
+    from pypdf import PdfReader
+
+    from autospdf import imagem_cor, inspecao
+    pdf = _digitalizado()
+    assert len(pdf) > 12 * MB and inspecao.palavras_por_pagina(pdf) == [["folha", str(i)] for i in range(1, 5)]
+    assert not caplog.records, "um aviso por página no registro"
+    assert _pico(lambda: inspecao.palavras_por_pagina(pdf)) < 2 * MB
+    assert _pico(lambda: imagem_cor._textos(PdfReader(io.BytesIO(pdf)))) < 2 * MB
+    assert _pico(lambda: inspecao.texto_preservado(pdf, pdf)) < 3 * MB
+
+
+def _zip_de_imagens(nomes: list[str], tamanho: int) -> bytes:
+    import zipfile
+
+    from autospdf.imagem_cor import PNG
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        for n in nomes:
+            z.writestr(n, PNG + b"\0\0\0\rIHDR" + (400).to_bytes(4, "big") * 2 + os.urandom(tamanho))
+    return b.getvalue()
+
+
+def test_juntar_imagens_num_zip_guarda_uma_copia_so():
+    """As imagens de um processo inteiro passam de 1 GB: a resposta do núcleo, a lista e o ZIP pronto não podem ser três cópias."""
+    from autospdf import blocos, imagem_cor
+    pdf = sinteticos.montar_pdf([sinteticos.Pagina(imagens=[(100, 100, 50, 50, (10 * i, 0, 0))]) for i in range(1, 13)])
+    todas = _zip_de_imagens([f"entrada_page_{i}_1.png" for i in range(1, 13)], MB)
+    fotos = _zip_de_imagens([f"entrada_processed_{i}.png" for i in range(1, 13)], MB)
+    # além da resposta, que já estava na memória: o ZIP novo e uma imagem de cada vez
+    assert _pico(lambda: imagem_cor._imagens_extraidas(pdf, todas, "png", 50 * MB)) < 18 * MB
+    assert _pico(lambda: imagem_cor._fotos(fotos, 50 * MB)) < 18 * MB
+    tres = [_zip_de_imagens([f"entrada_{i}.png" for i in range(1, 5)], MB) for _ in range(3)]
+
+    def juntar():
+        folhas = blocos.Imagens(pdf, 50 * MB, "pdf_para_imagens", None)
+        for i, r in enumerate(tres):
+            folhas.receber(list(range(4 * i + 1, 4 * i + 5)), r)
+        return folhas.terminar()
+
+    assert _pico(juntar) < 18 * MB
+
+
+def test_ler_o_zip_do_nucleo_guarda_so_o_resultado():
+    """O núcleo devolve o resultado comprimido num ZIP: lido de uma vez, o zipfile guarda também o comprimido e mais uma cópia."""
+    import zipfile
+
+    from autospdf import imagem_cor, trabalhos
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("entrada.pdf", b"%PDF-1.7\n" + os.urandom(12 * MB))
+        z.writestr("2.png", os.urandom(1000))
+    dados = b.getvalue()
+    assert _pico(lambda: trabalhos.extrair_pdfs_zip(dados, 50 * MB)) < 18 * MB
+    assert _pico(lambda: imagem_cor.membros_zip(dados, 50 * MB)[0][1]()) < 18 * MB
+
+
+def test_uma_etapa_nao_carrega_o_que_a_anterior_deixou(monkeypatch):
+    """Os leitores de PDF têm ciclos de referências: sem recolher, cada etapa deixa uma cópia do arquivo presa até o Python passar."""
+    import gc
+
+    from autospdf import layout, pdf_util
+    from autospdf.adaptadores.stirling import Stirling
+    pdf = _digitalizado()
+    assert pdf_util.RECOLHER <= 50 * MB
+    monkeypatch.setattr(pdf_util, "RECOLHER", 5 * MB)
+    gc.disable()
+    try:
+        # o que a primeira devolveu, o que a segunda leu e o que ela devolve
+        assert _pico(lambda: layout.girar(layout.girar(pdf, [1], 90), [1], 90)) < 3.3 * len(pdf)
+
+        def etapa():
+            novo = layout.girar(pdf, [1], 90)
+            antes = tracemalloc.get_traced_memory()[0]
+            with pytest.raises(Exception):
+                Stirling("http://127.0.0.1:9", 1).chamar("/api/v1/misc/flatten", [("entrada.pdf", novo)], [])
+            assert tracemalloc.get_traced_memory()[0] < antes - 0.8 * len(pdf), "o pedido ao núcleo é onde se espera mais"
+
+        _pico(etapa)
+    finally:
+        gc.enable()

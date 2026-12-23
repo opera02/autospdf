@@ -11,12 +11,11 @@ doc_remove_hidden).
 
 from __future__ import annotations
 
-import io
 
 from pypdf import PdfReader
 from pypdf.generic import DictionaryObject
 
-from . import inspecao
+from . import inspecao, pdf_util
 from .ferramentas_pdf import ErroPdf
 
 CATEGORIAS = (
@@ -78,7 +77,7 @@ def recortar_revisao(dados: bytes, info: dict, numero: int) -> bytes:
         raise ErroPdf("revisao_atual", "Essa é a versão atual do arquivo. Escolha uma versão anterior.")
     recorte = dados[:revs[numero - 1]["fim"]]
     try:
-        paginas = len(PdfReader(io.BytesIO(recorte)).pages)
+        paginas = len(PdfReader(pdf_util.como_arquivo(recorte)).pages)
     except Exception:  # noqa: BLE001
         paginas = 0
     if not paginas:
@@ -116,7 +115,7 @@ def conferir_remocao(antes: bytes, depois: bytes, categorias: list[str], reconta
     """Conferência do resultado: recontagem do componente (todas as categorias pedidas zeradas, uma só revisão) e leitura
     independente com o pypdf das categorias que ele sabe ler. As páginas continuam as mesmas."""
     try:
-        r_antes, r = PdfReader(io.BytesIO(antes)), PdfReader(io.BytesIO(depois))
+        r_antes, r = PdfReader(pdf_util.como_arquivo(antes)), PdfReader(pdf_util.como_arquivo(depois))
         raiz = r.trailer["/Root"].get_object()
     except Exception:  # noqa: BLE001
         return {"estado": "divergente", "motivo": "o resultado não pôde ser lido."}

@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .. import observabilidade
+from .. import observabilidade, pdf_util
 
 
 class ErroNucleo(Exception):
@@ -73,11 +73,15 @@ class Stirling:
         # ciclo de referências depois da resposta: fechar os arquivos solta o conteúdo sem esperar a coleta de lixo.
         abertos = [io.BytesIO(dados) if isinstance(dados, bytes) else dados for _, dados in arquivos]
         partes = [(nome_campo, (nome, f, "application/pdf")) for (nome, _), f in zip(arquivos, abertos)]
-        partes += [(campo, (nome, dados, tipo)) for campo, nome, dados, tipo in (anexos or [])]
+        for campo, nome, dados, tipo in anexos or []:
+            abertos.append(io.BytesIO(dados) if isinstance(dados, bytes) else dados)
+            partes.append((campo, (nome, abertos[-1], tipo)))
         dados_form: dict[str, list[str]] = {}
         for k, v in (campos.items() if isinstance(campos, dict) else (campos or [])):
             dados_form.setdefault(k, []).append(v)
-        teto = max_resposta or max(MAX_RESPOSTA, 2 * sum(len(dados) for _, dados in arquivos))
+        enviados = [dados for _, dados in arquivos] + [dados for _, _, dados, _ in anexos or []]
+        pdf_util.recolher(sum(len(dados) for dados in enviados if isinstance(dados, bytes)))
+        teto = max_resposta or max(MAX_RESPOSTA, 2 * sum(len(dados) for dados in enviados))
         inicio = time.monotonic()
         with observabilidade.filho(f"POST {endpoint}", "cliente", {"autospdf.componente": "nucleo", "url.path": endpoint,
                                                                     "server.address": self._host, "http.request.method": "POST"}) as tr:
@@ -100,7 +104,7 @@ class Stirling:
                 raise ErroNucleo("nucleo_indisponivel", "O núcleo de processamento está indisponível. Tente novamente em instantes.",
                                  tecnico=type(e).__name__) from e
             finally:
-                for f, (_, dados) in zip(abertos, arquivos):
+                for f, dados in zip(abertos, enviados):
                     if f is not dados:
                         f.close()
         duracao = int((time.monotonic() - inicio) * 1000)

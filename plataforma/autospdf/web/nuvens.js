@@ -4,6 +4,7 @@
 
 import { api, app, avisar, botao, confirmarExplicito, dialogo, el, esqueleto, estado, quando, tamanho, vazio } from "./base.js";
 import { icone } from "./icones.js";
+import { enviarANuvem, importarDaNuvem } from "./transferencias.js";
 
 const ROTULO_CURTO = { google: "Google Drive", microsoft: "OneDrive" };
 const AJUDA = {
@@ -175,15 +176,9 @@ async function desenharNavegador(conteudo, p) {
         onclick: async () => {
           importar.disabled = true;
           try {
-            const d = await api("POST", `/api/v1/integracoes/${p.id}/importar`, { unidade: nav.unidade, arquivo: it.id, pasta: destino });
-            avisar(`“${d.nome}” importado para Meus arquivos.`, "ok");
-            await app.carregarArquivos();
-            app.painelBiblioteca(document.querySelector("#painel")); // contagens de Meus arquivos e das pastas
-            const au = d && d.automacao; // pasta monitorada: mesmo aviso do envio comum
-            if (au) app.avisarAutomacoes(au.estado === "enfileirada" ? [{ nome: au.nome, trabalho_id: au.trabalho_id, arquivo: d.nome }] : [],
-              au.estado === "nao_executada" ? [{ nome: au.nome, motivo: au.motivo, arquivo: d.nome }] : []);
+            await importarDaNuvem(p.id, { unidade: nav.unidade, arquivo: it.id, pasta: destino });
           } catch (e) {
-            if (e.codigo === "nuvem_reconectar") { await tratarErro(e, p, lista, conteudo); return; }
+            if (e.codigo === "nuvem_reconectar" && lista.isConnected) { await tratarErro(e, p, lista, conteudo); return; }
             avisar(e.message, "erro", { duracao: 10000 });
           } finally { importar.disabled = !it.importavel; }
         } });
@@ -241,8 +236,7 @@ async function exportar(d, p) {
   }, { largo: true });
   if (!escolha) return;
   try {
-    const r = await api("POST", `/api/v1/arquivos/${d.id}/nuvem/${p.id}`, { ...escolha, confirmar: true });
-    avisar(`Cópia enviada ao ${p.nome}${r.nome ? ` como “${r.nome}”` : ""}.`, "ok");
+    await enviarANuvem(p.id, d.id, escolha);
   } catch (e) {
     if (e.codigo === "nuvem_reconectar") await app.detectarNuvens();
     avisar(e.message, "erro", { duracao: 10000 });

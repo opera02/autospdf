@@ -24,7 +24,8 @@ pretende dar. São especialmente úteis relatos sobre:
 - login, sessão, chaves de API, SSO, SCIM e links externos;
 - um arquivo malicioso que executa código, lê o servidor, acessa a rede ou derruba o serviço;
 - JavaScript de um PDF ou macro que rode sem o aceite da pessoa, ou que alcance algo além do próprio arquivo;
-- página da web que faça o servidor acessar a rede interna;
+- página da web ou certificado que faça o servidor acessar a rede interna;
+- assinatura dada como ICP-Brasil, ou como não revogada, sem ser;
 - uma tarja dada como conferida quando o texto continua recuperável;
 - uso indevido de certificado A1 ou do token A3.
 
@@ -39,5 +40,5 @@ Só a versão mais recente do ramo principal recebe correções.
 
 - Quem administra o servidor tem acesso às chaves, aos arquivos decifrados e ao PIN do token A3. A plataforma não protege contra essa pessoa.
 - A verificação de tarjas reduz o risco, mas não substitui a conferência humana antes de protocolar ou enviar.
-- A plataforma não garante validade jurídica de assinaturas, confiança na cadeia ICP-Brasil nem conformidade com a LGPD.
+- A plataforma não garante validade jurídica de assinaturas nem conformidade com a LGPD. A conferência ICP-Brasil é técnica, depende das raízes e listas guardadas na instalação e não substitui o VALIDAR, do ITI.
 - Faça e teste a cópia de segurança dos volumes **e** da pasta `segredos/`. Sem as chaves, os arquivos não podem ser recuperados.

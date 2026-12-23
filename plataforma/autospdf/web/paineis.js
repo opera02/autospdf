@@ -1,9 +1,10 @@
 // Seções de página inteira: Atividade (trabalhos e histórico), Conta (perfil, senha, chaves de API,
 // aparência, sobre) e Administração (usuários, equipes, auditoria, configurações).
 
-import { api, app, avisar, baixarComo, baixarResultado, botao, resultadoDisponivel, confirmarExplicito, copiar, el, esqueleto, abrirMenu, estado, nomeOperacao, plural, quando, resumoLote, resumoTrabalho as resumoResultado, ROTULO_VERIF, SITUACAO, tamanho, vazio } from "./base.js";
+import { api, app, avisar, baixarComo, baixarResultado, botao, resultadoDisponivel, confirmarExplicito, copiar, el, esqueleto, abrirMenu, estado, nomeOperacao, pedeAtencao, plural, quando, resumoLote, resumoTrabalho as resumoResultado, ROTULO_VERIF, SITUACAO, tamanho, vazio } from "./base.js";
 import { icone } from "./icones.js";
 import { instrucoesApi } from "./ajuda_api.js";
+import { paginaIcp } from "./icp.js";
 
 const subpagina = { atividade: "trabalhos", conta: "perfil", admin: "usuarios" };
 /** A página aberta em cada seção; com `novas`, abre as que estavam abertas antes de recarregar. */
@@ -75,9 +76,9 @@ async function paginaTrabalhos(barra, conteudo) {
   const linhaTrabalho = (t, filha = false) => {
     const ativo = ["pendente", "executando"].includes(t.estado);
     const saida = t.resultado && t.resultado.saidas && t.resultado.saidas[0];
-    return el("tr", { class: filha ? "linha-filha" : null }, td(quando(t.criado_em)), td(nomeOperacao(t.operacao)),
+    return el("tr", { class: filha ? "linha-filha" : null }, td(quando(t.criado_em)), td(t.nome),
       el("td", {}, el("span", { class: "selo selo-trabalho-" + t.estado, texto: SITUACAO[t.estado] || t.estado })),
-      td(plural((t.entradas || []).length, "arquivo", "arquivos")), td(resumoResultado(t)),
+      td((t.entradas || []).length ? plural(t.entradas.length, "arquivo", "arquivos") : "—"), el("td", { class: pedeAtencao(t) ? "erro" : null, texto: resumoResultado(t) }),
       el("td", { class: "acoes-celula" },
         ativo ? botao("Cancelar", { classe: "fantasma pequeno", onclick: async () => {
           try { await api("POST", `/api/v1/trabalhos/${t.id}/cancelar`); carregar(); } catch (e) { avisar(e.message, "erro"); }
@@ -86,6 +87,7 @@ async function paginaTrabalhos(barra, conteudo) {
           estado.ativo = saida.documento_id; app.ir("ferramentas", { vista: "visualizador" });
         } }) : null,
         resultadoDisponivel(t) && t.resultado.comparacao && app.abrirRelatorio ? botao("Ver relatório", { classe: "fantasma pequeno", onclick: () => app.abrirRelatorio(t) }) : null,
+        app.temAssinaturas(t) ? botao("Ver conferência", { classe: "fantasma pequeno", onclick: () => app.abrirAssinaturas(t) }) : null,
         resultadoDisponivel(t) && t.resultado.ocr && t.resultado.relatorio && app.abrirRevisaoOcr
           ? botao("Revisar palavras", { classe: "fantasma pequeno", onclick: () => app.abrirRevisaoOcr(t) }) : null,
         resultadoDisponivel(t) && t.resultado.edicao_texto && t.resultado.relatorio && app.abrirEditorTexto
@@ -115,7 +117,7 @@ async function paginaTrabalhos(barra, conteudo) {
 
 const lotesAbertos = new Set();
 function linhaLote(id, grupo, filhas) {
-  const r = resumoLote({ trabalhos: grupo });
+  const r = resumoLote({ trabalhos: grupo }), atencao = grupo.filter(pedeAtencao).length;
   const situacao = r.fim ? (r.falhas || r.cancelados ? "falhou" : "concluido") : "executando";
   const rotuloSit = r.fim ? (r.falhas || r.cancelados ? "Com falhas" : "Concluído") : "Processando";
   const aberto = lotesAbertos.has(id);
@@ -130,10 +132,10 @@ function linhaLote(id, grupo, filhas) {
     } });
   const datas = grupo.map((t) => t.criado_em).filter(Boolean).sort();
   return el("tr", { class: "linha-lote" }, td(quando(datas[0])),
-    el("td", {}, el("span", { class: "rotulo-lote" }, icone("lote", 14), el("span", { texto: `Lote · ${nomeOperacao(grupo[0].operacao)}` }))),
+    el("td", {}, el("span", { class: "rotulo-lote" }, icone("lote", 14), el("span", { texto: `Lote · ${grupo[0].nome}` }))),
     el("td", {}, el("span", { class: "selo selo-trabalho-" + situacao, texto: rotuloSit })),
     td(plural(grupo.length, "arquivo", "arquivos")),
-    td([`${r.concluidos} de ${r.total} concluídos`, r.falhas ? plural(r.falhas, "falhou", "falharam") : null, r.cancelados ? plural(r.cancelados, "cancelado", "cancelados") : null].filter(Boolean).join(" · ")),
+    el("td", { class: atencao ? "erro" : null, texto: [`${r.concluidos} de ${r.total} concluídos`, atencao ? `${atencao} com problema` : null, r.falhas ? plural(r.falhas, "falhou", "falharam") : null, r.cancelados ? plural(r.cancelados, "cancelado", "cancelados") : null].filter(Boolean).join(" · ") }),
     el("td", { class: "acoes-celula" }, alternar));
 }
 
@@ -177,6 +179,9 @@ const ROTULO_ACAO = {
   "ia.campos": "Campos de formulário propostos pela IA",
   "documento.alterar": "Arquivo renomeado ou movido", "trabalho.baixar": "Download de arquivo exportado",
   "trabalho.relatorio": "Consulta de relatório de operação", "compartilhamento.alterar": "Papel de compartilhamento alterado",
+  "icp.propor_raizes": "Pacote de raízes ICP-Brasil conferido", "icp.aceitar_raizes": "Raízes de confiança aceitas", "icp.recusar_raizes": "Pacote de raízes recusado",
+  "icp.situacao_raiz": "Confiança de uma raiz alterada", "icp.importar_lcr": "Lista de revogados importada", "icp.remover_lcr": "Lista de revogados removida",
+  "icp.configurar": "Busca ICP-Brasil pela internet alterada",
   "pedido_assinatura.criar": "Pedido de assinatura enviado", "politica.alterar": "Políticas alteradas",
   "politica.entrada": "Entrada recusada por política", "politica.verificar_entrada": "Verificação de entrada (política)",
   "envio_celular.criar": "Envio pelo celular aberto", "envio_celular.receber": "Arquivo recebido do celular",
@@ -207,7 +212,7 @@ const ROTULO_OBJETO = {
   documento: "Arquivo", versao: "Versão", trabalho: "Trabalho", usuario: "Usuário", equipe: "Equipe", organizacao: "Organização",
   compartilhamento: "Compartilhamento", chave_api: "Chave de API", certificado: "Certificado", token_certificado: "Certificado do token", token_scim: "Token SCIM",
   automacao: "Automação", envio_celular: "Envio pelo celular", pedido_assinatura: "Pedido de assinatura", ia_proposta: "Proposta da IA",
-  comentario: "Comentário", politica: "Política", auditoria: "Auditoria",
+  comentario: "Comentário", politica: "Política", auditoria: "Auditoria", icp_proposta: "Pacote de raízes", icp_raiz: "Raiz ICP-Brasil", icp_lcr: "Lista de revogados",
 };
 const CANAL = { web: "Interface web", api: "API", mcp: "MCP", sistema: "Sistema", celular: "Celular", link: "Link externo", scim: "SCIM", cli: "Servidor (comando)" };
 const ROTULO_RESULTADO = { sucesso: "Sucesso", negado: "Negado", falha: "Falha" };
@@ -555,23 +560,24 @@ function paginaSobre(barra, conteudo) {
       el("p", { class: "ajuda", texto: "Plataforma própria de PDFs, sobre o núcleo do Stirling-PDF (MIT) e a verificação de tarjas do PdfCraft." }),
       el("p", { class: "ajuda" }, "Software livre, licença AGPL-3.0. ", el("a", { href: "/codigo-fonte", target: "_blank", rel: "noopener noreferrer", texto: "Código-fonte desta versão" })),
       el("p", { class: "ajuda", texto: "Visual inspirado no Stirling-PDF (MIT). Tokens de cor e alguns ícones derivam do projeto Stirling-PDF, Copyright Stirling-Tools." }),
-      el("p", { class: "ajuda", texto: "Esta plataforma não garante validade jurídica de assinaturas nem conformidade ICP-Brasil." })))));
+      el("p", { class: "ajuda", texto: "A conferência de assinaturas é técnica. Ela não garante validade jurídica nem substitui o VALIDAR, do ITI." })))));
 }
 
 // ================================================================== ADMINISTRAÇÃO
 // Páginas da instalação inteira: só a administração da organização principal as vê (ADR 62).
-const SO_INSTALACAO = new Set(["organizacoes", "politicas", "servidores", "token", "configuracoes"]);
+const SO_INSTALACAO = new Set(["organizacoes", "politicas", "servidores", "token", "icp", "configuracoes"]);
 
 app.secaoAdmin = (painel, barra, conteudo) => {
   const redesenhar = () => app.secaoAdmin(painel, barra, conteudo);
   const instalacao = !estado.eu.organizacao || estado.eu.organizacao.principal;
   const itens = [["usuarios", "Usuários", "usuario"], ["equipes", "Equipes", "equipe"],
     ["acesso", "Login único e SCIM", "chave"], ["uso", "Uso", "grafico"], ["organizacoes", "Organizações", "painel"], ["politicas", "Políticas", "escudo"],
-    ["auditoria", "Auditoria", "escudo-check"], ["servidores", "Servidores", "servidor"], ["token", "Token A3", "certificado"], ["configuracoes", "Configurações", "engrenagem"]]
+    ["auditoria", "Auditoria", "escudo-check"], ["servidores", "Servidores", "servidor"], ["token", "Token A3", "certificado"], ["icp", "ICP-Brasil", "escudo-check"], ["configuracoes", "Configurações", "engrenagem"]]
     .filter(([id]) => instalacao || !SO_INSTALACAO.has(id));
   navegacao(painel, instalacao ? "Administração" : `Administração: ${estado.eu.organizacao.nome}`, itens, "admin", redesenhar);
   ({ usuarios: paginaUsuarios, equipes: paginaEquipes, acesso: paginaAcesso, uso: paginaUso, organizacoes: paginaOrganizacoes, politicas: paginaPoliticas,
-    auditoria: paginaAuditoria, servidores: paginaServidores, token: paginaToken, configuracoes: paginaConfiguracoes })[subpagina.admin](barra, conteudo);
+    auditoria: paginaAuditoria, servidores: paginaServidores, token: paginaToken, configuracoes: paginaConfiguracoes,
+    icp: (b, c) => paginaIcp(b, c, { barraTitulo, pagina, cartao, tabela, td, aberta: () => estado.secao === "admin" && subpagina.admin === "icp" }) })[subpagina.admin](barra, conteudo);
 };
 
 /** Organizações (CLU-03, ADR 62): criar, ver o espaço usado, definir cota e recuperar a administração de uma organização. */

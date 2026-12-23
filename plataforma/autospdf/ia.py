@@ -34,6 +34,7 @@ MIN_TRECHO = 8               # trechos menores que isso não contam como citaç�
 PRAZO_PROPOSTA_MIN = 30
 CARACTERES_CLASSIFICAR = 12000  # a classificação olha só o começo do documento (e diz quais páginas leu)
 MAX_PASTAS = 200
+MAX_INTERVALOS = 20
 _TIPOS_SIMPLES = {"texto", "texto_longo", "inteiro", "numero", "booleano", "opcao", "multiplas", "paginas", "cor"}
 _DA_EXECUCAO = {"destino", "confirmar_alteracao_assinado"}
 _INTERVALO = re.compile(r"^\s*(\d{1,6})\s*(?:-\s*(\d{1,6})\s*)?$")
@@ -169,14 +170,20 @@ def _sugerir_intervalos(tamanhos: dict[int, int], maximo: int) -> list[str]:
         else:
             grupos.append([n])
             soma = t
-    return [intervalo(g) for g in grupos][:20]
+    return [intervalo(g) for g in grupos][:MAX_INTERVALOS]
 
 
-def preparar(cfg, textos: list[str], espec: str | None) -> tuple[list[int], dict[int, str]]:
-    """Páginas escolhidas e seus textos. Recusa documento sem texto e texto acima do limite, sem cortar nada."""
+def preparar(cfg, textos, espec: str | None) -> tuple[list[int], dict[int, str]]:
+    """Páginas escolhidas e seus textos. Recusa documento sem texto e texto acima do limite, sem cortar nada. `textos`: a lista, ou
+    ferramentas_pdf.Textos, que lê uma página de cada vez: para assim que houver o bastante para todas as sugestões de intervalo."""
     total = len(textos)
     paginas = ler_paginas(espec, total)
-    escolhidos = {n: textos[n - 1] for n in paginas}
+    escolhidos, lidos, basta = {}, 0, (MAX_INTERVALOS + 1) * cfg.ia_max_caracteres
+    for n in paginas:
+        escolhidos[n] = textos[n - 1]
+        lidos += len(_limpar(escolhidos[n]))
+        if lidos > basta:
+            break
     if not any(t.strip() for t in escolhidos.values()):
         raise ErroIA("sem_texto", "Não há texto pesquisável nessas páginas (o arquivo parece digitalizado). Rode o OCR antes "
                                   "de perguntar ao assistente.")
@@ -184,7 +191,8 @@ def preparar(cfg, textos: list[str], espec: str | None) -> tuple[list[int], dict
     soma = sum(tamanhos.values())
     if soma > cfg.ia_max_caracteres:
         mil = lambda n: f"{n:,}".replace(",", ".")  # separador de milhar brasileiro
-        raise ErroIA("documento_longo", f"O texto dessas páginas tem {mil(soma)} caracteres, acima do limite de "
+        mais = "mais de " if len(escolhidos) < len(paginas) else ""
+        raise ErroIA("documento_longo", f"O texto dessas páginas tem {mais}{mil(soma)} caracteres, acima do limite de "
                                         f"{mil(cfg.ia_max_caracteres)} do assistente. Escolha um intervalo menor de páginas.",
                      detalhe={"paginas": total, "caracteres": soma, "maximo": cfg.ia_max_caracteres,
                               "intervalos": _sugerir_intervalos(tamanhos, cfg.ia_max_caracteres)})
@@ -416,12 +424,12 @@ def abrir_passos(chaveiro, proposta_id, selado: str) -> list[dict]:
 
 
 # ------------------------------------------------------------------ nome e pasta
-def paginas_iniciais(textos: list[str], maximo: int = CARACTERES_CLASSIFICAR) -> tuple[list[int], dict[int, str]]:
+def paginas_iniciais(textos, maximo: int = CARACTERES_CLASSIFICAR) -> tuple[list[int], dict[int, str]]:
     """Começo do documento para classificar: páginas inteiras até o limite (a resposta diz quais foram lidas)."""
     escolhidos: dict[int, str] = {}
     soma = 0
-    for n, t in enumerate(textos, 1):
-        t = _limpar(t)
+    for n in range(1, len(textos) + 1):
+        t = _limpar(textos[n - 1])
         if escolhidos and soma + len(t) > maximo:
             break
         escolhidos[n] = t[:maximo]
