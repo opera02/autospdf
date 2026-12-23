@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from fastapi.params import File
 
 from autospdf import app as modulo_app, catalogo, limites, sinteticos, trabalhos
+from autospdf.adaptadores.stirling import ErroNucleo
 from test_z_auditoria_acesso import _chave, _conta, _doc
 
 MB = 1024 * 1024
@@ -202,6 +203,38 @@ def test_verificador_ocupado_devolve_o_trabalho_a_fila_sem_gastar_tentativa(app,
         c.execute("UPDATE trabalhos SET esperar_ate = now() - interval '1 second', iniciado_em = now() - interval '1 day' WHERE id = %s", (tid,))
     ex.executar_um()   # não espera para sempre
     assert (linha()["estado"], linha()["erro_codigo"]) == ("falhou", "verificador_ocupado")
+
+
+def test_nucleo_que_caiu_e_esperado_voltar_sem_gastar_tentativa(app, admin, estado, fila_limpa, monkeypatch):
+    """Ele leva quase um minuto para subir. As duas tentativas se gastavam em segundos, e o segundo trabalho grande falhava sem ter rodado."""
+    u = _conta(app, admin, "nucleocaiu")
+    v = _doc(u)["versao_atual"]["id"]
+    codigos = ["nucleo_interrompido", *["nucleo_indisponivel"] * 4]
+
+    def cair(self, t):
+        raise ErroNucleo(codigos.pop(0), "O núcleo caiu.")
+
+    def linha():
+        return estado.banco.um("SELECT estado, tentativas, erro_codigo, esperar_ate > now() AS espera FROM trabalhos WHERE id = %s", (tid,))
+
+    def passar(tempo: str) -> None:
+        with estado.banco.conexao() as c:
+            c.execute("UPDATE trabalhos SET esperar_ate = now() - interval '1 second', iniciado_em = iniciado_em - %s::interval WHERE id = %s", (tempo, tid))
+
+    monkeypatch.setattr(trabalhos.Executor, "_executar", cair)
+    tid = _pedir_girar(u, v).json()["id"]
+    ex = estado.executor()
+    ex.executar_um()
+    assert (linha()["estado"], linha()["tentativas"]) == ("pendente", 1)   # cair no meio gasta: pode ter sido o próprio arquivo
+    passar(f"{trabalhos.prazo_total(catalogo.OPERACOES['girar']) - 60} seconds")   # a primeira tentativa demorou quase o prazo dela
+    for _ in range(3):
+        ex.executar_um()
+        assert (linha()["estado"], linha()["tentativas"], linha()["espera"]) == ("pendente", 1, True)
+        assert ex.reivindicar() is None   # ainda na pausa
+        passar("60 seconds")
+    passar("1 day")
+    ex.executar_um()   # não espera para sempre
+    assert (linha()["estado"], linha()["erro_codigo"]) == ("falhou", "nucleo_indisponivel")
 
 
 def test_esvaziar_espera_quem_esta_em_ordem_e_nao_o_trabalho_preso():

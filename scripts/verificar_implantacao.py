@@ -35,7 +35,7 @@ etapas: list[dict] = []
 
 
 def etapa(nome: str, ok: bool, **det) -> None:
-    etapas.append({"etapa": nome, "ok": bool(ok), **det})
+    etapas.append({"etapa": nome, "ok": bool(ok), "fim": datetime.now(timezone.utc).isoformat(timespec="seconds"), **det})
     print("OK   " if ok else "FALHA", nome, det or "")
 
 

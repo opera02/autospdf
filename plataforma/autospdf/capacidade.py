@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 
 from . import blocos, catalogo
+from .adaptadores.pdfcraft import MAX_ARQUIVO_MB as PDFCRAFT_MAX
 
 MB = 1024 * 1024
 # Medido: quantas vezes o tamanho do arquivo, além de uma parte fixa em MB.
@@ -18,11 +19,13 @@ PARTE_JAVA = 0.5
 # Um .docx de 299 MB, só de fotos, usou 1.635 e 1.141; cem fotos de 12 megapixels, 269 MB, 1.756 e 269: a mesma conta serve.
 JAVA = 5.1                    # vezes o arquivo que cabem no teto do Java
 TMP_NUCLEO = (40, 4.0)
-FORA_DO_JAVA = 300            # o programa, fora do teto e do /tmp
-_NUCLEO = {                   # as que gastam mais: (fora do Java, vezes o arquivo no /tmp)
-    "dividir_capitulos": (400, 4.1),   # com 100 MB em 1,4 GB, o Java passou do teto em 374 MB, e o contêiner caiu numa de duas vezes
-    "sobrepor": (300, 5.3),            # o núcleo repete a imagem da folha de cima em cada página: papel timbrado digitalizado dobrou o resultado
-    "pdf_para_html": (300, 5.9), "pdf_para_xml": (300, 5.9)}   # o LibreOffice grava as imagens em texto: 275 MB no /tmp com 50 MB de PDF
+# O programa, fora do teto do Java e do /tmp, cresce com o arquivo: 175 MB com 302 num núcleo recém-ligado, mas 1.181 com 589 num que já tinha
+# feito mais de cem operações. Com 6 GB, o sistema matou esse núcleo no fim do ensaio de 600 MB. Vale o pior dos dois.
+FORA_DO_JAVA = (100, 1.85)
+_NUCLEO = {                   # as que gastam mais: (parte fixa fora do Java, vezes o arquivo no /tmp)
+    "dividir_capitulos": (230, 4.1),   # com 100 MB em 1,4 GB, o Java passou do teto em 374 MB, e o contêiner caiu numa de duas vezes
+    "sobrepor": (100, 5.3),            # o núcleo repete a imagem da folha de cima em cada página: papel timbrado digitalizado dobrou o resultado
+    "pdf_para_html": (100, 5.9), "pdf_para_xml": (100, 5.9)}   # o LibreOffice grava as imagens em texto: 275 MB no /tmp com 50 MB de PDF
 # Trabalhador: a conta tem uns 15% de folga sobre o maior pico medido. Com 2% (1.570 MB para um pico de 1.533), um trabalho sozinho
 # passava, e o segundo de uma sequência derrubou o contêiner. Os picos de todas as operações com 100 MB estão em test_z_operacoes_grandes.py.
 TRABALHADOR = (300, 3.9)      # guarda o arquivo e o resultado: dividir usou 1.276 MB com 302 MB de PDF
@@ -63,8 +66,8 @@ def _cabe(total_mb: float, fixo: float, vezes: float) -> float:
 
 def nucleo_mb(config, op_id: str = "") -> float:
     """O maior arquivo que o núcleo recebe inteiro."""
-    java, (fora, tmp) = config.memoria_nucleo_mb * PARTE_JAVA, _NUCLEO.get(op_id, (FORA_DO_JAVA, TMP_NUCLEO[1]))
-    return min(_cabe(java, 0, JAVA), _cabe(config.memoria_nucleo_mb, java + fora, tmp), _cabe(config.tmp_nucleo_mb, TMP_NUCLEO[0], tmp))
+    java, (fora, tmp) = config.memoria_nucleo_mb * PARTE_JAVA, _NUCLEO.get(op_id, (FORA_DO_JAVA[0], TMP_NUCLEO[1]))
+    return min(_cabe(java, 0, JAVA), _cabe(config.memoria_nucleo_mb, java + fora, FORA_DO_JAVA[1] + tmp), _cabe(config.tmp_nucleo_mb, TMP_NUCLEO[0], tmp))
 
 
 def verificador_mb(config) -> float:
@@ -77,8 +80,9 @@ def memoria_mb(config, op: catalogo.Operacao) -> float:
     if (op.componente == "nucleo-stirling" and op.id not in _EM_BLOCOS) or op.id == "assinar_token":   # a assinatura do token é conferida lá
         limites.append(nucleo_mb(config, op.id))
     if op.id == "verificar_tarjas" or op.verificar_apos:
-        limites.append(verificador_mb(config))
+        limites += [verificador_mb(config), PDFCRAFT_MAX]
     if op.id in _PDFCRAFT_INTEIRO:
+        limites.append(PDFCRAFT_MAX)
         da_memoria, do_tmp = _PDFCRAFT_INTEIRO[op.id]
         if config.pdfcraft_modo == "servico":
             limites += [_cabe(config.memoria_verificador_mb, *da_memoria), _cabe(config.tmp_verificador_mb, *do_tmp)]
@@ -91,8 +95,8 @@ def inteiro_mb(config, op_id: str) -> float:
     """O maior arquivo que a operação recebe de uma vez só. Nas de POR_PAGINAS, também o maior recorte."""
     op = catalogo.OPERACOES[op_id]
     limites = [config.max_soma_mb if op_id in GRANDES else config.max_entradas_mb, memoria_mb(config, op)]
-    if op_id in POR_PAGINAS and config.pdfcraft_modo == "servico":
-        limites.append(config.max_upload_mb)   # acima disso vão só as páginas do pedido
+    if op_id in POR_PAGINAS:   # acima disso vão só as páginas do pedido
+        limites.append(config.max_upload_mb if config.pdfcraft_modo == "servico" else PDFCRAFT_MAX)
     return min(limites)
 
 

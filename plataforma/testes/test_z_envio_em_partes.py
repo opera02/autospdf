@@ -379,7 +379,7 @@ def test_recorte_leva_so_as_paginas_pedidas():
 # ---------------------------------------------------------------------- o que cabe em cada operação
 def _cap(config, **extra):
     """Os valores da tabela de docs/instalacao.md para PDFs de até 600 MB."""
-    base = dict(max_upload_mb=95, max_arquivo_mb=600, max_entradas_mb=300, memoria_nucleo_mb=6144, tmp_nucleo_mb=3072, memoria_trabalhador_mb=4096,
+    base = dict(max_upload_mb=95, max_arquivo_mb=600, max_entradas_mb=300, memoria_nucleo_mb=8192, tmp_nucleo_mb=3072, memoria_trabalhador_mb=4096,
                 memoria_verificador_mb=3072)
     return dataclasses.replace(config, **{**base, **extra})
 
@@ -394,20 +394,21 @@ def test_operacoes_grandes_cabem_com_a_memoria_recomendada(config):
 def test_valores_recomendados_sao_os_do_guia():
     guia = (Path(__file__).resolve().parents[2] / "docs" / "instalacao.md").read_text(encoding="utf-8")
     trecho = guia[guia.index("### Arquivos acima de 100 MB"):]
-    for linha in ("AUTOSPDF_MAX_ARQUIVO_MB=600", "AUTOSPDF_MEMORIA_NUCLEO=6g", "AUTOSPDF_TMP_NUCLEO=3g", "AUTOSPDF_MEMORIA_TRABALHADOR=4g",
+    for linha in ("AUTOSPDF_MAX_ARQUIVO_MB=600", "AUTOSPDF_MEMORIA_NUCLEO=8g", "AUTOSPDF_TMP_NUCLEO=3g", "AUTOSPDF_MEMORIA_TRABALHADOR=4g",
                   "AUTOSPDF_MEMORIA_VERIFICADOR=4g", "AUTOSPDF_TMP_VERIFICADOR=2g"):
         assert linha in trecho, linha
 
 
 def test_pouca_memoria_reduz_o_limite_em_vez_de_derrubar(config):
     c = _cap(config, memoria_nucleo_mb=3072, tmp_nucleo_mb=1536)
-    assert 300 <= capacidade.maximo_mb(c, "dividir") < 600
+    assert 240 <= capacidade.maximo_mb(c, "dividir") < 300
     assert capacidade.maximo_mb(_cap(config, memoria_trabalhador_mb=2048), "ocr") < 600
 
 
-@pytest.mark.parametrize("memoria_mb, cabe", [(2300, False), (2700, False), (3072, True)])
-def test_nucleo_so_recebe_300_mb_onde_isso_passou_na_medida(config, memoria_mb, cabe):
-    """Com 2,3 e 2,7 GB o sistema matou o núcleo ao dividir 302 MB; com 3 GB, passou com 2.953 MB de pico."""
+@pytest.mark.parametrize("memoria_mb, cabe", [(2300, False), (2700, False), (3072, False), (4096, True)])
+def test_nucleo_so_recebe_300_mb_com_folga_sobre_a_medida(config, memoria_mb, cabe):
+    """Com 2,3 e 2,7 GB o sistema matou o núcleo ao dividir 302 MB. Com 3 GB, passou com 2.953 MB de pico, mas recém-ligado: depois de muitas
+    operações ele ocupa bem mais fora do teto do Java, e foi assim que caiu com 589 MB em 6 GB."""
     assert (capacidade.maximo_mb(_cap(config, memoria_nucleo_mb=memoria_mb), "dividir") >= 300) is cabe
 
 
@@ -426,13 +427,13 @@ def test_configuracao_padrao_nao_perde_nada(config):
     c = dataclasses.replace(config, max_upload_mb=100, max_arquivo_mb=0, max_entradas_mb=300, memoria_nucleo_mb=3072, tmp_nucleo_mb=1536,
                             memoria_trabalhador_mb=2048, memoria_verificador_mb=1536)
     assert c.max_arquivo_bytes == 100 * MB
-    for op in ("dividir", "comprimir", "ocr", "unir", "organizar_paginas", "comparar"):
-        assert capacidade.maximo_mb(c, op) >= 300, op
+    for op in ("dividir", "comprimir", "ocr", "unir", "organizar_paginas", "comparar"):   # um arquivo tem até 100 MB; juntos, o núcleo limita
+        assert capacidade.maximo_mb(c, op) >= (240 if catalogo.OPERACOES[op].componente == "nucleo-stirling" else 300), op
 
 
 def test_arquivo_que_nao_cabe_e_recusado_antes_da_fila(ana, grande, e, monkeypatch):
     v = _concluir(ana, _mandar_tudo(ana, grande))["resultado"]["versao_atual"]["id"]
-    monkeypatch.setattr(e, "config", dataclasses.replace(e.config, memoria_nucleo_mb=632))
+    monkeypatch.setattr(e, "config", dataclasses.replace(e.config, memoria_nucleo_mb=240))
     r = ana.post("/api/v1/operacoes/comprimir", json={"entradas": [v], "parametros": {}})
     assert r.status_code == 413 and r.json()["erro"]["codigo"] == "arquivo_grande_para_operacao"
     assert "Comprimir" in r.json()["erro"]["mensagem"] and "MB" in r.json()["erro"]["mensagem"]
@@ -441,7 +442,7 @@ def test_arquivo_que_nao_cabe_e_recusado_antes_da_fila(ana, grande, e, monkeypat
 
 def test_automacao_da_pasta_que_nao_cabe_nao_impede_a_entrada(ana, grande, e, monkeypatch):
     """O limite é o do passo: o núcleo desta instalação não aguenta comprimir um arquivo desse tamanho."""
-    monkeypatch.setattr(e, "config", dataclasses.replace(e.config, memoria_nucleo_mb=632))
+    monkeypatch.setattr(e, "config", dataclasses.replace(e.config, memoria_nucleo_mb=240))
     r = ana.post("/api/v1/automacoes", json={"nome": "Ao chegar", "pasta_monitorada": "/Entrada", "destino": "novo_documento",
                                              "passos": [{"operacao": "comprimir", "parametros": {}}]})
     assert r.status_code == 201, r.text

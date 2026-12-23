@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-23 (raízes verdadeiras do ITI, respostas OCSP e "Remover informação oculta", seção 3.27).
+Última atualização: 2026-12-23 (ensaio de 600 MB em todas as operações e correções, seção 3.28).
 
 ## 1. Revisões fixadas
 
@@ -29,6 +29,7 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 
 ## 3. Última verificação
 
+- **Correções do ensaio de 600 MB em todas as operações** (seção 3.28): suíte completa **2.059 passed, 1 failed, 18 skipped, 1 xfailed**, em 2026-12-23 09:37–09:50 UTC, com o núcleo local (`pytest-20261223T093736Z-*`). O que falhou mede tempo na tela de entrada, que não mudou: deu 0,343 s para um mínimo de 0,35, com a máquina cheia, e o arquivo dele passou inteiro em três repetições.
 - **Raízes verdadeiras do ITI, respostas OCSP e "Remover informação oculta"** (seção 3.27): suíte completa **2.047 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 05:58–06:10 UTC, com o núcleo local (`pytest-20261223T055802Z-*`).
 - **Arquivos de até 600 MB em todas as funções e conferência ICP-Brasil** (seções 3.26 e 3.25), em 2026-12-23 00:53–01:16 UTC: suíte completa **2.033 passed, 2 failed, 16 skipped, 1 xfailed**; os dois, de tempo, passaram depois de acertados (`pytest-20261223T005318Z-*`).
 - **Página mantida ao recarregar, instruções da API e PRs 11 a 13** (seção 3.23), em 2026-12-22 20:43–20:56 UTC: suíte completa **1.636 passed, 0 failed, 17 skipped, 1 xfailed** (`pytest-20261222T204317Z-*`).
@@ -171,6 +172,36 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado no Docker:** no SVG, o núcleo desenha as letras como traços. O texto aparece, mas a busca e a tarja por termo não o encontram até passar pelo OCR. Agora a tela avisa, e o verificador confere pelo OCR ([`verificacao-funcoes-20261220T184328Z.json`](../relatorios/testes/verificacao-funcoes-20261220T184328Z.json), antes do ajuste).
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
+
+### 3.28 Ensaio de 600 MB em todas as operações e o que ele mostrou (2026-12-23)
+
+Pedido permanente: corrigir o que falhar na instalação do servidor. A versão `16d3ede` pública rodou lá com 6 GB no núcleo:
+
+| Ensaio | Resultado |
+|---|---|
+| Implantação, funções e isolamento | 20/20, 79/79 e 13/13 |
+| 150 MB, todas as operações | 89 etapas certas, nenhuma falha, 906 s, sem reinício |
+| PDF de 3.000 páginas, 575 MB | Lista em 1,7 s; páginas em até 2,5 s; comprimir 260 s; OCR 2.821 s, com as 3.000 páginas certas |
+| 600 MB, todas as operações | **80 etapas certas e 9 falhas**, 3.195 s; o núcleo reiniciou uma vez |
+
+Quatro das certas são recusas antes de começar, como previsto: pôster, sobrepor, PDF para HTML e para XML. Mais demoradas com 600 MB: efeito de digitalização 505 s, separar fotos 355, reparar 175, dividir por tamanho 161.
+
+As falhas, cada uma corrigida com teste visto falhar antes (ADR 85):
+
+| O que aconteceu | Causa | Correção |
+|---|---|---|
+| Seis operações do PdfCraft falharam em 5 s | O programa não abre arquivo acima de 512 MiB | Teto em 2048 MiB na compilação; a plataforma conhece o número e recusa antes |
+| "Verificar tarjas" terminou "concluída", mas **inconclusiva**: o ensaio contou como certa | O mesmo teto | A mesma; o `verificar_arquivo_grande.py` agora acusa verificação sem resposta. O resultado de 600 MB dela na seção 3.24 também não vale |
+| Office com 598 MB: "pode estar danificado" | O núcleo recusa pacote que passe de 500 MB expandido, ou de 100 MB numa parte | O limite soma o tamanho do arquivo; se ainda assim passar, a mensagem diz que é o tamanho |
+| O sistema matou o núcleo, com dois trabalhos grandes pedidos juntos | Com 6 GB não cabia: 3.072 MB do Java, 1.181 fora do teto dele e 1.871 no `/tmp` | A conta de memória cresce com o arquivo, e o recomendado passa a **8 GB** |
+| O trabalho seguinte falhou com "núcleo indisponível" | As duas tentativas se gastaram em segundos, enquanto ele subia | O trabalho espera o núcleo voltar, sem gastar tentativa |
+| O relatório dizia "mortes por memória: 0" | O contador do sistema zera quando o contêiner reinicia | Depois de um reinício, o relatório diz que não se sabe |
+
+- **Não está provado** por que o núcleo ocupou 1.181 MB fora do teto do Java. Aqui, no Windows, uma operação sozinha gasta de 250 a 330 MB, e dividir 100 MB quase não usou memória nativa. No servidor, o mínimo subiu de cerca de 500 MB no início para 1.500 perto do fim. A suspeita é memória que a biblioteca C do Linux guarda; o Java passa a devolvê-la a cada 15 s, e o próximo ensaio mostra se adianta.
+- **Com 3 GB, o padrão,** o núcleo passa a receber até 245 MB de uma vez, e não 300. Com o limite de 100 MB por arquivo, isso só aparece em pedidos com vários arquivos.
+- **Conferido aqui com os programas recompilados:** o PdfCraft ajustado lê um arquivo de 530 MB pelos três caminhos que a plataforma usa, e o original recusa nos três; um documento do Office com uma parte de 102 MB vira PDF no núcleo; e os dois pacotes pequenos que crescem para 110 e 540 MB continuam recusados.
+- **Suíte completa:** **2.059 passed, 1 failed, 18 skipped, 1 xfailed**, em 2026-12-23 09:37–09:50 UTC, com o núcleo local (`pytest-20261223T093736Z-*`). O que falhou mede tempo na tela de entrada, que não mudou: deu 0,343 s para um mínimo de 0,35, com a máquina cheia, e o arquivo dele passou inteiro em três repetições.
+- **Falta** (seção 4, item 20): repetir o ensaio inteiro no servidor com 8 GB no núcleo. As imagens do Docker não foram recompiladas aqui. DOC-10 continua **parcial**.
 
 ### 3.27 Raízes verdadeiras do ITI, respostas OCSP e "Remover informação oculta" (2026-12-23)
 
@@ -675,7 +706,7 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 
 18. **Concluída em 2026-12-21: assinar com o token físico** (só o titular, no terminal dele). Para repetir: `.venv/Scripts/python scripts/testar_token_real.py`. Pede o PIN sem mostrá-lo, tenta uma vez e assina um PDF sintético; recusa se o contador do PIN estiver baixo. É uma assinatura de verdade com o certificado do token. O relatório, sem dados pessoais, fica em `build/token-real/`.
 19. **Token A3 num servidor Linux** (com ela, SIG-06 passa a validado): numa instância de homologação, seguir [`instalacao.md`](instalacao.md), seção 4.3.6, até o `--diagnostico` sem falhas; assinar um PDF sintético por uma conta autorizada; tirar e recolocar o token; reiniciar o servidor.
-20. **PDFs de até 600 MB num servidor com a memória recomendada**: o ensaio passou, com as páginas e o OCR de um PDF de 3.000 páginas (seção 3.24). O salto para uma página distante também passou. Faltam ali as demais operações com 600 MB (seção 3.26); com elas, DOC-10 passa a validado. Para repetir, numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e o espaço livre no volume `dados` que a seção indica (com `--operacoes tudo`, cerca de 60 vezes o arquivo):
+20. **PDFs de até 600 MB num servidor com a memória recomendada**: o ensaio passou, com as páginas e o OCR de um PDF de 3.000 páginas (seção 3.24). O salto para uma página distante também passou. O ensaio com todas as operações achou 10 falhas, já corrigidas (seção 3.28); falta repeti-lo com 8 GB no núcleo e, passando, DOC-10 fica validado. Para repetir, numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e o espaço livre no volume `dados` que a seção indica (com `--operacoes tudo`, cerca de 60 vezes o arquivo):
     ```sh
     .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --operacoes tudo --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
         --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt

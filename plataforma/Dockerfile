@@ -16,6 +16,8 @@ RUN set -eux; apt-get update; \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY upstream/pdfcraft/ ./
+COPY plataforma/ajustar-pdfcraft.sh /usr/local/bin/
+RUN sh /usr/local/bin/ajustar-pdfcraft.sh /src
 # Sem recursos padrão: o servidor MCP do PdfCraft NÃO é compilado (a plataforma expõe o seu próprio MCP).
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=autospdf-cargo-registry \
     --mount=type=cache,target=/src/target,id=autospdf-pdfcraft-target \

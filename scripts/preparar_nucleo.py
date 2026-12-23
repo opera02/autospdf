@@ -36,6 +36,11 @@ RESTRITOS = [
 DESNECESSARIOS = [".git", ".github", ".claude", ".devcontainer", "frontend", "docker/engine", "docs", "testing",
                   "scripts/download-security-jar.sh"]
 TEXTO_RESTRITO = "Stirling PDF User License"
+# O limite de expansão dos documentos do Office vale para o que cresce além do tamanho do arquivo. O mesmo ajuste está em nucleo/Dockerfile (ADR 85).
+LIMITE_OFFICE = ("app/common/src/main/java/stirling/software/common/util/OfficeDocumentSanitizer.java",
+                 "new ZipBombGuard.Budget()",
+                 "new ZipBombGuard.Budget(ZipBombGuard.MAX_ENTRY_BYTES + documentBytes.length, "
+                 "ZipBombGuard.MAX_TOTAL_BYTES + documentBytes.length, ZipBombGuard.MAX_ENTRIES)")
 
 
 def ignorar(origem: Path):
@@ -73,6 +78,14 @@ def desligar_proprietary(destino: Path) -> None:
             raise SystemExit(f"ERRO: {rel} ainda depende de :proprietary")
 
 
+def ajustar_limite_do_office(destino: Path) -> None:
+    rel, antes, depois = LIMITE_OFFICE
+    texto = (destino / rel).read_text(encoding="utf-8")
+    if texto.count(antes) != 1:
+        raise SystemExit(f"ERRO: o limite de expansão mudou de lugar em {rel}")
+    (destino / rel).write_text(texto.replace(antes, depois), encoding="utf-8")
+
+
 def conferir_procedencia(destino: Path) -> list[str]:
     linhas = []
     for f in sorted(p for p in destino.rglob("*") if p.is_file()):
@@ -97,6 +110,7 @@ def main() -> int:
         if (destino / rel).exists():
             raise SystemExit(f"ERRO: {rel} não deveria existir no destino")
     desligar_proprietary(destino)
+    ajustar_limite_do_office(destino)
     manifesto = conferir_procedencia(destino)
     (destino / "AUTOSPDF-PROCEDENCIA.txt").write_text(
         f"origem=https://github.com/Stirling-Tools/Stirling-PDF\nrevisao={revisao}\narquivos={len(manifesto)}\n"

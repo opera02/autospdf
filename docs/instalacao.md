@@ -108,14 +108,14 @@ A maior parte das operações precisa do PDF inteiro na memória. Antes de aumen
 
 ```sh
 AUTOSPDF_MAX_ARQUIVO_MB=600
-AUTOSPDF_MEMORIA_NUCLEO=6g          # com menos, o limite do núcleo cai: 5g dá cerca de 500 MB, e 3g, 300 MB
-AUTOSPDF_TMP_NUCLEO=3g              # é memória e conta nos 6g do núcleo
+AUTOSPDF_MEMORIA_NUCLEO=8g          # com menos, o limite do núcleo cai: 6g dá cerca de 510 MB, 4g, 330 MB, e 3g, 245 MB
+AUTOSPDF_TMP_NUCLEO=3g              # é memória e conta nos 8g do núcleo
 AUTOSPDF_MEMORIA_TRABALHADOR=4g
 AUTOSPDF_MEMORIA_VERIFICADOR=4g     # com 3g, as que gravam pelo PdfCraft param em cerca de 490 MB
 AUTOSPDF_TMP_VERIFICADOR=2g         # é memória e conta nos 4g do verificador
 ```
 
-Com o resto nos padrões, os limites somam cerca de 16,5 GB. São tetos: a memória só é usada durante o trabalho. No disco, deixe livre no volume `dados` pelo menos três vezes o maior arquivo, além do que já está guardado: as partes e o arquivo montado existem ao mesmo tempo.
+Com o resto nos padrões, os limites somam cerca de 18,5 GB. São tetos: a memória só é usada durante o trabalho. No disco, deixe livre no volume `dados` pelo menos três vezes o maior arquivo, além do que já está guardado: as partes e o arquivo montado existem ao mesmo tempo.
 
 | Com esses valores | Até |
 |---|---|
@@ -126,8 +126,8 @@ Com o resto nos padrões, os limites somam cerca de 16,5 GB. São tetos: a memó
 | Todas as operações, menos as das linhas abaixo; quando há mais de um arquivo, a soma deles | 600 MB |
 | Editar parágrafos, trocar texto, anotar, desenhar e revisar o OCR | 600 MB, com até `AUTOSPDF_MAX_UPLOAD_MB` nas páginas do pedido: só elas vão ao PdfCraft |
 | Pôster | 540 MB |
-| Sobrepor | 520 MB |
-| PDF para HTML e para XML | 470 MB |
+| Sobrepor | 555 MB |
+| PDF para HTML e para XML | 510 MB |
 | Montar um portfólio | 100 MB, qualquer que seja a memória |
 | Baixar, compartilhar ou enviar às nuvens **com a marca d'água obrigatória ligada** | 200 MB, a metade de `AUTOSPDF_MEMORIA_DOCUMENTOS_MB`; sem ela, 600 MB |
 
@@ -137,7 +137,7 @@ Nas operações que transformam páginas em imagem, o que limita é o **resultad
 
 O que passa do limite é recusado antes de começar, e a mensagem diz o tamanho aceito. Com menos memória, a plataforma calcula sozinha um limite menor para cada operação; não é preciso ajustar nada além das variáveis acima. Dois trabalhos grandes que juntos não cabem na memória rodam um depois do outro.
 
-**O que foi medido e o que é projeção.** Com 600 MB, num servidor: enviar, ver as páginas, baixar e nove operações (dividir nas páginas e por tamanho, reordenar, remover e girar páginas, comprimir, OCR, validar assinaturas e verificar tarjas). Nenhum contêiner reiniciou, e o maior pico foi de 2,9 GB no núcleo e 2,8 GB no trabalhador. As outras operações foram medidas uma a uma com 100 MB (o efeito de digitalização, com 50), em contêiner limitado, e as edições por páginas, com 150 e 302 MB: o limite de 600 MB delas é uma projeção com cerca de 15% de folga, até o ensaio com arquivo desse tamanho. Numa instalação de teste, confira com um arquivo do tamanho do seu maior processo antes de liberar o uso. O ambiente Python e o certificado são os da verificação (seção 3):
+**O que foi medido e o que é projeção.** Num servidor, com um PDF de 589 MB e 6 GB no núcleo, passaram enviar, ver as páginas, baixar, a conversão de imagens e 69 operações, cada uma sozinha. No fim, com dois trabalhos grandes pedidos juntos, o sistema matou o núcleo por falta de memória: daí os 8 GB da tabela, que ainda não passaram por um ensaio inteiro. As operações feitas pelo PdfCraft no documento inteiro (tarjas, informação oculta, acessibilidade, cabeçalho e rodapé, Bates em vários, JavaScript do PDF e versões anteriores) e a conversão do Office paravam num teto dos próprios programas, de 512 e 500 MB; o teto subiu, e o limite de 600 MB delas é uma projeção sobre medidas com 100 MB. Vale o mesmo para o que ficou acima de 520 MB em pôster e sobrepor e de 470 em PDF para HTML e XML, e para as edições por páginas, medidas com 150 e 302 MB. Numa instalação de teste, confira com um arquivo do tamanho do seu maior processo antes de liberar o uso. O ambiente Python e o certificado são os da verificação (seção 3):
 
 ```sh
 .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
@@ -259,7 +259,7 @@ Para ver como a máquina se comporta com muitos arquivos de 90 MB e logins ao me
 | Atualizar | Ajuste `upstream.lock` (depois de testar), `./scripts/obter-upstream.sh`, `docker compose up -d --build` |
 | Mais capacidade | Aumente `AUTOSPDF_TRABALHADORES` ou rode `docker compose up -d --scale trabalhador=2` |
 | Limites de uso | `AUTOSPDF_MAX_TRABALHOS_ABERTOS` (trabalhos por pessoa, 300) e `AUTOSPDF_MAX_ENTRADAS_MB` (soma dos arquivos de um trabalho, 300). Ao aumentar o segundo, aumente também a memória do trabalhador e do núcleo (seção “Arquivos acima de 100 MB”). `AUTOSPDF_MEMORIA_DOCUMENTOS_MB` (400) é quanto de documento a plataforma mantém na memória ao mesmo tempo: ao aumentar esse valor ou `AUTOSPDF_MAX_UPLOAD_MB`, aumente também `AUTOSPDF_MEMORIA_PLATAFORMA`. `AUTOSPDF_DISCO_TEMPORARIO_MB` (4096) limita os envios em andamento e as cópias temporárias, que ficam cifrados no volume `dados`. Sem lugar, o pedido espera alguns segundos e depois responde "O servidor está ocupado com outros arquivos". Os demais estão em [`arquitetura.md`](arquitetura.md), seção 5 |
-| Memória do núcleo | O `/tmp` do núcleo é memória e conta em `AUTOSPDF_MEMORIA_NUCLEO` (3g). Deixe `AUTOSPDF_TMP_NUCLEO` pelo menos 1,5 GB abaixo dele. **Instalação feita até 2026-12-22:** o `.env` traz `AUTOSPDF_TMP_NUCLEO=4g`; troque por `1536m`. O OCR de arquivos grandes vai em blocos de 20 páginas e não cresce com o arquivo (ADR 77) |
+| Memória do núcleo | O `/tmp` do núcleo é memória e conta em `AUTOSPDF_MEMORIA_NUCLEO` (3g). Deixe `AUTOSPDF_TMP_NUCLEO` pelo menos 1,5 GB abaixo dele. Com 3 GB, ele recebe até cerca de 245 MB de uma vez, contando todos os arquivos do pedido. **Instalação feita até 2026-12-22:** o `.env` traz `AUTOSPDF_TMP_NUCLEO=4g`; troque por `1536m`. O OCR de arquivos grandes vai em blocos de 20 páginas e não cresce com o arquivo (ADR 77) |
 | Página digitalizada que volta do OCR sem texto | O resultado do OCR diz quais são. **Instalação feita até 2026-12-22:** a borda escura do scanner escondia o texto, sem aviso (ADR 78). A correção está nas duas imagens, com a mesma etiqueta: compile de novo com `docker compose build nucleo plataforma` e suba com `docker compose up -d`. Para conferir: `docker compose exec nucleo cat /usr/local/bin/ocrmypdf-autospdf` mostra `sauvola`. **OCR feito antes disso pode ter perdido texto, e o arquivo não se corrige sozinho.** Refaça a partir do original, sem OCR: em Detalhes → Versões, baixe a versão anterior ao OCR, use "Enviar nova versão" com ela e rode o OCR no modo padrão. Rodar de novo no arquivo já lido só recupera as páginas que ficaram vazias, porque as que já têm algum texto são puladas. Sem o original, use "Refazer tudo (rasteriza)", que transforma todas as páginas em imagem |
 | Comandos agendados (cron) | Entre na pasta do projeto antes: `cd /srv/autospdf && docker compose …`. Os caminhos de `COMPOSE_FILE` no `.env` são relativos à pasta de onde o comando roda, e só `--project-directory` não basta |
 | "Pool overlaps" ao subir | A sub-rede que você fixou já é usada por outra rede do Docker, que por padrão ocupa de 172.17 a 172.31. Escolha uma faixa fora dela |
@@ -849,8 +849,8 @@ Para trabalhar no código sem Docker (Windows ou Linux), com Python 3.12, JDK 25
 ```sh
 python -m venv .venv && .venv/Scripts/pip install -e "plataforma[teste]" -c plataforma/restricoes.txt   # no Linux: .venv/bin/pip
 ./scripts/nucleo-local.sh compilar && ./scripts/nucleo-local.sh executar            # núcleo em 127.0.0.1:8180
-(cd upstream/pdfcraft && cargo build --release --locked -p pdfcraft-cli --no-default-features \
-   --target-dir ../../build/pdfcraft-target)
+mkdir -p build && cp -r upstream/pdfcraft build/pdfcraft-src && sh plataforma/ajustar-pdfcraft.sh build/pdfcraft-src
+(cd build/pdfcraft-src && cargo build --release --locked -p pdfcraft-cli --no-default-features --target-dir ../pdfcraft-target)
 .venv/Scripts/python scripts/dev_local.py --novo       # plataforma em http://127.0.0.1:8000 (PostgreSQL embutido)
 #   --nuvem-simulada liga o Google Drive e o Microsoft com os simuladores dos testes (página de consentimento local)
 #   --ia-simulada [local|externo] liga o assistente de IA com os modelos simulados dos testes (nada sai para a rede)

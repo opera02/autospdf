@@ -27,6 +27,11 @@ RUN set -eux; \
     sed -i "s/^\(\s*\)bootJar.dependsOn ':proprietary:jar'/\1\/\/ removido pelo AutosPDF/" app/core/build.gradle; \
     ! grep -nE "^\s*include\b.*'proprietary'|project\(':proprietary'" settings.gradle; \
     ! grep -nE "^\s*implementation project\(':proprietary'\)" build.gradle app/core/build.gradle
+# Documento do Office grande: o limite de expansão passa a valer para o que cresce além do tamanho do arquivo, como em office.py. Um só de fotos,
+# com 598 MB, era recusado pelo total de 500 MB, e um com vídeo de 110 MB, pelo de 100 MB por parte (ADR 85).
+RUN set -eux; f=app/common/src/main/java/stirling/software/common/util/OfficeDocumentSanitizer.java; \
+    sed -i 's/new ZipBombGuard.Budget()/new ZipBombGuard.Budget(ZipBombGuard.MAX_ENTRY_BYTES + documentBytes.length, ZipBombGuard.MAX_TOTAL_BYTES + documentBytes.length, ZipBombGuard.MAX_ENTRIES)/' "$f"; \
+    grep -q 'MAX_TOTAL_BYTES + documentBytes.length' "$f"
 # Prova de procedência: nenhum arquivo restante pode carregar a licença restrita.
 RUN set -eu; \
     if grep -rIl --exclude-dir=node_modules "Stirling PDF User License" . ; then \
@@ -113,7 +118,7 @@ ENV STIRLING_TEMPFILES_DIRECTORY=/tmp/stirling-pdf TMPDIR=/tmp/stirling-pdf \
     SYSTEM_SHOWUPDATE=false SYSTEM_SHOWUPDATEONLYADMIN=true \
     UI_APPNAME="AutosPDF" \
     SYSTEM_CUSTOMPATHS_OPERATIONS_OCRMYPDF=/usr/local/bin/ocrmypdf-autospdf \
-    JAVA_TOOL_OPTIONS="-XX:+UseG1GC -XX:MaxRAMPercentage=50 -XX:G1PeriodicGCInterval=15000 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true -Dspring.threads.virtual.enabled=true"
+    JAVA_TOOL_OPTIONS="-XX:+UseG1GC -XX:MaxRAMPercentage=50 -XX:G1PeriodicGCInterval=15000 -XX:TrimNativeHeapInterval=15000 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true -Dspring.threads.virtual.enabled=true"
 USER 1000:1000
 EXPOSE 8080
 HEALTHCHECK --interval=20s --timeout=10s --start-period=180s --retries=10 \

@@ -26,6 +26,11 @@ O código próprio do AutosPDF (`plataforma/`, `scripts/`, `nucleo/`, `implantac
 - o build remove esses diretórios e falha se sobrar qualquer arquivo com o texto dessa licença;
 - `test_procedencia.py` confere a fonte preparada e o JAR.
 
+**Mudanças feitas na fonte antes de compilar** (ADR 85), sem tocar nos avisos nem nas licenças:
+
+- PdfCraft: o teto de tamanho do arquivo passa de 512 para 2048 MiB, em três arquivos (`plataforma/ajustar-pdfcraft.sh`);
+- Stirling-PDF: o limite de expansão dos documentos do Office passa a somar o tamanho do arquivo, numa linha (`nucleo/Dockerfile` e `scripts/preparar_nucleo.py`), e o módulo `:proprietary` sai dos arquivos de compilação.
+
 ## Pontos de atenção
 
 Fato observado nos metadados; a interpretação jurídica fica com o escritório.

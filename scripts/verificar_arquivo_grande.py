@@ -41,7 +41,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
 sys.path.insert(0, str(RAIZ / "plataforma"))
 from autospdf import sinteticos  # noqa: E402
-from verificar_carga import docker, estado_dos_conteineres  # noqa: E402
+from verificar_carga import conferir_conteineres, docker, estado_dos_conteineres  # noqa: E402
 from verificar_implantacao import Sessao, etapa, etapas  # noqa: E402
 
 MB = 1024 * 1024
@@ -249,6 +249,11 @@ def esperar(s: Sessao, trabalhos: dict[str, str], limite_s: float) -> dict[str, 
     return {op: fim.get(op, {"estado": "não terminou no prazo", "resultado": {}}) for op in trabalhos}
 
 
+def sem_verificar(resultado: dict) -> list[str]:
+    """O motivo de cada verificação de tarjas que não chegou a uma resposta: a operação termina “concluída” mesmo assim."""
+    return [v.get("codigo") or "sem motivo" for v in (resultado, *resultado.get("verificacoes", [])) if v.get("estado") == "inconclusiva"]
+
+
 def conferir_ocr(s: Sessao, resultado: dict, paginas: int) -> dict:
     """Uma página de cada bloco, pelo texto."""
     v, certas, olhadas = resultado["saidas"][0]["versao_id"], 0, range(1, paginas + 1, 19)
@@ -325,6 +330,8 @@ def main() -> None:
             resultado, extra = t.pop("resultado"), {}
             if op == "ocr" and t["estado"] == "concluido":
                 extra = conferir_ocr(ana, resultado, paginas)
+            if inconclusivas := sem_verificar(resultado):
+                extra = {"ok": False, "tarjas_sem_verificar": inconclusivas}
             if resultado.get("saidas"):
                 feitas[op] = resultado["saidas"][0]["versao_id"]
             nada = (t.get("erro") or {}).get("codigo") in NADA_A_FAZER
@@ -334,9 +341,8 @@ def main() -> None:
             fim = esperar(ana, juntas, 2 * a.prazo_min * 60)
             etapa("dois trabalhos grandes pedidos juntos terminam, sem recomeçar", all(t["estado"] == "concluido" and t.get("tentativas") in (None, 1)
                   for t in fim.values()), **{op: {k: v for k, v in t.items() if k != "resultado"} for op, t in fim.items()})
-        depois = estado_dos_conteineres(SERVICOS)
-        etapa("nenhum contêiner reiniciou ou perdeu processo por falta de memória", depois == antes and not any(d["mortes_por_memoria"] for d in depois.values()),
-              **depois)
+        certo, estado = conferir_conteineres(antes, estado_dos_conteineres(SERVICOS))
+        etapa("nenhum contêiner reiniciou ou perdeu processo por falta de memória", certo, **estado)
         picos = {s: round(int(docker("compose", "exec", "-T", s, "cat", "/sys/fs/cgroup/memory.peak") or 0) / MB) for s in SERVICOS}
         etapa("pico de memória de cada contêiner desde a partida, em MB (o cache de disco conta e enche até o limite)", all(picos.values()), **picos)
         for d in ana.c.get("/api/v1/arquivos", params={"limite": 200}).json().get("arquivos", []):

@@ -61,7 +61,7 @@ class AssinaturaRequerConfirmacao(ErroTrabalho):
 
 SEGUNDOS_POR_PAGINA_OCR = 4
 TETO_OCR_S = 4 * 3600
-PAUSA_OCUPADO_S = 15   # antes de tentar de novo no verificador, que atende um pedido por vez
+PAUSA_OCUPADO_S = 15   # antes de tentar de novo no verificador, que atende um pedido por vez, ou no núcleo, que leva quase um minuto para subir
 
 
 LUGARES = 1024 * memoria.MB   # a memória toda, na unidade do orçamento: cada trabalho reserva a parte que ocupa (capacidade.py)
@@ -1631,11 +1631,13 @@ class Executor:
         with self.banco.conexao() as c:
             if not self._travar(c, t):
                 return
-            if codigo == "verificador_ocupado" and op is not None and c.execute(
+            # A tentativa que caiu no meio pode ter demorado o prazo dela, e a espera conta desde o primeiro começo.
+            antes = (t["tentativas"] - 1) * (TETO_OCR_S if t["operacao"] == "ocr" else prazo_total(self._op or op))
+            if codigo in ("verificador_ocupado", "nucleo_indisponivel") and op is not None and c.execute(
                     """UPDATE trabalhos SET estado = 'pendente', executor = NULL, lease_ate = NULL, tentativas = tentativas - 1,
                               esperar_ate = now() + make_interval(secs => %s), erro_codigo = %s, erro_mensagem = %s
                         WHERE id = %s AND iniciado_em > now() - make_interval(secs => %s) RETURNING id""",
-                    (PAUSA_OCUPADO_S, codigo, mensagem, t["id"], prazo_total(op))).fetchone():
+                    (PAUSA_OCUPADO_S, codigo, mensagem, t["id"], antes + prazo_total(op))).fetchone():
                 self._resultado = "repetir"   # espera a vez, até o prazo total contado do primeiro começo
                 return
             if retentavel and t["tentativas"] < t["max_tentativas"]:

@@ -4,6 +4,7 @@
 !plataforma/pyproject.toml
 !plataforma/restricoes.txt
 !plataforma/autospdf
+!plataforma/ajustar-pdfcraft.sh
 !upstream/pdfcraft
 upstream/pdfcraft/.git
 upstream/pdfcraft/target

@@ -429,6 +429,7 @@ def test_o_java_do_nucleo_deixa_espaco_e_devolve_a_memoria():
         opcoes = re.search(r'JAVA_TOOL_OPTIONS[:=] ?"([^"]+)"', (RAIZ / arquivo).read_text("utf-8")).group(1)
         assert int(re.search(r"MaxRAMPercentage=(\d+)", opcoes).group(1)) <= 50, arquivo
         assert "-XX:+UseG1GC" in opcoes and re.search(r"G1PeriodicGCInterval=[1-9]\d+", opcoes), arquivo
+        assert re.search(r"-XX:TrimNativeHeapInterval=[1-9]\d+", opcoes), arquivo   # a memória das bibliotecas, que o teto do Java não conta
 
 
 def test_as_duas_imagens_leem_a_pagina_com_borda_escura_de_scanner():

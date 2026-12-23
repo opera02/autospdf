@@ -273,7 +273,7 @@ services:
     image: ${AUTOSPDF_IMAGEM_NUCLEO:-autospdf/nucleo-stirling:3.6.2-504c5dc}
     read_only: true
     environment:
-      JAVA_TOOL_OPTIONS: "-XX:+UseG1GC -XX:MaxRAMPercentage=50 -XX:G1PeriodicGCInterval=15000 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true -Dspring.threads.virtual.enabled=true"
+      JAVA_TOOL_OPTIONS: "-XX:+UseG1GC -XX:MaxRAMPercentage=50 -XX:G1PeriodicGCInterval=15000 -XX:TrimNativeHeapInterval=15000 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true -Dspring.threads.virtual.enabled=true"
       # Sem isto o núcleo escreve no log os nomes dos anexos, dos documentos do portfólio e dos campos de formulário.
       # E sem vinculação à nuvem do fornecedor: o AutosPDF não usa conta, licença nem créditos da Stirling (USO-01).
       SPRING_APPLICATION_JSON: '{"logging":{"level":{"stirling.software.SPDF.service.AttachmentService":"ERROR","stirling.software.SPDF.service.PortfolioService":"ERROR","stirling.software.common.util.FormUtils":"ERROR"}},"stirling":{"billing":{"account-link":{"enabled":false}}},"security":{"timestamp":{"customTsaUrls":["${AUTOSPDF_TSA_URL:-}"]}}}'

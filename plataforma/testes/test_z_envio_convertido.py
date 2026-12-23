@@ -174,12 +174,23 @@ def test_documento_que_o_nucleo_nao_le_explica_o_que_fazer(ana, e, nucleo):  # n
     assert (r["estado"], r["erro"]["codigo"]) == ("falhou", "conversao_falhou") and "salve de novo" in r["erro"]["mensagem"]
 
 
+def test_documento_grande_demais_para_o_nucleo_nao_e_chamado_de_danificado(ana, e, nucleo):  # noqa: F811
+    nucleo.erros = [ErroNucleo("falha_nucleo", "O núcleo não concluiu.", 500, "ZipBombException: Archive decompresses to more than the maximum allowed 524288000 bytes")]
+    envio = _mandar_tudo(ana, _docx(), nome="Grande.docx", tipo="office")
+    _pedir(ana, envio)
+    _rodar(e)
+    r = _ver(ana, envio)
+    assert (r["estado"], r["erro"]["codigo"]) == ("falhou", "documento_grande") and "danificado" not in r["erro"]["mensagem"]
+
+
 def test_nucleo_fora_do_ar_repete_sem_a_pessoa_mandar_de_novo(ana, e, nucleo):  # noqa: F811
     nucleo.erros = [ErroNucleo("nucleo_indisponivel", "Indisponível.")]
     envio = _mandar_tudo(ana, _docx(), nome="a.docx", tipo="office")
     _pedir(ana, envio)
     ex = e.executor()
     assert ex.executar_um() and _ver(ana, envio)["estado"] == "montando"
+    with e.banco.conexao() as c:   # a pausa enquanto o núcleo sobe
+        c.execute("UPDATE trabalhos SET esperar_ate = now() - interval '1 second' WHERE estado = 'pendente'")
     assert ex.executar_um() and _ver(ana, envio)["estado"] == "concluido" and len(nucleo.pedidos) == 2
 
 
@@ -252,7 +263,7 @@ def test_formato_que_a_plataforma_nao_converte_e_recusado_ao_abrir(ana):  # noqa
 
 
 def test_conversoes_entram_na_conta_de_memoria(config):
-    recomendado = dataclasses.replace(config, max_arquivo_mb=600, memoria_nucleo_mb=6144, tmp_nucleo_mb=3072, memoria_trabalhador_mb=4096)
+    recomendado = dataclasses.replace(config, max_arquivo_mb=600, memoria_nucleo_mb=8192, tmp_nucleo_mb=3072, memoria_trabalhador_mb=4096)
     for op in ("converter_office", "converter_imagens"):
         assert op in capacidade.GRANDES and capacidade.maximo_mb(recomendado, op) >= 600
 

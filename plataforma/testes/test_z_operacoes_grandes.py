@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import gc
 import io
+import re
 import sys
 import tracemalloc
 import uuid
@@ -13,6 +14,7 @@ import pytest
 from pypdf import PdfReader
 
 from autospdf import blocos, capacidade, catalogo, ia, pdf_util, sinteticos, trabalhos
+from autospdf.adaptadores import pdfcraft
 from conftest import RAIZ
 from test_z_memoria import _digitalizado
 
@@ -157,13 +159,13 @@ MEDIDAS = {
 
 def _recomendado(config, **extra):
     """Os valores de docs/instalacao.md para PDFs de até 600 MB."""
-    base = dict(max_upload_mb=95, max_arquivo_mb=600, max_entradas_mb=300, memoria_nucleo_mb=6144, tmp_nucleo_mb=3072, memoria_trabalhador_mb=4096,
+    base = dict(max_upload_mb=95, max_arquivo_mb=600, max_entradas_mb=300, memoria_nucleo_mb=8192, tmp_nucleo_mb=3072, memoria_trabalhador_mb=4096,
                 memoria_verificador_mb=4096, tmp_verificador_mb=2048, pdfcraft_modo="servico")
     return dataclasses.replace(config, **{**base, **extra})
 
 
 # O que não chega a 600 MB com a memória recomendada, e quanto aceita.
-MENORES = {"poster": 540, "sobrepor": 520, "pdf_para_html": 465, "pdf_para_xml": 465}
+MENORES = {"poster": 540, "sobrepor": 550, "pdf_para_html": 510, "pdf_para_xml": 510}
 PORTFOLIO = {"criar_portfolio", "achatar_portfolio"}   # têm um máximo próprio, por arquivo
 
 
@@ -229,6 +231,61 @@ def test_o_pdf_do_verificador_tem_metadados_para_remover():
     paginas = roteiro.escrever_pdf(arquivo := io.BytesIO(), [ponto], 300_000, 32)
     leitor = PdfReader(arquivo, strict=True)
     assert len(leitor.pages) == paginas > 1 and leitor.metadata.author
+
+
+def test_a_conta_do_nucleo_cobre_o_que_o_ensaio_de_600_mb_usou(config):
+    """O sistema matou o núcleo de 6 GB com 589 MB: 1.181 MB do programa fora do teto do Java, e o /tmp ainda ia crescer até 4 vezes o arquivo."""
+    medido, fora_do_java = 589, 1181
+    for memoria in (6144, 8192):
+        aceita = capacidade.maximo_mb(_recomendado(config, memoria_nucleo_mb=memoria), "dividir")
+        cabe = memoria / 2 + fora_do_java + 4 * medido <= memoria
+        assert (aceita >= medido) == cabe, (memoria, aceita)
+
+
+def test_o_pdfcraft_tem_um_teto_proprio(config):
+    """Acima dele o programa nem abre o arquivo, por mais memória que haja."""
+    c = _recomendado(config, max_arquivo_mb=9000, memoria_trabalhador_mb=99_000, memoria_verificador_mb=99_000, tmp_verificador_mb=99_000)
+    for op in ("informacao_oculta", "remover_informacao_oculta", "recuperar_revisao", "bates_varios", "executar_javascript", "verificar_tarjas"):
+        assert capacidade.maximo_mb(c, op) == pdfcraft.MAX_ARQUIVO_MB, op
+
+
+def test_a_imagem_compila_o_pdfcraft_com_o_teto_da_plataforma():
+    """O original recusa acima de 512 MiB. O ajuste é o mesmo na imagem e na compilação sem Docker."""
+    ajuste = (RAIZ / "plataforma" / "ajustar-pdfcraft.sh").read_text("utf-8")
+    assert f"= {pdfcraft.MAX_ARQUIVO_MB} * 1024 * 1024;" in ajuste
+    for arquivo in ("apps/pdfcraft-cli/src/commands.rs", "crates/automation/src/paths.rs", "crates/automation/src/bates.rs"):
+        assert arquivo in ajuste and "= 512 * 1024 * 1024;" in (RAIZ / "upstream" / "pdfcraft" / arquivo).read_text("utf-8"), arquivo
+    assert "!plataforma/ajustar-pdfcraft.sh" in (RAIZ / "plataforma" / "Dockerfile.dockerignore").read_text("utf-8")
+    assert re.search(r"ajustar-pdfcraft\.sh.*cargo build", (RAIZ / "plataforma" / "Dockerfile").read_text("utf-8"), re.S)
+    assert "ajustar-pdfcraft.sh" in (RAIZ / "docs" / "instalacao.md").read_text("utf-8")
+
+
+@pytest.mark.parametrize("texto", ["e.pdf: the file is larger than 2048 MiB", "e.pdf: input exceeds 2048 MiB", "combined Bates input exceeds the 2048 MiB safety limit"])
+def test_o_teto_do_pdfcraft_tem_mensagem_propria(texto):
+    f = pdfcraft._falha_do_roteiro(texto)
+    assert f.codigo == "arquivo_grande" and "grande" in f.mensagem and "MiB" not in f.mensagem
+
+
+def test_o_verificador_acusa_tarja_que_ninguem_verificou():
+    """Com 589 MB o PdfCraft não abria o arquivo: a operação terminava “concluída”, com o resultado “inconclusiva”, e o ensaio contava como certa."""
+    sys.path.insert(0, str(RAIZ / "scripts"))
+    import verificar_arquivo_grande as roteiro
+
+    assert roteiro.sem_verificar({"versao_id": "v", "estado": "inconclusiva", "codigo": "falha_tecnica"}) == ["falha_tecnica"]
+    assert roteiro.sem_verificar({"saidas": [], "verificacoes": [{"estado": "sem_indicios"}, {"estado": "inconclusiva", "codigo": "arquivo_grande"}]}) == ["arquivo_grande"]
+    assert roteiro.sem_verificar({"estado": "indicios"}) == [] == roteiro.sem_verificar({})
+
+
+def test_o_verificador_nao_diz_zero_mortes_quando_o_conteiner_reiniciou():
+    """O contador do kernel é do contêiner: reiniciar zera, e o ensaio que derrubou o núcleo mostrou “mortes por memória: 0”."""
+    sys.path.insert(0, str(RAIZ / "scripts"))
+    import verificar_carga as carga
+
+    antes = {"nucleo": {"partida": "a", "reinicios": 0, "mortes_por_memoria": 0}, "plataforma": {"partida": "a", "reinicios": 0, "mortes_por_memoria": 0}}
+    assert carga.conferir_conteineres(antes, antes) == (True, antes)
+    certo, estado = carga.conferir_conteineres(antes, {**antes, "nucleo": {"partida": "b", "reinicios": 1, "mortes_por_memoria": 0}})
+    assert not certo and estado["plataforma"] == antes["plataforma"] and "reiniciou" in estado["nucleo"]["mortes_por_memoria"]
+    assert not carga.conferir_conteineres(antes, {**antes, "nucleo": {**antes["nucleo"], "mortes_por_memoria": 2}})[0]
 
 
 def test_dividir_por_capitulos_pede_mais_do_nucleo(config):

@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import os
 import struct
+import sys
 import tracemalloc
 import zipfile
 from pathlib import Path
@@ -13,7 +15,7 @@ from pathlib import Path
 import pytest
 from pypdf import PdfReader
 
-from autospdf import office, ole2, riscos, sinteticos
+from autospdf import conversoes, office, ole2, riscos, sinteticos
 
 RAIZ = Path(__file__).resolve().parents[2]
 DADOS = Path(__file__).parent / "dados"
@@ -217,6 +219,27 @@ def test_a_imagem_do_nucleo_nao_tem_programa_que_execute_macro():
     instrucoes = "\n".join(x for x in linhas if not x.lstrip().startswith("#")).lower()
     assert "apt-get install" in instrucoes
     assert not [x for x in ("libreoffice", "soffice", "unoconv", "unoserver", "openoffice") if x in instrucoes]
+
+
+def test_o_limite_de_expansao_do_nucleo_acompanha_o_arquivo():
+    """A imagem e a compilação sem Docker fazem o mesmo ajuste, na única linha em que o núcleo cria esse limite."""
+    sys.path.insert(0, str(RAIZ / "scripts"))
+    import preparar_nucleo
+
+    arquivo, antes, depois = preparar_nucleo.LIMITE_OFFICE
+    fonte = (RAIZ / "upstream/stirling-pdf" / arquivo).read_text(encoding="utf-8")
+    imagem = (RAIZ / "nucleo/Dockerfile").read_text(encoding="utf-8")
+    assert fonte.count(antes) == 1 and f"f={arquivo};" in imagem and f"s/{antes}/{depois}/" in imagem
+
+
+def test_documento_com_uma_foto_enorme_e_convertido(estado):
+    """O núcleo recusava qualquer parte acima de 100 MB, e a pessoa lia que o documento podia estar danificado."""
+    dados = io.BytesIO(sinteticos.docx("Laudo com vídeo"))
+    with zipfile.ZipFile(dados, "a", zipfile.ZIP_STORED) as z:
+        z.writestr("word/media/video.mp4", os.urandom(1 << 20) * 102)
+    pdf = conversoes.office_em_pdf(estado.stirling, estado.config, "Laudo.docx", dados.getvalue(), canal="web",
+                                   max_expandido=office.max_expandido(len(dados.getvalue()))).pdf
+    assert "Laudo com vídeo" in PdfReader(io.BytesIO(pdf)).pages[0].extract_text()
 
 
 def test_o_projeto_vba_nao_vai_ao_conversor(contas, estado, monkeypatch):

@@ -112,6 +112,7 @@ class DocumentoNumerado:
     paginas: int
 
 
+MAX_ARQUIVO_MB = 2048  # o programa nem abre um arquivo maior (plataforma/ajustar-pdfcraft.sh)
 MAX_BATES = 50
 MAX_FAIXAS = 300
 MAX_CAMPOS_DETECTADOS = 500
@@ -1115,6 +1116,8 @@ def _falha_do_roteiro(texto: str) -> FalhaExecucao:
         return FalhaExecucao("nada_a_remover", "Este PDF não tem nada das categorias escolhidas. Não há o que remover.")
     if "not a readable PDF" in texto:
         return FalhaExecucao("arquivo_ilegivel", "O documento não pôde ser lido.")
+    if re.search(r"(larger than|exceeds)( the)? \d+ MiB", texto):
+        return FalhaExecucao("arquivo_grande", "O arquivo é grande demais para o PdfCraft. Divida o arquivo e use uma parte.")
     return FalhaExecucao("falha_tecnica", "O PdfCraft não conseguiu concluir a operação neste documento.")
 
 

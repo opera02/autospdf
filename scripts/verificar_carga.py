@@ -52,6 +52,13 @@ def estado_dos_conteineres(servicos: tuple[str, ...] = ("plataforma", "nucleo"))
     return saida
 
 
+def conferir_conteineres(antes: dict, depois: dict) -> tuple[bool, dict]:
+    """Se ninguém caiu, e o estado para o relatório. O contador do kernel recomeça do zero com o contêiner: depois de um reinício, zero não diz nada."""
+    certo = depois == antes and not any(d["mortes_por_memoria"] for d in depois.values())
+    return certo, {s: d if d["partida"] == antes[s]["partida"] else {**d, "mortes_por_memoria": "não se sabe: o contêiner reiniciou e o contador zerou"}
+                   for s, d in depois.items()}
+
+
 def pdf_grande(mb: int) -> bytes:
     """Uma página e um anexo aleatório, que não comprime: o tamanho do arquivo é o tamanho na memória."""
     w = PdfWriter()
@@ -174,9 +181,8 @@ def main() -> None:
         etapa("a plataforma respondeu o tempo todo", not v.falhas, falhas=v.falhas[:10], pior_espera_s=round(v.pior, 1))
         etapa("depois da carga, a pessoa entra normalmente", Sessao(a.url, verify, a.admin_email,
               a.admin_senha_arquivo.read_text(encoding="utf-8").strip()).c.get("/api/v1/eu").status_code == 200)
-        depois = estado_dos_conteineres()
-        etapa("nem a plataforma nem o núcleo caíram ou perderam processo por falta de memória",
-              depois == antes and not any(d["mortes_por_memoria"] for d in depois.values()), **depois)
+        certo, estado = conferir_conteineres(antes, estado_dos_conteineres())
+        etapa("nem a plataforma nem o núcleo caíram ou perderam processo por falta de memória", certo, **estado)
     except Exception as e:  # noqa: BLE001
         etapa("execução sem exceção", False, erro=f"{type(e).__name__}: {e}")
 
