@@ -334,13 +334,35 @@ def test_ocsp_so_quando_o_certificado_indica(mundo):
     assert estados(um(pdf, mundo, fontes=Fontes(ls, {url: mundo.ac2.ocsp(e, revogado_em=AGORA - 3 * DIA)})))["revogacao"] == "reprovado"
     assert estados(um(pdf, mundo, fontes=Fontes(ls, {url: mundo.ac2.ocsp(mundo.ac2.emitir())})))["revogacao"] == "nao_conferido"     # de outro certificado
     assert estados(um(pdf, mundo, fontes=Fontes(ls, {url: mundo.estranha.ocsp(e)})))["revogacao"] == "nao_conferido"               # de quem não emitiu
-    responde = mundo.ac2.emitir("RESPONDE TESTE", tipo=None, cpf=None, uso="ocsp")
+    responde = mundo.ac2.emitir("RESPONDE TESTE", tipo=None, cpf=None, uso="ocsp", ocsp_nocheck=True)
     assert um(pdf, mundo, fontes=Fontes(ls, {url: mundo.ac2.ocsp(e, por=responde)}))["resultado"] == "icp_brasil"
     comum = mundo.ac2.emitir("OUTRA PESSOA", tipo=None, cpf=None)
     assert estados(um(pdf, mundo, fontes=Fontes(ls, {url: mundo.ac2.ocsp(e, por=comum)})))["revogacao"] == "nao_conferido"         # sem o uso de OCSP
     sem = Fontes(ls, {})
     um(sim.assinar(mundo.ac2.emitir()), mundo, fontes=sem)
     assert all(t == "lcr" for t, _ in sem.pedidos)
+
+
+def test_ocsp_de_resposta_antiga_nao_aceita_chave_delegada_vencida(mundo):
+    url = "http://ocsp.icp-teste.com.br/"
+    e = mundo.ac2.emitir(url_ocsp=url)
+    responde = mundo.ac2.emitir("RESPONDE VENCIDO", tipo=None, cpf=None, uso="ocsp", ocsp_nocheck=True, de=-30, ate=-10)
+    antiga = mundo.ac2.ocsp(e, por=responde, produzida_em=AGORA - 20 * DIA)
+    a = um(sim.assinar(e), mundo, fontes=Fontes(mundo.lcrs()[:2], {url: antiga}))
+    assert estados(a)["revogacao"] == "nao_conferido"
+
+
+def test_ocsp_delegado_sem_nocheck_precisa_nao_estar_revogado(mundo):
+    url, url_responde = "http://ocsp.icp-teste.com.br/", "http://lcr.icp-teste.com.br/responde.crl"
+    e = mundo.ac2.emitir(url_ocsp=url)
+    responde = mundo.ac2.emitir("RESPONDE REVOGADO", tipo=None, cpf=None, uso="ocsp", urls=[url_responde])
+    alcance = x509.IssuingDistributionPoint([x509.UniformResourceIdentifier(url_responde)], None, False, False, None, False, False)
+    resposta = mundo.ac2.ocsp(e, por=responde)
+    limpa = mundo.ac2.lcr(extra=alcance)
+    assert um(sim.assinar(e), mundo, [*mundo.lcrs()[:2], limpa], rede={url: resposta})["resultado"] == "icp_brasil"
+    revogada = mundo.ac2.lcr((responde, AGORA - 2 * DIA), extra=alcance)
+    a = um(sim.assinar(e), mundo, [*mundo.lcrs()[:2], revogada], rede={url: resposta})
+    assert estados(a)["revogacao"] == "nao_conferido"
 
 
 def test_busca_a_lcr_na_internet_e_guarda(mundo, assinado):

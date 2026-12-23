@@ -669,7 +669,7 @@ class _Documento:
             self._situacoes[chave] = self._consultar(c, emissor, quando)
         return self._situacoes[chave]
 
-    def _consultar(self, c: x509.Certificate, emissor: x509.Certificate, quando: dt.datetime) -> _Situacao:
+    def _consultar(self, c: x509.Certificate, emissor: x509.Certificate, quando: dt.datetime, *, aceitar_ocsp: bool = True) -> _Situacao:
         motivos: list[str] = []
         servem: list[tuple[x509.CertificateRevocationList, str]] = []
 
@@ -703,6 +703,8 @@ class _Documento:
             revogacoes = [r for li, _ in servem if (r := _revogado_na_lista(li, c)) is not None]
             lista, origem = max(servem, key=lambda x: x[0].last_update_utc)
             return _Situacao(True, min(revogacoes, default=None), f"a LCR {origem} de {nome_de(emissor.subject)}, de {dia(lista.last_update_utc)}")
+        if not aceitar_ocsp:
+            return _Situacao(False, motivo=next(iter(motivos), "nenhuma LCR foi encontrada"))
         return self._por_ocsp(c, emissor, quando, venceu, motivos)
 
     def _buscar(self, url: str, tipo: str) -> bytes:
@@ -771,7 +773,8 @@ class _Documento:
             basica = aocsp.OCSPResponse.load(der).basic_ocsp_response
             chave = ax509.Certificate.load(_der(emissor)).public_key["public_key"].contents[1:]
             quem = next((x for x in (emissor, *itertools.islice(r.certificates, 5)) if _responde(r, x)), None)
-            if quem is None or (quem != emissor and not self._delegado(quem, emissor, r.produced_at_utc)):
+            produzida = r.produced_at_utc
+            if quem is None or produzida > self.agora + FOLGA:
                 return None
             VALIDADOR.validate_signature(basica["signature"].native, basica["tbs_response_data"].dump(), ax509.Certificate.load(_der(quem)).public_key,
                                          basica["signature_algorithm"])
@@ -779,7 +782,12 @@ class _Documento:
                 a = u.hash_algorithm
                 if (u.serial_number, u.issuer_name_hash, u.issuer_key_hash) != (c.serial_number, _resumir(c.issuer.public_bytes(), a), _resumir(chave, a)):
                     continue
-                if u.this_update_utc > self.agora + FOLGA or (u.next_update_utc or u.this_update_utc + dt.timedelta(days=1)) < quando:
+                atualizada = u.this_update_utc
+                vence = u.next_update_utc or atualizada + dt.timedelta(days=1)
+                if (atualizada > self.agora + FOLGA or vence < quando or vence < atualizada or
+                        not atualizada - FOLGA <= produzida <= vence + FOLGA):
+                    continue
+                if quem != emissor and not self._delegado(quem, emissor, atualizada, produzida):
                     continue
                 if u.certificate_status == ocsp.OCSPCertStatus.UNKNOWN:
                     return None
@@ -790,9 +798,16 @@ class _Documento:
             return None
         return None
 
-    def _delegado(self, quem: x509.Certificate, emissor: x509.Certificate, quando: dt.datetime) -> bool:
+    def _delegado(self, quem: x509.Certificate, emissor: x509.Certificate, atualizada: dt.datetime, produzida: dt.datetime) -> bool:
         uso = _extensao(quem, x509.ExtendedKeyUsage)
-        return uso is not None and ExtendedKeyUsageOID.OCSP_SIGNING in uso and _valiam([quem], quando) and self._foi_emitido(quem, emissor, [0])
+        if (uso is None or ExtendedKeyUsageOID.OCSP_SIGNING not in uso or
+                not _valiam([quem], atualizada) or not _valiam([quem], produzida) or not self._foi_emitido(quem, emissor, [0])):
+            return False
+        if _extensao(quem, x509.OCSPNoCheck) is not None:
+            return True
+        # Sem no-check, a resposta não pode provar a situação do próprio respondente: a prova precisa vir de LCR.
+        situacao = self._consultar(quem, emissor, produzida, aceitar_ocsp=False)
+        return situacao.sabe and (situacao.revogado_em is None or situacao.revogado_em > produzida)
 
     # ---------------------------------------------------------------- política
     def _politica(self, s: EmbeddedPdfSignature) -> tuple[str, str]:

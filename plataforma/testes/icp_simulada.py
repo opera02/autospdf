@@ -10,6 +10,7 @@ import zipfile
 from unittest import mock
 
 from asn1crypto import keys as akeys
+from asn1crypto import ocsp as aocsp
 from asn1crypto import x509 as ax509
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -85,7 +86,7 @@ class Autoridade(Emitido):
 
     def emitir(self, cn: str = "FULANA DE TESTE", *, tipo: str | None = A3, cpf: str | None = CPF, cnpj: str | None = None, serie: str | None = None,
                de: float = -300, ate: float = 700, chave=None, urls: list[str] | None = None, url_ocsp: str | None = None,
-               uso: str = "assinatura", texto_san: int = 0x04) -> Emitido:
+               uso: str = "assinatura", texto_san: int = 0x04, ocsp_nocheck: bool = False) -> Emitido:
         chave = chave or nova_chave()
         b = (x509.CertificateBuilder().subject_name(nome(cn, self.cert.subject.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)[0].value, serie=serie))
              .issuer_name(self.cert.subject).public_key(chave.public_key()).serial_number(x509.random_serial_number())
@@ -107,6 +108,8 @@ class Autoridade(Emitido):
             b = b.add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]), True)
         if uso == "ocsp":
             b = b.add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.OCSP_SIGNING]), False)
+            if ocsp_nocheck:
+                b = b.add_extension(x509.OCSPNoCheck(), False)
         return Emitido(b.sign(self.chave, _resumo(self.chave)), chave, [self.cert, *self.cadeia])
 
     def lcr(self, *revogados: tuple[Emitido, dt.datetime], de: float = -1, ate: float = 5, chave=None, numero: int = 1, extra=None, encher: int = 0,
@@ -126,7 +129,8 @@ class Autoridade(Emitido):
         k = chave or self.chave
         return b.sign(k, _resumo(k)).public_bytes(DER)
 
-    def ocsp(self, alvo: Emitido, *, revogado_em: dt.datetime | None = None, por: Emitido | None = None, de: float = -0.1, ate: float = 1) -> bytes:
+    def ocsp(self, alvo: Emitido, *, revogado_em: dt.datetime | None = None, por: Emitido | None = None, de: float = -0.1, ate: float = 1,
+             produzida_em: dt.datetime | None = None) -> bytes:
         quem, chave = (por.cert, por.chave) if por else (self.cert, self.chave)
         b = ocsp.OCSPResponseBuilder().add_response(
             cert=alvo.cert, issuer=self.cert, algorithm=hashes.SHA256(),
@@ -134,7 +138,15 @@ class Autoridade(Emitido):
             next_update=AGORA + ate * DIA, revocation_time=revogado_em, revocation_reason=None).responder_id(ocsp.OCSPResponderEncoding.HASH, quem)
         if por:
             b = b.certificates([por.cert])
-        return b.sign(chave, hashes.SHA256()).public_bytes(DER)
+        resposta = b.sign(chave, hashes.SHA256()).public_bytes(DER)
+        if produzida_em is not None:
+            envelope = aocsp.OCSPResponse.load(resposta)
+            basica = envelope.basic_ocsp_response
+            basica["tbs_response_data"]["produced_at"] = produzida_em
+            basica["signature"] = chave.sign(basica["tbs_response_data"].dump(), ec.ECDSA(hashes.SHA256()))
+            envelope["response_bytes"]["response"] = basica
+            resposta = envelope.dump()
+        return resposta
 
 
 def _pontos(*urls: str) -> x509.CRLDistributionPoints:
