@@ -99,6 +99,7 @@ Para conferir, erre a senha de uma conta de teste cinco vezes num computador: el
 - O nginx vê todo mundo como `127.0.0.1`. Troque a linha do endereço por `proxy_set_header X-Forwarded-For $http_cf_connecting_ip;`. Só faça isso se o site for acessível apenas pelo túnel: fora dele, qualquer um pode mandar esse cabeçalho com o endereço que quiser.
 - Nos planos Free e Pro, a Cloudflare recusa envios acima de 100 MB antes de chegarem aqui. Use `AUTOSPDF_MAX_UPLOAD_MB=95` e, para PDFs maiores, `AUTOSPDF_MAX_ARQUIVO_MB`, que envia em partes (veja abaixo).
 - O túnel abre o TLS na Cloudflare: os documentos passam por ela. Decida isso antes, com quem responde pelo sigilo.
+- A Cloudflare faz o navegador guardar os arquivos `.js` e `.css` por horas, mesmo que o AutosPDF peça para conferir a cada visita. Não é preciso mudar nada: o endereço desses arquivos muda a cada versão, e quem recarrega a página depois de uma atualização recebe todos os novos. Uma regra sua de cache não deve incluir a página inicial (`/`).
 
 ### Arquivos acima de 100 MB
 
@@ -138,7 +139,7 @@ Nas operações que transformam páginas em imagem, o que limita é o **resultad
 
 O que passa do limite é recusado antes de começar, e a mensagem diz o tamanho aceito. Com menos memória, a plataforma calcula sozinha um limite menor para cada operação; não é preciso ajustar nada além das variáveis acima. Dois trabalhos grandes que juntos não cabem na memória rodam um depois do outro.
 
-**O que foi medido e o que é projeção.** Num servidor, com esses valores e um PDF de 589 MB, passaram enviar, ver as páginas, baixar, a conversão de imagens, 76 operações, cada uma sozinha, e dois trabalhos grandes pedidos juntos, sem reinício. O núcleo chegou a 6 GB: com esse limite, o sistema o matou num ensaio anterior, e por isso a tabela pede 8. São projeção sobre medidas menores: Office acima de 150 MB; pôster, sobrepor, PDF para HTML e para XML perto do limite de cada um; e as operações que o ensaio não prepara, como executar o JavaScript do PDF, recuperar versão anterior e editar parágrafos. Numa instalação de teste, confira com um arquivo do tamanho do seu maior processo antes de liberar o uso. O ambiente Python e o certificado são os da verificação (seção 3):
+**O que foi medido e o que é projeção.** Num servidor, com esses valores e um PDF de 589 MB, passaram enviar, ver as páginas, baixar, a conversão de imagens, 76 operações, cada uma sozinha, e dois trabalhos grandes pedidos juntos, sem reinício. O núcleo chegou a 6 GB: com esse limite, o sistema o matou num ensaio anterior, e por isso a tabela pede 8. Passaram também Office com 496 MB e, com 509 MB, pôster, sobrepor, PDF para HTML e para XML. São projeção sobre medidas menores: pôster e sobrepor daí até o limite de cada um; o envio pelo celular, as nuvens e o assistente de IA; e as operações que o ensaio não prepara, como executar o JavaScript do PDF, recuperar versão anterior e editar parágrafos. Numa instalação de teste, confira com um arquivo do tamanho do seu maior processo antes de liberar o uso. O ambiente Python e o certificado são os da verificação (seção 3):
 
 ```sh
 .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --url https://localhost:8443 --ca ./build/caddy-raiz.crt \

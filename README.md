@@ -84,12 +84,12 @@ não abra uma issue pública.
 - **Validade jurídica.** A plataforma assina e confere a integridade, mas não garante validade jurídica. A conferência ICP-Brasil é técnica, foi testada com as raízes do ITI, mas só com assinaturas sintéticas, e exige que a administração instale as raízes do ITI ([como](docs/instalacao.md#438-conferência-icp-brasil)). O resultado oficial é o do VALIDAR, do ITI.
 - **Conformidade com a LGPD.** Ela depende de como o escritório usa e administra o sistema.
 - **Tarja infalível.** A verificação reduz o risco, mas não substitui a conferência humana.
-- **Paridade total com os planos pagos do Stirling-PDF.** De 106 itens acompanhados, 94 estão validados por teste, 11 parciais e 1 fora do
+- **Paridade total com os planos pagos do Stirling-PDF.** De 106 itens acompanhados, 95 estão validados por teste, 10 parciais e 1 fora do
   escopo (aplicativo de desktop). Veja a [matriz](docs/paridade.csv) e as [lacunas](docs/lacunas.md).
 
 Entre os itens parciais: Google Drive, Microsoft e IA foram testados só com simuladores; a assinatura com token A3 funcionou com um token
-físico no Windows, mas falta repetir num servidor Linux; PDFs de 600 MB foram
-medidos num servidor em nove operações, e as demais só com arquivos menores; a conferência ICP-Brasil ainda não viu um certificado real.
+físico no Windows, mas falta repetir num servidor Linux; a conferência ICP-Brasil ainda não viu
+um certificado real.
 
 ## Como funciona
 

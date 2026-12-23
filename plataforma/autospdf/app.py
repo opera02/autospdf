@@ -1059,7 +1059,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         corpo = ('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
                  '<meta name="viewport" content="width=device-width, initial-scale=1">'
                  f'<meta http-equiv="refresh" content="0;url={d}"><title>AutosPDF</title>'
-                 '<link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/estilo.css"></head>'
+                 f'<link rel="stylesheet" href="/web/{versao_web}/tokens.css"><link rel="stylesheet" href="/web/{versao_web}/estilo.css"></head>'
                  f'<body><main class="retorno-nuvem"><p>{t}</p><p><a href="{d}">Voltar ao AutosPDF</a></p></main></body></html>')
         resp = Response(corpo, status_code=status, media_type="text/html; charset=utf-8")
         if cookies:
@@ -1767,7 +1767,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     @app.get("/m/{token}")
     def pagina_celular(token: str):
         # A página é a mesma para qualquer token; a validade é conferida pela API, sem dizer de quem é a sessão.
-        return FileResponse(web / "celular.html", headers={"Cache-Control": "no-store"})
+        return _pagina_da_tela("celular.html", "no-store")
 
     @app.get("/api/v1/celular/{token}")
     def estado_celular(token: str):
@@ -2414,7 +2414,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         corpo = ('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
                  '<meta name="viewport" content="width=device-width, initial-scale=1">'
                  f'<meta http-equiv="refresh" content="0;url={destino}"><title>AutosPDF</title>'
-                 '<link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/estilo.css"></head>'
+                 f'<link rel="stylesheet" href="/web/{versao_web}/tokens.css"><link rel="stylesheet" href="/web/{versao_web}/estilo.css"></head>'
                  f'<body><main class="retorno-nuvem"><p>{texto}</p><p><a href="{destino}">Voltar ao AutosPDF</a></p></main></body></html>')
         resp = Response(corpo, status_code=status, media_type="text/html; charset=utf-8")
         resp.delete_cookie(COOKIE_FLUXO + provedor, path=f"/api/v1/integracoes/{provedor}/retorno")
@@ -4348,13 +4348,28 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     # ------------------------------------------------------------------ interface web
     web = Path(str(resources.files("autospdf") / "web"))
+    # Um proxy ou uma CDN na frente pode trocar o no-cache por horas de cache, e depois de uma atualização o navegador misturaria módulos antigos e
+    # novos. Com a versão numa pasta do endereço, todos mudam juntos: os módulos se importam por caminho relativo (ADR 86).
+    versao_web = _versao_da_tela(web)
+
+    def _pagina_da_tela(nome: str, cache: str) -> Response:
+        return HTMLResponse((web / nome).read_text("utf-8").replace('"/web/', f'"/web/{versao_web}/'), headers={"Cache-Control": cache})
 
     @app.get("/")
     def inicio():
-        return FileResponse(web / "index.html", headers={"Cache-Control": "no-cache"})
+        return _pagina_da_tela("index.html", "no-cache")
 
     tipos_estaticos = {".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
                        ".woff2": "font/woff2", ".json": "application/json"}
+
+    @app.get("/web/{versao}/{arquivo}")
+    def estaticos_da_versao(versao: str, arquivo: str):
+        if not re.fullmatch(r"[0-9a-f]{12}", versao):
+            return _erro(404, "nao_encontrado", "Não encontrado.")
+        r = estaticos(arquivo)
+        if versao != versao_web:   # a página veio de outro servidor do conjunto, ainda não atualizado: serve, sem guardar no endereço errado
+            r.headers["Cache-Control"] = "no-store"
+        return r
 
     @app.get("/web/{arquivo}")
     def estaticos(arquivo: str):
@@ -4366,6 +4381,14 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         return FileResponse(alvo, media_type=tipos_estaticos[alvo.suffix], headers={"Cache-Control": "no-cache"})
 
     return app
+
+
+def _versao_da_tela(pasta: Path) -> str:
+    """Muda com o nome ou o conteúdo de qualquer arquivo da tela."""
+    h = hashlib.sha256()
+    for f in sorted(x for x in pasta.iterdir() if x.is_file()):
+        h.update(f"{f.name}\0".encode() + hashlib.sha256(f.read_bytes()).digest())
+    return h.hexdigest()[:12]
 
 
 def _rotulo_verificacao(estado: str) -> str:

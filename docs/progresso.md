@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-23 (ensaio de 600 MB repetido com 8 GB no núcleo e teto do Office, seção 3.28).
+Última atualização: 2026-12-23 (600 MB validados e versão no endereço dos arquivos da tela, seção 3.28).
 
 ## 1. Revisões fixadas
 
@@ -29,6 +29,7 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 
 ## 3. Última verificação
 
+- **Versão no endereço dos arquivos da tela, e DOC-10 validado** (seção 3.28): suíte completa **2.079 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 19:10–19:22 UTC, com o núcleo local (`pytest-20261223T191051Z-*`).
 - **Teto do Office em 500 MB e mensagem certa** (seção 3.28): suíte completa **2.065 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 18:10–18:19 UTC, com o núcleo local (`pytest-20261223T181025Z-*`).
 - **Correções do ensaio de 600 MB em todas as operações** (seção 3.28): suíte completa **2.059 passed, 1 failed, 18 skipped, 1 xfailed**, em 2026-12-23 09:37–09:50 UTC, com o núcleo local (`pytest-20261223T093736Z-*`). O que falhou mede tempo na tela de entrada, que não mudou: deu 0,343 s para um mínimo de 0,35, com a máquina cheia, e o arquivo dele passou inteiro em três repetições.
 - **Raízes verdadeiras do ITI, respostas OCSP e "Remover informação oculta"** (seção 3.27): suíte completa **2.047 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 05:58–06:10 UTC, com o núcleo local (`pytest-20261223T055802Z-*`).
@@ -217,7 +218,18 @@ As falhas, cada uma corrigida com teste visto falhar antes (ADR 85):
 - **Lacuna do próprio ensaio:** o que é recusado com 589 MB nunca foi testado perto do limite que a mensagem informa. O verificador passa a repetir a conversão recusada no tamanho aceito, e uma rodada com `--mb 520` cobre pôster, sobrepor, HTML e XML.
 - **Memória do núcleo:** chegou a 6.011 MB, sem contar o cache, perto dos 6 GB que não bastaram antes. Fora o `/tmp`, tinha 728 MB antes da primeira operação de 600 MB, 1.426 no fim e 1.365 dois minutos depois. A devolução a cada 15 s não o levou de volta ao começo, e continua sem prova se o que fica é do Java ou da biblioteca C.
 - **Suíte completa depois desta correção:** **2.065 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 18:10–18:19 UTC, com o núcleo local (`pytest-20261223T181025Z-*`).
-- **Falta** (seção 4, item 20): a rodada com `--mb 520` no servidor. DOC-10 continua **parcial**.
+
+**Rodada perto dos limites menores** (`f59415a`), informada pela sessão do servidor no mesmo dia: 12 etapas certas, nenhuma falha, 211 s, tudo na primeira tentativa. Verificadores de novo em 20/20, 79/79 e 13/13.
+
+- **Com 509 MB:** pôster 30 s, sobrepor 12, PDF para HTML 21 e para XML 22. **Office:** 519 MB recusado antes do envio, com a mensagem nova; 496 MB convertido em 55 s.
+- **Memória do núcleo, agora separada:** parado, dois minutos depois da última operação, tinha 533 MB, 308 deles do heap do Java e 225 fora dele. Não sobrou memória nativa relevante. Foram só cinco operações num núcleo recém-ligado: a rodada não explica os 1.365 MB do fim do ensaio completo.
+- **DOC-10 passa a validado**: a matriz fica com 95 validados, 10 parciais e 1 bloqueado. O envio pelo celular, as nuvens e o assistente de IA têm teste local, com limites reduzidos; com centenas de MB, não rodaram no servidor.
+
+**Arquivos da tela depois de uma atualização** (ADR 86). Um proxy ou uma CDN na frente pode trocar o `no-cache` dos `.js` e `.css` por horas de cache, e quem já tinha aberto o site misturaria módulos antigos e novos. O defeito foi visto nos cabeçalhos, não numa tela quebrada.
+
+- A página passa a pedir os arquivos numa pasta com a versão no nome (`/web/<versão>/`), que muda com o conteúdo de qualquer um deles. Conferido no navegador: os 30 arquivos da tela principal e os da tela do celular vêm da mesma pasta.
+- Testes novos em `test_z_tela_atualizada.py`, cinco vistos falhar antes. O `verificar_funcoes.py` confere os arquivos pelo endereço com versão.
+- **Suíte completa:** **2.079 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 19:10–19:22 UTC, com o núcleo local (`pytest-20261223T191051Z-*`).
 
 ### 3.27 Raízes verdadeiras do ITI, respostas OCSP e "Remover informação oculta" (2026-12-23)
 
@@ -687,7 +699,7 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 |---|---|
 | [`analise.md`](analise.md) | Completo para união, OCR, conversão, tarja, assinatura, modo assíncrono e PdfCraft |
 | [`arquitetura.md`](arquitetura.md) | ADRs 1–71 (lacunas declaradas, auditoria de segurança, token A3 no servidor, vários servidores, S3, login único e SCIM, observabilidade, organizações, residência dos dados e instalação sem internet entre as últimas; inclui organizar páginas, tarja por área, comparação, Nextcloud, exportações, certificados, senha provisória, backup, assinatura visual, automações, comentários, painel de uso, métricas, lista em páginas, divisões, conversões, cabeçalho e rodapé, retenção, imagem e cor, inspeção, revisão de OCR, Google Drive e Microsoft, assistente de IA, informação oculta, acessibilidade, limites, carimbo de tempo, papéis, pedidos de assinatura, envio pelo celular, políticas obrigatórias, substituir texto e anotar) |
-| [`paridade.csv`](paridade.csv) | 104 itens: 94 validados, 9 parciais, 1 bloqueado, nenhum pendente |
+| [`paridade.csv`](paridade.csv) | 106 itens: 95 validados, 10 parciais, 1 bloqueado, nenhum pendente |
 | [`lacunas.md`](lacunas.md) | O que o Stirling e o PdfCraft têm e falta aqui, com o motivo |
 | [`instalacao.md`](instalacao.md), [`../README.md`](../README.md) | Backup/restauração, token A3 no servidor (4.3.6), Nextcloud (com a instância de teste), Google Drive e Microsoft, assistente de IA, certificados, pedidos de assinatura, carimbo de tempo, papéis, envio pelo celular, políticas obrigatórias, limites, retenção, primeiro acesso, S3, vários servidores, observabilidade (4.12), organizações e residência dos dados (4.13) e instalação sem internet (seção 2) documentados |
 
@@ -722,7 +734,7 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 
 18. **Concluída em 2026-12-21: assinar com o token físico** (só o titular, no terminal dele). Para repetir: `.venv/Scripts/python scripts/testar_token_real.py`. Pede o PIN sem mostrá-lo, tenta uma vez e assina um PDF sintético; recusa se o contador do PIN estiver baixo. É uma assinatura de verdade com o certificado do token. O relatório, sem dados pessoais, fica em `build/token-real/`.
 19. **Token A3 num servidor Linux** (com ela, SIG-06 passa a validado): numa instância de homologação, seguir [`instalacao.md`](instalacao.md), seção 4.3.6, até o `--diagnostico` sem falhas; assinar um PDF sintético por uma conta autorizada; tirar e recolocar o token; reiniciar o servidor.
-20. **PDFs de até 600 MB num servidor com a memória recomendada**: o ensaio passou, com as páginas e o OCR de um PDF de 3.000 páginas (seção 3.24). O salto para uma página distante também passou. O ensaio com todas as operações passou com 8 GB no núcleo, menos o Office, que agora vai até 500 MB (seção 3.28). Falta a rodada perto dos limites menores, com `--mb 520 --operacoes poster,sobrepor,pdf_para_html,pdf_para_xml,converter_office` no comando abaixo; passando, DOC-10 fica validado. Para repetir, numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e o espaço livre no volume `dados` que a seção indica (com `--operacoes tudo`, cerca de 60 vezes o arquivo):
+20. **PDFs de até 600 MB num servidor com a memória recomendada**: o ensaio passou, com as páginas e o OCR de um PDF de 3.000 páginas (seção 3.24). O salto para uma página distante também passou. Todas as operações do ensaio passaram com 8 GB no núcleo, com 600 MB ou perto do limite menor de cada uma, e **DOC-10 está validado** (seção 3.28). Faltam, com centenas de MB, o envio pelo celular, as nuvens e o assistente de IA. Para repetir o ensaio, numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e o espaço livre no volume `dados` que a seção indica (com `--operacoes tudo`, cerca de 60 vezes o arquivo):
     ```sh
     .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --operacoes tudo --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
         --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt

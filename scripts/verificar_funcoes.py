@@ -24,6 +24,7 @@ import argparse
 import base64
 import io
 import json
+import re
 import secrets
 import struct
 import subprocess
@@ -736,9 +737,10 @@ def main() -> None:
               and "Funções.pdf" not in m.text and f"dora-{sufixo}" not in m.text and dora.c.get("/api/v1/metricas").status_code == 403,
               status=m.status_code)
 
+        pasta = re.search(r'src="(/web/[0-9a-f]{12})/app\.js"', adm.c.get("/").text)   # o endereço que o navegador pede
         diferentes = [f.name for f in sorted((RAIZ / "plataforma" / "autospdf" / "web").iterdir())
-                      if f.suffix in (".js", ".css") and adm.c.get(f"/web/{f.name}").content != f.read_bytes()]
-        etapa("interface servida é a desta versão do código", not diferentes, diferentes=diferentes)
+                      if pasta and f.suffix in (".js", ".css") and adm.c.get(f"{pasta[1]}/{f.name}").content != f.read_bytes()]
+        etapa("interface servida é a desta versão do código, e o endereço muda com ela", bool(pasta) and not diferentes, diferentes=diferentes)
 
         r = adm.c.post(f"/api/v1/usuarios/{dora.id}/redefinir-senha")
         caiu = dora.c.get("/api/v1/eu").status_code
