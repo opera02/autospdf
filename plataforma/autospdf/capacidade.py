@@ -19,6 +19,9 @@ PARTE_JAVA = 0.5
 # Um .docx de 299 MB, só de fotos, usou 1.635 e 1.141; cem fotos de 12 megapixels, 269 MB, 1.756 e 269: a mesma conta serve.
 JAVA = 5.1                    # vezes o arquivo que cabem no teto do Java
 TMP_NUCLEO = (40, 4.0)
+# A biblioteca do núcleo que converte Office recusa acima de 512 MiB (constante dela, na versão 0.6.1), que é também o maior arquivo que o Word
+# abre. O núcleo regrava o pacote antes de entregar a ela, e ele pode crescer um pouco: a diferença é a folga.
+OFFICE_MAX = 500
 # O programa, fora do teto do Java e do /tmp, cresce com o arquivo: 175 MB com 302 num núcleo recém-ligado, mas 1.181 com 589 num que já tinha
 # feito mais de cem operações. Com 6 GB, o sistema matou esse núcleo no fim do ensaio de 600 MB. Vale o pior dos dois.
 FORA_DO_JAVA = (100, 1.85)
@@ -95,6 +98,8 @@ def inteiro_mb(config, op_id: str) -> float:
     """O maior arquivo que a operação recebe de uma vez só. Nas de POR_PAGINAS, também o maior recorte."""
     op = catalogo.OPERACOES[op_id]
     limites = [config.max_soma_mb if op_id in GRANDES else config.max_entradas_mb, memoria_mb(config, op)]
+    if op_id == "converter_office":
+        limites.append(OFFICE_MAX)
     if op_id in POR_PAGINAS:   # acima disso vão só as páginas do pedido
         limites.append(config.max_upload_mb if config.pdfcraft_modo == "servico" else PDFCRAFT_MAX)
     return min(limites)
@@ -129,5 +134,8 @@ def com_prazo(op: catalogo.Operacao, tamanho: int) -> catalogo.Operacao:
 
 
 def mensagem(op: catalogo.Operacao, tamanho: int, maximo: float) -> str:
+    if op.id == "converter_office" and maximo == OFFICE_MAX:   # mais memória não muda este
+        return (f"“{op.nome}” aceita até {maximo:.0f} MB, e o pedido tem {tamanho / MB:.0f} MB. Reduza as imagens e os vídeos do documento, ou divida-o, "
+                "e envie de novo.")
     return (f"“{op.nome}” aceita até {maximo:.0f} MB neste servidor, e o pedido tem {tamanho / MB:.0f} MB. Divida o arquivo e use uma parte, "
             "ou peça à administração mais memória para esta operação.")

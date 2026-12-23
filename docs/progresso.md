@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-23 (ensaio de 600 MB em todas as operações e correções, seção 3.28).
+Última atualização: 2026-12-23 (ensaio de 600 MB repetido com 8 GB no núcleo e teto do Office, seção 3.28).
 
 ## 1. Revisões fixadas
 
@@ -29,6 +29,7 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 
 ## 3. Última verificação
 
+- **Teto do Office em 500 MB e mensagem certa** (seção 3.28): suíte completa **2.065 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 18:10–18:19 UTC, com o núcleo local (`pytest-20261223T181025Z-*`).
 - **Correções do ensaio de 600 MB em todas as operações** (seção 3.28): suíte completa **2.059 passed, 1 failed, 18 skipped, 1 xfailed**, em 2026-12-23 09:37–09:50 UTC, com o núcleo local (`pytest-20261223T093736Z-*`). O que falhou mede tempo na tela de entrada, que não mudou: deu 0,343 s para um mínimo de 0,35, com a máquina cheia, e o arquivo dele passou inteiro em três repetições.
 - **Raízes verdadeiras do ITI, respostas OCSP e "Remover informação oculta"** (seção 3.27): suíte completa **2.047 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 05:58–06:10 UTC, com o núcleo local (`pytest-20261223T055802Z-*`).
 - **Arquivos de até 600 MB em todas as funções e conferência ICP-Brasil** (seções 3.26 e 3.25), em 2026-12-23 00:53–01:16 UTC: suíte completa **2.033 passed, 2 failed, 16 skipped, 1 xfailed**; os dois, de tempo, passaram depois de acertados (`pytest-20261223T005318Z-*`).
@@ -201,7 +202,22 @@ As falhas, cada uma corrigida com teste visto falhar antes (ADR 85):
 - **Com 3 GB, o padrão,** o núcleo passa a receber até 245 MB de uma vez, e não 300. Com o limite de 100 MB por arquivo, isso só aparece em pedidos com vários arquivos.
 - **Conferido aqui com os programas recompilados:** o PdfCraft ajustado lê um arquivo de 530 MB pelos três caminhos que a plataforma usa, e o original recusa nos três; um documento do Office com uma parte de 102 MB vira PDF no núcleo; e os dois pacotes pequenos que crescem para 110 e 540 MB continuam recusados.
 - **Suíte completa:** **2.059 passed, 1 failed, 18 skipped, 1 xfailed**, em 2026-12-23 09:37–09:50 UTC, com o núcleo local (`pytest-20261223T093736Z-*`). O que falhou mede tempo na tela de entrada, que não mudou: deu 0,343 s para um mínimo de 0,35, com a máquina cheia, e o arquivo dele passou inteiro em três repetições.
-- **Falta** (seção 4, item 20): repetir o ensaio inteiro no servidor com 8 GB no núcleo. As imagens do Docker não foram recompiladas aqui. DOC-10 continua **parcial**.
+
+**O mesmo ensaio na versão corrigida** (`52f48fb`, as duas imagens recompiladas no servidor, 8 GB no núcleo), informado pela sessão do servidor em 2026-12-23:
+
+| Ensaio | Resultado |
+|---|---|
+| Implantação, funções e isolamento | 20/20, 79/79 e 13/13 |
+| 150 MB, todas as operações | 89 etapas certas, nenhuma falha, 915 s |
+| PDF de 3.000 páginas, 575 MB | 10/10; OCR 2.831 s, com as 3.000 páginas certas |
+| 600 MB, todas as operações | **88 etapas certas e 1 falha**, 3.196 s, nenhum contêiner reiniciou |
+
+- Passaram na primeira tentativa as seis do PdfCraft, "Verificar tarjas", com resposta conclusiva, e os dois trabalhos grandes juntos.
+- **A falha: Office com 598 MB.** O documento passou pelo limite corrigido e parou no seguinte: a biblioteca que converte (`stirling-office-convert`, MIT) não aceita arquivo acima de 512 MiB. A mensagem voltou a dizer "pode estar danificado". Reproduzido aqui no núcleo com um arquivo de 512 MB e 1 byte. O Office passa a ir até **500 MB**, com recusa antes do envio, e a mensagem diz o motivo. O Word [também não abre](https://learn.microsoft.com/en-us/office/troubleshoot/word/operating-parameter-limitation) arquivo acima de 512 MB.
+- **Lacuna do próprio ensaio:** o que é recusado com 589 MB nunca foi testado perto do limite que a mensagem informa. O verificador passa a repetir a conversão recusada no tamanho aceito, e uma rodada com `--mb 520` cobre pôster, sobrepor, HTML e XML.
+- **Memória do núcleo:** chegou a 6.011 MB, sem contar o cache, perto dos 6 GB que não bastaram antes. Fora o `/tmp`, tinha 728 MB antes da primeira operação de 600 MB, 1.426 no fim e 1.365 dois minutos depois. A devolução a cada 15 s não o levou de volta ao começo, e continua sem prova se o que fica é do Java ou da biblioteca C.
+- **Suíte completa depois desta correção:** **2.065 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 18:10–18:19 UTC, com o núcleo local (`pytest-20261223T181025Z-*`).
+- **Falta** (seção 4, item 20): a rodada com `--mb 520` no servidor. DOC-10 continua **parcial**.
 
 ### 3.27 Raízes verdadeiras do ITI, respostas OCSP e "Remover informação oculta" (2026-12-23)
 
@@ -706,7 +722,7 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 
 18. **Concluída em 2026-12-21: assinar com o token físico** (só o titular, no terminal dele). Para repetir: `.venv/Scripts/python scripts/testar_token_real.py`. Pede o PIN sem mostrá-lo, tenta uma vez e assina um PDF sintético; recusa se o contador do PIN estiver baixo. É uma assinatura de verdade com o certificado do token. O relatório, sem dados pessoais, fica em `build/token-real/`.
 19. **Token A3 num servidor Linux** (com ela, SIG-06 passa a validado): numa instância de homologação, seguir [`instalacao.md`](instalacao.md), seção 4.3.6, até o `--diagnostico` sem falhas; assinar um PDF sintético por uma conta autorizada; tirar e recolocar o token; reiniciar o servidor.
-20. **PDFs de até 600 MB num servidor com a memória recomendada**: o ensaio passou, com as páginas e o OCR de um PDF de 3.000 páginas (seção 3.24). O salto para uma página distante também passou. O ensaio com todas as operações achou 10 falhas, já corrigidas (seção 3.28); falta repeti-lo com 8 GB no núcleo e, passando, DOC-10 fica validado. Para repetir, numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e o espaço livre no volume `dados` que a seção indica (com `--operacoes tudo`, cerca de 60 vezes o arquivo):
+20. **PDFs de até 600 MB num servidor com a memória recomendada**: o ensaio passou, com as páginas e o OCR de um PDF de 3.000 páginas (seção 3.24). O salto para uma página distante também passou. O ensaio com todas as operações passou com 8 GB no núcleo, menos o Office, que agora vai até 500 MB (seção 3.28). Falta a rodada perto dos limites menores, com `--mb 520 --operacoes poster,sobrepor,pdf_para_html,pdf_para_xml,converter_office` no comando abaixo; passando, DOC-10 fica validado. Para repetir, numa instância de teste, com os valores de [`instalacao.md`](instalacao.md), seção “Arquivos acima de 100 MB”, e o espaço livre no volume `dados` que a seção indica (com `--operacoes tudo`, cerca de 60 vezes o arquivo):
     ```sh
     .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --operacoes tudo --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
         --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt

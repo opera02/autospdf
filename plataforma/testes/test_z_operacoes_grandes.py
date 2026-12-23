@@ -9,6 +9,7 @@ import re
 import sys
 import tracemalloc
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from pypdf import PdfReader
@@ -165,7 +166,7 @@ def _recomendado(config, **extra):
 
 
 # O que não chega a 600 MB com a memória recomendada, e quanto aceita.
-MENORES = {"poster": 540, "sobrepor": 550, "pdf_para_html": 510, "pdf_para_xml": 510}
+MENORES = {"poster": 540, "sobrepor": 550, "pdf_para_html": 510, "pdf_para_xml": 510, "converter_office": 500}
 PORTFOLIO = {"criar_portfolio", "achatar_portfolio"}   # têm um máximo próprio, por arquivo
 
 
@@ -258,6 +259,34 @@ def test_a_imagem_compila_o_pdfcraft_com_o_teto_da_plataforma():
     assert "!plataforma/ajustar-pdfcraft.sh" in (RAIZ / "plataforma" / "Dockerfile.dockerignore").read_text("utf-8")
     assert re.search(r"ajustar-pdfcraft\.sh.*cargo build", (RAIZ / "plataforma" / "Dockerfile").read_text("utf-8"), re.S)
     assert "ajustar-pdfcraft.sh" in (RAIZ / "docs" / "instalacao.md").read_text("utf-8")
+
+
+def test_o_conversor_do_office_tem_um_teto_proprio(config):
+    """A biblioteca do núcleo recusa acima de 512 MiB, por mais memória que haja, e o núcleo regrava o pacote antes: os 12 MB são a folga."""
+    c, op = _recomendado(config, memoria_nucleo_mb=99_000, tmp_nucleo_mb=99_000), catalogo.OPERACOES["converter_office"]
+    maximo = capacidade.maximo_mb(c, op.id)
+    assert maximo == capacidade.OFFICE_MAX == 500
+    texto = capacidade.mensagem(op, 598 << 20, maximo)
+    assert "500 MB" in texto and "598 MB" in texto and "imagens" in texto and "memória" not in texto
+    pouca = _recomendado(config, memoria_nucleo_mb=3072)   # aqui quem limita é a memória, e a mensagem diz isso
+    assert "memória" in capacidade.mensagem(op, 598 << 20, capacidade.maximo_mb(pouca, op.id))
+
+
+def test_o_verificador_repete_a_conversao_no_tamanho_que_cabe(monkeypatch):
+    """A recusa sozinha não prova que o tamanho aceito funciona. E uma recusa abaixo do limite anunciado não vira repetição sem fim."""
+    sys.path.insert(0, str(RAIZ / "scripts"))
+    import verificar_arquivo_grande as roteiro
+
+    pedidos, etapas = [], []
+
+    def recusar(caminho, json):
+        pedidos.append(json["tamanho"] >> 20)
+        return SimpleNamespace(status_code=413, json=lambda: {"erro": {"mensagem": "“Office” aceita até 500 MB, e o pedido tem mais."}})
+
+    monkeypatch.setattr(roteiro, "documento_do_word", lambda f, tamanho: f.seek(tamanho))
+    monkeypatch.setattr(roteiro, "etapa", lambda nome, ok, **d: etapas.append((nome, ok)))
+    roteiro.converter(SimpleNamespace(c=SimpleNamespace(post=recusar)), "converter_office", 600, None, 60)
+    assert pedidos == [600, 498] and [ok for _, ok in etapas] == [True, False]
 
 
 @pytest.mark.parametrize("texto", ["e.pdf: the file is larger than 2048 MiB", "e.pdf: input exceeds 2048 MiB", "combined Bates input exceeds the 2048 MiB safety limit"])

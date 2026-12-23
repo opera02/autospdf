@@ -25,6 +25,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -201,8 +202,8 @@ def fotos(arquivo, tamanho: int) -> list[int]:
     return tamanhos
 
 
-def converter(s: Sessao, op: str, mb: int, pasta: str | None, limite_s: float) -> None:
-    """Office e imagens: vão em partes, e a conversão roda como um trabalho."""
+def converter(s: Sessao, op: str, mb: int, pasta: str | None, limite_s: float, *, cabe: bool = False) -> None:
+    """Office e imagens: vão em partes, e a conversão roda como um trabalho. O que não cabe é repetido no tamanho que a recusa informa."""
     with tempfile.TemporaryFile(dir=pasta) as f:
         corpo = {"nome": "Fotos.docx", "tipo": "office"}
         if op == "converter_office":
@@ -213,7 +214,10 @@ def converter(s: Sessao, op: str, mb: int, pasta: str | None, limite_s: float) -
         f.seek(0)
         r = s.c.post("/api/v1/envios", json={**corpo, "tamanho": tamanho})
         if r.status_code == 413:
-            etapa(f"{op}: não cabe nesta instalação, recusado antes de começar", True, mensagem=r.json()["erro"]["mensagem"])
+            mensagem = r.json()["erro"]["mensagem"]
+            etapa(f"{op} em {tamanho // MB} MB: não cabe nesta instalação, recusado antes de começar", not cabe, mensagem=mensagem)
+            if not cabe and (aceita := re.search(r"aceita até (\d+) MB", mensagem)):
+                converter(s, op, int(aceita[1]) - 2, pasta, limite_s, cabe=True)
             return
         r.raise_for_status()
         envio, soma, t0 = r.json(), hashlib.sha256(), time.monotonic()

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 from dataclasses import dataclass
 
 from . import imagens, office, riscos
@@ -16,6 +17,8 @@ MAX_IMAGENS = 50
 AJUSTES = ("fillPage", "fitDocumentToImage", "fitDocumentToPage", "maintainAspectRatio")
 CORES = ("color", "greyscale", "blackwhite")
 OPERACOES = {"office": "converter_office", "imagens": "converter_imagens"}   # tipo do envio em partes → operação da fila
+# O limite de expansão do núcleo (ZipBombGuard), e o tamanho e a memória da biblioteca que converte (OfficeZip e Admission)
+_GRANDE_DEMAIS = re.compile("maximum allowed|too large|needs more memory")
 
 
 class ConversaoRecusada(Exception):
@@ -55,9 +58,9 @@ def office_em_pdf(stirling: Stirling, config, nome: str, dados: bytes, *, aceite
     except ErroNucleo as ex:
         if ex.codigo not in ("pdf_invalido", "falha_nucleo"):   # XML interno quebrado vira erro 500 no núcleo
             raise
-        if "maximum allowed" in (ex.tecnico or ""):   # o limite de expansão do núcleo (ZipBombGuard)
-            raise ConversaoRecusada("documento_grande", "O conteúdo deste documento, sem compactação, é grande demais para a conversão. Reduza "
-                                                        "as imagens e os vídeos dele, ou divida o documento, e reenvie.") from None
+        if _GRANDE_DEMAIS.search(ex.tecnico or ""):
+            raise ConversaoRecusada("documento_grande", "Este documento é grande demais para a conversão. Reduza as imagens e os vídeos dele, ou "
+                                                        "divida o documento, e reenvie.") from None
         raise documento_ilegivel() from None
     return Convertido(r.conteudo, doc.formato, avisos, aceito)
 

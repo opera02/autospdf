@@ -121,7 +121,8 @@ Com o resto nos padrões, os limites somam cerca de 18,5 GB. São tetos: a memó
 |---|---|
 | Enviar (pelo computador ou pelo celular), ver as páginas, baixar e enviar nova versão | 600 MB |
 | Importar do Nextcloud, do Google e do Microsoft, e enviar para eles | 600 MB |
-| Office e imagens para PDF | 600 MB; nas imagens, a soma das 50 |
+| Imagens para PDF | 600 MB, na soma das 50 |
+| Office para PDF | 500 MB, o limite do conversor; mais memória não muda. O Word também não abre arquivo acima de 512 MB |
 | Baixar um anexo de dentro do PDF; perguntar ao assistente de IA | 600 MB |
 | Todas as operações, menos as das linhas abaixo; quando há mais de um arquivo, a soma deles | 600 MB |
 | Editar parágrafos, trocar texto, anotar, desenhar e revisar o OCR | 600 MB, com até `AUTOSPDF_MAX_UPLOAD_MB` nas páginas do pedido: só elas vão ao PdfCraft |
@@ -137,14 +138,14 @@ Nas operações que transformam páginas em imagem, o que limita é o **resultad
 
 O que passa do limite é recusado antes de começar, e a mensagem diz o tamanho aceito. Com menos memória, a plataforma calcula sozinha um limite menor para cada operação; não é preciso ajustar nada além das variáveis acima. Dois trabalhos grandes que juntos não cabem na memória rodam um depois do outro.
 
-**O que foi medido e o que é projeção.** Num servidor, com um PDF de 589 MB e 6 GB no núcleo, passaram enviar, ver as páginas, baixar, a conversão de imagens e 69 operações, cada uma sozinha. No fim, com dois trabalhos grandes pedidos juntos, o sistema matou o núcleo por falta de memória: daí os 8 GB da tabela, que ainda não passaram por um ensaio inteiro. As operações feitas pelo PdfCraft no documento inteiro (tarjas, informação oculta, acessibilidade, cabeçalho e rodapé, Bates em vários, JavaScript do PDF e versões anteriores) e a conversão do Office paravam num teto dos próprios programas, de 512 e 500 MB; o teto subiu, e o limite de 600 MB delas é uma projeção sobre medidas com 100 MB. Vale o mesmo para o que ficou acima de 520 MB em pôster e sobrepor e de 470 em PDF para HTML e XML, e para as edições por páginas, medidas com 150 e 302 MB. Numa instalação de teste, confira com um arquivo do tamanho do seu maior processo antes de liberar o uso. O ambiente Python e o certificado são os da verificação (seção 3):
+**O que foi medido e o que é projeção.** Num servidor, com esses valores e um PDF de 589 MB, passaram enviar, ver as páginas, baixar, a conversão de imagens, 76 operações, cada uma sozinha, e dois trabalhos grandes pedidos juntos, sem reinício. O núcleo chegou a 6 GB: com esse limite, o sistema o matou num ensaio anterior, e por isso a tabela pede 8. São projeção sobre medidas menores: Office acima de 150 MB; pôster, sobrepor, PDF para HTML e para XML perto do limite de cada um; e as operações que o ensaio não prepara, como executar o JavaScript do PDF, recuperar versão anterior e editar parágrafos. Numa instalação de teste, confira com um arquivo do tamanho do seu maior processo antes de liberar o uso. O ambiente Python e o certificado são os da verificação (seção 3):
 
 ```sh
 .venv-verif/bin/python scripts/verificar_arquivo_grande.py --mb 600 --url https://localhost:8443 --ca ./build/caddy-raiz.crt \
   --admin-email admin@exemplo.local --admin-senha-arquivo segredos/admin_senha.txt
 ```
 
-O script cria uma conta e um PDF sintético, envia em partes, confere páginas e download, roda nove operações, duas delas também ao mesmo tempo, e confere que nenhum contêiner reiniciou nem perdeu processo por falta de memória. Com `--operacoes tudo`, passa também pelas outras e pela conversão de Office e de imagens; dá para dividir em rodadas, com os nomes separados por vírgula. Precisa de disco livre: o dobro do tamanho onde roda e, no servidor, cerca de 15 vezes para as nove e 60 para todas. Os arquivos vão para a lixeira da conta de teste e continuam ocupando espaço: use uma instalação que você possa apagar.
+O script cria uma conta e um PDF sintético, envia em partes, confere páginas e download, roda nove operações, duas delas também ao mesmo tempo, e confere que nenhum contêiner reiniciou nem perdeu processo por falta de memória. Com `--operacoes tudo`, passa também pelas outras e pela conversão de Office e de imagens; dá para dividir em rodadas, com os nomes separados por vírgula. Com `--mb 520 --operacoes poster,sobrepor,pdf_para_html,pdf_para_xml,converter_office`, passa pelas que não chegam a 600 MB perto do limite de cada uma. Precisa de disco livre: o dobro do tamanho onde roda e, no servidor, cerca de 15 vezes para as nove e 60 para todas. Os arquivos vão para a lixeira da conta de teste e continuam ocupando espaço: use uma instalação que você possa apagar.
 
 ### Caminhos e volumes
 

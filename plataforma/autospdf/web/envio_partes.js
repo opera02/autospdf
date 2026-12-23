@@ -11,7 +11,7 @@ export const vaiEmPartes = (arq) => arq.size > limites().max_pedido_bytes;
 export function passaDoLimite(bytes, emPartes) {
   const { max_pedido_bytes: pedido, max_arquivo_bytes: arquivo } = limites();
   if (bytes <= (emPartes ? arquivo : pedido)) return null;
-  return `tem ${tamanho(bytes)}, e o limite é ${tamanho(emPartes ? arquivo : pedido)}${!emPartes && arquivo > pedido ? ` (PDF, Office e imagens podem ter até ${tamanho(arquivo)})` : ""}.`;
+  return `tem ${tamanho(bytes)}, e o limite é ${tamanho(emPartes ? arquivo : pedido)}${!emPartes && arquivo > pedido ? ` (um PDF pode ter até ${tamanho(arquivo)}; documentos do Office e imagens também podem passar de ${tamanho(pedido)})` : ""}.`;
 }
 
 /** Aviso com o andamento, fora da região viva: o leitor de tela consulta a barra em vez de ouvir cada porcentagem. */
