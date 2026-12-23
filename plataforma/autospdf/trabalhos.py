@@ -1178,7 +1178,13 @@ class Executor:
                                             "revisao": params["revisao"], "de": total, "bytes": len(recorte),
                                             "prefixo_do_atual": dados.startswith(recorte)}
         if op.id == "remover_informacao_oculta":
-            novo = self._pdfcraft(lambda m: m.remover_oculto(dados, params["categorias"]))
+            try:
+                novo = self._pdfcraft(lambda m: m.remover_oculto(dados, params["categorias"]))
+            except ErroTrabalho as e:
+                if e.codigo != "nada_a_remover" or not (n := len(self._pdfcraft(lambda m: m.informacao_oculta(dados))["revisoes"]) - 1):
+                    raise
+                raise ErroTrabalho(e.codigo, f"Este PDF não tem nada das categorias escolhidas, mas guarda {oculto.versoes_anteriores(n)} dentro dele, "
+                                   "que quem recebe o arquivo pode recuperar. Para apagar, use “Reparar”, que regrava o arquivo inteiro.") from None
             pdf_util.validar_pdf(novo, self.config.max_resultado_bytes)
             conferencia = oculto.conferir_remocao(dados, novo, params["categorias"], self._pdfcraft(lambda m: m.informacao_oculta(novo)))
         else:

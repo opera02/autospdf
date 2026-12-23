@@ -107,7 +107,8 @@ def folhas_digitalizadas(s: Sessao) -> tuple[list[bytes], str]:
 
 def escrever_pdf(arquivo, folhas: list[bytes], tamanho: int, linhas: int = 1024) -> int:
     """Grava direto no disco, uma página por vez. Além da folha, cada página leva 2 KB por linha de pontos aleatórios num canto: não
-    comprimem, e nenhuma página é igual a outra. A página 2 tem também uma linha de texto. Devolve o número de páginas."""
+    comprimem, e nenhuma página é igual a outra. A página 2 tem também uma linha de texto, e o arquivo tem autor, para haver metadados a
+    remover. Devolve o número de páginas."""
     posicao, n = {}, 0
 
     def objeto(i: int, corpo: bytes) -> None:
@@ -128,10 +129,11 @@ def escrever_pdf(arquivo, folhas: list[bytes], tamanho: int, linhas: int = 1024)
                + os.urandom(2048 * linhas) + b"\nendstream")
         n += 1
     objeto(1, b"<</Type/Catalog/Pages 2 0 R>>")
+    objeto(5 + 3 * n, b"<</Author(Conta de teste)>>")
     objeto(2, b"<</Type/Pages/Count %d/Kids[%s]>>" % (n, b" ".join(b"%d 0 R" % (5 + 3 * k) for k in range(n))))
     inicio = arquivo.tell()
     arquivo.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(posicao) + 1) + b"".join(b"%010d 00000 n \n" % posicao[i] for i in sorted(posicao)))
-    arquivo.write(b"trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % (len(posicao) + 1, inicio))
+    arquivo.write(b"trailer<</Size %d/Root 1 0 R/Info %d 0 R>>\nstartxref\n%d\n%%%%EOF\n" % (len(posicao) + 1, 5 + 3 * n, inicio))
     return n
 
 

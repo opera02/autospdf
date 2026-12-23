@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 import gc
+import io
 import sys
 import tracemalloc
 import uuid
 
 import pytest
+from pypdf import PdfReader
 
 from autospdf import blocos, capacidade, catalogo, ia, pdf_util, sinteticos, trabalhos
 from conftest import RAIZ
@@ -216,6 +218,17 @@ def test_o_verificador_de_arquivo_grande_passa_por_todas_as_operacoes():
     for op, parametros in roteiro.OPERACOES.items():
         catalogo.validar_parametros(catalogo.OPERACOES[op], parametros)
         assert catalogo.OPERACOES[op].entradas_max >= (2 if op in roteiro.COM_OUTRO else 1)
+
+
+def test_o_pdf_do_verificador_tem_metadados_para_remover():
+    """Sem eles, “Remover informação oculta” não tinha o que fazer e o ensaio contava como falha."""
+    sys.path.insert(0, str(RAIZ / "scripts"))
+    import verificar_arquivo_grande as roteiro
+
+    ponto = b"<</Type/XObject/Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray/Length 1>>stream\n\x80\nendstream"
+    paginas = roteiro.escrever_pdf(arquivo := io.BytesIO(), [ponto], 300_000, 32)
+    leitor = PdfReader(arquivo, strict=True)
+    assert len(leitor.pages) == paginas > 1 and leitor.metadata.author
 
 
 def test_dividir_por_capitulos_pede_mais_do_nucleo(config):

@@ -132,9 +132,27 @@ def test_remover_informacao_oculta(contas, executor):
     assert set(info.get_object() if info else {}) <= {"/ModDate"} and "/Metadata" not in raiz  # sem autor, assunto ou XMP
     assert [p.extract_text().split("\n")[0] for p in r.pages] == ["Petição 1", "Petição 2"]
 
-    # depois de limpo não há o que remover nessas categorias: o componente recusa e nada é gravado
+    # depois de limpo não há o que remover nessas categorias: nada é gravado, e a mensagem não diz que o componente falhou
     _, t2 = ana.operar("remover_informacao_oculta", [t["resultado"]["saidas"][0]["versao_id"]], executor, categorias=["attachments"])
-    assert t2["estado"] == "falhou", t2
+    assert t2["estado"] == "falhou" and t2["erro"]["codigo"] == "nada_a_remover", t2
+    assert t2["erro"]["mensagem"] == "Este PDF não tem nada das categorias escolhidas. Não há o que remover.", t2
+
+
+def test_sem_nada_nas_categorias_mas_com_versoes_anteriores(contas, executor):
+    """As versões anteriores podem ser recuperadas por quem recebe o arquivo: dizer só “não há o que remover” esconderia isso."""
+    ana = contas["ana"]
+    w = PdfWriter(clone_from=io.BytesIO(sinteticos.peticao()))
+    w.write(b := io.BytesIO())
+    w2 = PdfWriter(io.BytesIO(b.getvalue()), incremental=True)
+    w2.pages[0].rotate(90)
+    w2.write(b2 := io.BytesIO())
+    d = _doc(ana, "Com versão anterior.pdf", b2.getvalue())
+    _, t = ana.operar("remover_informacao_oculta", [d["versao_atual"]["id"]], executor, categorias=["attachments"])
+    assert t["estado"] == "falhou" and t["erro"]["codigo"] == "nada_a_remover", t
+    assert "guarda 1 versão anterior" in t["erro"]["mensagem"] and "“Reparar”" in t["erro"]["mensagem"], t
+    _, t2 = ana.operar("reparar", [d["versao_atual"]["id"]], executor)   # o caminho que a mensagem indica
+    assert t2["estado"] == "concluido", t2.get("erro")
+    assert _ler(ana, t2["resultado"]["saidas"][0]["versao_id"]).count(b"%%EOF") == 1
 
 
 def test_conferencia_da_remocao_pega_sobras():

@@ -1111,6 +1111,8 @@ def _falha_do_roteiro(texto: str) -> FalhaExecucao:
         return FalhaExecucao("paragrafo_recortado", "O parágrafo é desenhado como recorte (clipping) e não pode ser editado.")
     if "password" in texto:
         return FalhaExecucao("arquivo_cifrado", "O documento está protegido por senha. Remova a senha antes.")
+    if "nothing to remove" in texto:
+        return FalhaExecucao("nada_a_remover", "Este PDF não tem nada das categorias escolhidas. Não há o que remover.")
     if "not a readable PDF" in texto:
         return FalhaExecucao("arquivo_ilegivel", "O documento não pôde ser lido.")
     return FalhaExecucao("falha_tecnica", "O PdfCraft não conseguiu concluir a operação neste documento.")

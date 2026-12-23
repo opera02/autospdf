@@ -36,6 +36,10 @@ SO_DATA = {"/ModDate", "/Producer"}
 PADRAO_REMOVER = ["metadata", "attachments", "comments", "hidden-layers", "links-actions-scripts", "private-data"]
 
 
+def versoes_anteriores(n: int) -> str:
+    return "1 versão anterior" if n == 1 else f"{n} versões anteriores"
+
+
 def relatorio(info: dict) -> tuple[dict, dict]:
     cats, revs = info["categorias"], info["revisoes"]
     total = sum(cats.values())
