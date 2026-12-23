@@ -176,6 +176,7 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
   - I36 Sem lista de revogados conferida, o resultado nunca diz "válido" nem "não revogado". Enforced: `plataforma/autospdf/icp_brasil.py`.
   - I37 O endereço indicado num certificado só é aberto depois de a cadeia fechar numa raiz aceita, se estiver na lista liberada e for público, conferido a cada redirecionamento e com a conexão presa ao IP. Enforced: `plataforma/autospdf/icp_brasil.py`, `plataforma/autospdf/icp_rede.py` `BuscadorICP`.
   - I38 O serviço de busca não tem banco, volumes nem segredos de outros serviços, e nada do documento chega a ele. Enforced: `compose.icp-brasil.yaml`, `plataforma/autospdf/icp_rede.py` `ClienteICP`.
+  - I39 Resposta OCSP só vale se quem a assinou for a própria autoridade, ou um respondente dela que valha hoje e não esteja revogado; as datas da resposta não servem de prova. Enforced: `plataforma/autospdf/icp_brasil.py` `_delegado`.
 
 ## Global invariants
 - G1 Nenhuma consulta SQL é montada com texto de quem usa. Enforced: `plataforma/autospdf/db.py` e parâmetros `%s` em todas as consultas.

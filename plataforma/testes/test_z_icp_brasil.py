@@ -231,6 +231,45 @@ def test_nome_do_govbr_com_outra_chave_nao_e_confirmado(mundo):
     assert estados(a)["cadeia"] != "confirmado"
 
 
+def _escrita_de_outro_jeito(mundo):
+    """Como a AC SAFEWEB CD V12 no pacote do ITI: o nome do emissor é o mesmo, gravado em outra codificação."""
+    ac = sim.Autoridade("AC Final OUTRA ESCRITA TESTE", mundo.ac1, url="http://lcr.icp-teste.com.br/outra.crl", emissor=sim.noutra_escrita(mundo.ac1.cert.subject))
+    return ac, ac.emitir(emissor=sim.noutra_escrita(ac.cert.subject))
+
+
+def test_nome_do_emissor_em_outra_codificacao_e_o_mesmo(mundo):
+    ac, e = _escrita_de_outro_jeito(mundo)
+    pdf, autoridades = sim.assinar(e), [mundo.ac1.der, ac.der]
+    listas = [mundo.raiz.lcr(), mundo.ac1.lcr(emissor=sim.noutra_escrita(mundo.ac1.cert.subject)), ac.lcr()]
+    a = um(pdf, mundo, listas, autoridades=autoridades)
+    assert a["resultado"] == "icp_brasil", a
+    revogada = um(pdf, mundo, [*listas[:2], ac.lcr((e, AGORA - 30 * DIA))], autoridades=autoridades)
+    assert estados(revogada)["revogacao"] == "reprovado"
+
+
+def test_nome_igual_nao_dispensa_a_assinatura(mundo):
+    """Aceitar outra escrita do nome não pode aceitar outra chave, nem outro nome com a chave certa."""
+    falsa = sim.Autoridade("AC Intermediaria TESTE", org="ICP-Brasil")
+    for impostora in (falsa.emitir(emissor=sim.noutra_escrita(mundo.ac1.cert.subject)), mundo.ac1.emitir(emissor=sim.nome("AC Que Nao Existe TESTE"))):
+        a = um(sim.assinar(impostora, cadeia=False), mundo)
+        assert estados(a)["cadeia"] != "confirmado" and a["resultado"] != "icp_brasil"
+        assert not icp_guarda._emitiu(mundo.ac1.cert, impostora.cert)
+    for chave in (rsa.generate_private_key(65537, 2048), ed448.Ed448PrivateKey.generate(), ec.generate_private_key(ec.SECP384R1())):
+        mae = sim.Autoridade("AC De Outra Chave TESTE", mundo.raiz, chave=chave)
+        filho = mae.emitir(emissor=sim.noutra_escrita(mae.cert.subject))
+        assert icp_guarda._emitiu(mae.cert, filho.cert)
+        assert not icp_guarda._emitiu(sim.Autoridade("AC De Outra Chave TESTE", mundo.raiz).cert, filho.cert)
+        velho = sim.refeito(filho, algoritmo="sha1", chave=mae.chave) if isinstance(chave, ec.EllipticCurvePrivateKey) else None
+        assert velho is None or not icp_guarda._emitiu(mae.cert, velho.cert)
+
+
+def test_cadeia_em_sha1_diz_que_o_algoritmo_e_antigo(mundo):
+    """As cadeias da ICP-Brasil até 2012 são em SHA-1. Mandar atualizar as raízes não adiantaria."""
+    e = mundo.ac2.emitir()
+    a = um(sim.assinar(sim.refeito(e, algoritmo="sha1", chave=mundo.ac2.chave)), mundo)
+    assert estados(a)["cadeia"] == "nao_conferido" and "SHA-1" in motivo(a, "cadeia") and "Falta" not in motivo(a, "cadeia"), motivo(a, "cadeia")
+
+
 def test_sem_raizes_guardadas_nada_e_confirmado(mundo, assinado):
     a = um(assinado, mundo, rz=[])
     assert a["resultado"] == "incompleta" and estados(a)["cadeia"] == "nao_conferido" and "raízes" in motivo(a, "cadeia")
@@ -249,6 +288,14 @@ def test_falta_o_certificado_da_autoridade(mundo, titular):
 
 
 # ------------------------------------------------------------------ revogação
+def test_certificado_forjado_em_nome_de_autoridade_guardada(mundo):
+    """A autoridade está aqui: o que falta não é o certificado dela, é a assinatura conferir."""
+    falsa = sim.Autoridade("AC Final TESTE v5")
+    a = um(sim.assinar(falsa.emitir(emissor=mundo.ac2.cert.subject), cadeia=False), mundo)
+    assert estados(a)["cadeia"] == "nao_conferido" and a["resultado"] == "incompleta"
+    assert "não confere" in motivo(a, "cadeia") and "Falta" not in motivo(a, "cadeia"), motivo(a, "cadeia")
+
+
 def test_sem_lcr_diz_revogacao_nao_conferida_e_nunca_valido(mundo, assinado):
     a = um(assinado, mundo, [])
     assert a["resultado"] == "incompleta" and estados(a)["revogacao"] == "nao_conferido"
@@ -334,13 +381,55 @@ def test_ocsp_so_quando_o_certificado_indica(mundo):
     assert estados(um(pdf, mundo, fontes=Fontes(ls, {url: mundo.ac2.ocsp(e, revogado_em=AGORA - 3 * DIA)})))["revogacao"] == "reprovado"
     assert estados(um(pdf, mundo, fontes=Fontes(ls, {url: mundo.ac2.ocsp(mundo.ac2.emitir())})))["revogacao"] == "nao_conferido"     # de outro certificado
     assert estados(um(pdf, mundo, fontes=Fontes(ls, {url: mundo.estranha.ocsp(e)})))["revogacao"] == "nao_conferido"               # de quem não emitiu
-    responde = mundo.ac2.emitir("RESPONDE TESTE", tipo=None, cpf=None, uso="ocsp")
+    responde = mundo.ac2.emitir("RESPONDE TESTE", tipo=None, cpf=None, uso="ocsp", sem_conferir=True)
     assert um(pdf, mundo, fontes=Fontes(ls, {url: mundo.ac2.ocsp(e, por=responde)}))["resultado"] == "icp_brasil"
     comum = mundo.ac2.emitir("OUTRA PESSOA", tipo=None, cpf=None)
     assert estados(um(pdf, mundo, fontes=Fontes(ls, {url: mundo.ac2.ocsp(e, por=comum)})))["revogacao"] == "nao_conferido"         # sem o uso de OCSP
     sem = Fontes(ls, {})
     um(sim.assinar(mundo.ac2.emitir()), mundo, fontes=sem)
     assert all(t == "lcr" for t, _ in sem.pedidos)
+
+
+@pytest.mark.parametrize("quando", [
+    dict(de=-0.1, ate=1, produzida_em=AGORA - 20 * DIA),       # só a hora da resposta é antiga
+    dict(de=-20, ate=1, produzida_em=AGORA - 20 * DIA),        # tudo antigo, com prazo que chega até hoje
+    dict(de=-0.1, ate=1),
+])
+def test_ocsp_de_chave_vencida_nao_serve(mundo, quando):
+    """Quem fica com uma chave vencida escreve a data que quiser: nenhuma data da própria resposta prova que ela é daquele tempo."""
+    url = "http://ocsp.icp-teste.com.br/"
+    e = mundo.ac2.emitir(url_ocsp=url)
+    vencido = mundo.ac2.emitir("RESPONDE VENCIDO", tipo=None, cpf=None, uso="ocsp", sem_conferir=True, de=-30, ate=-10)
+    a = um(sim.assinar(e), mundo, fontes=Fontes(mundo.lcrs()[:2], {url: mundo.ac2.ocsp(e, por=vencido, **quando)}))
+    assert estados(a)["revogacao"] == "nao_conferido" and a["resultado"] != "icp_brasil"
+
+
+def test_ocsp_de_quem_pode_estar_revogado_precisa_de_lcr(mundo):
+    """Sem a marca “não conferir” (RFC 6960, 4.2.2.2.1), a situação de quem responde vem de uma LCR; a palavra dele não basta."""
+    url, ponto = "http://ocsp.icp-teste.com.br/", "http://lcr.icp-teste.com.br/responde.crl"
+    e = mundo.ac2.emitir(url_ocsp=url)
+    responde = mundo.ac2.emitir("RESPONDE TESTE", tipo=None, cpf=None, uso="ocsp", urls=[ponto])
+    so_dele = x509.IssuingDistributionPoint([x509.UniformResourceIdentifier(ponto)], None, False, False, None, False, False)
+    pdf, ls, boa = sim.assinar(e), mundo.lcrs()[:2], mundo.ac2.ocsp(e, por=responde)
+    limpa, revogada = mundo.ac2.lcr(extra=so_dele), mundo.ac2.lcr((responde, AGORA - 2 * DIA), extra=so_dele)
+    assert estados(um(pdf, mundo, ls, rede={url: boa}))["revogacao"] == "nao_conferido"
+    assert um(pdf, mundo, [*ls, limpa], rede={url: boa})["resultado"] == "icp_brasil"
+    assert um(pdf, mundo, ls, rede={url: boa, ponto: limpa})["resultado"] == "icp_brasil"
+    antiga = mundo.ac2.ocsp(e, por=responde, de=-5, ate=1, produzida_em=AGORA - 5 * DIA)      # com data de antes da revogação
+    for resposta in (boa, antiga):
+        assert estados(um(pdf, mundo, [*ls, revogada], rede={url: resposta}))["revogacao"] == "nao_conferido"
+
+
+def test_ocsp_posterior_ao_vencimento_do_certificado_nao_serve(mundo):
+    """Depois do vencimento quem responde pode já ter esquecido a revogação, como numa LCR."""
+    e = mundo.ac2.emitir(de=-300, ate=-10)
+    pdf = sim.assinar(e, quando=AGORA - 20 * DIA, tsa=mundo.tempo, carimbo_em=AGORA - 20 * DIA)
+    ls = [mundo.raiz.lcr(), mundo.ac1.lcr(), mundo.ac2.lcr(extra=x509.IssuingDistributionPoint([x509.UniformResourceIdentifier(mundo.ac2.url)],
+                                                                                              None, False, False, None, False, False))]
+    na_epoca = sim.guardar_no_documento(pdf, ocsps=[mundo.ac2.ocsp(e, de=-15, ate=-12)])
+    depois = sim.guardar_no_documento(pdf, ocsps=[mundo.ac2.ocsp(e, de=-5, ate=1)])
+    assert estados(um(na_epoca, mundo, ls))["revogacao"] == "confirmado"
+    assert estados(um(depois, mundo, ls))["revogacao"] == "nao_conferido"
 
 
 def test_busca_a_lcr_na_internet_e_guarda(mundo, assinado):
@@ -615,7 +704,10 @@ def test_lcr_gigante_e_lenta_param(repositorio, monkeypatch):
 
 def test_enderecos_liberados_de_fabrica_e_configurados(monkeypatch):
     monkeypatch.delenv("AUTOSPDF_ICP_ENDERECOS", raising=False)
-    assert "acraiz.icpbrasil.gov.br" in icp_rede.enderecos_liberados()
+    # os pontos de LCR das autoridades em vigor no pacote do ITI de 12/2026
+    assert {"acraiz.icpbrasil.gov.br", "lcr.acjus.jus.br", "syngularid.com.br", "icp-brasil.syngularid.com.br", "www.digitalsigncertificadora.com.br",
+            "www.certificadodigital.com.br", "lcr.certificados.com.br", "repositorio.acdigital.com.br", "repositorio2.acdigital.com.br",
+            "lcr1.prodesp.sp.gov.br", "lcr2.prodesp.sp.gov.br"} <= set(icp_rede.enderecos_liberados())
     monkeypatch.setenv("AUTOSPDF_ICP_ENDERECOS", "lcr.exemplo.com.br, *.outra.com.br")
     assert icp_rede.enderecos_liberados() == ("lcr.exemplo.com.br", "*.outra.com.br")
     for ruim in ("*", "*.br", "*.com.br", "10.0.0.1", "http://x.com.br"):
@@ -661,6 +753,28 @@ def test_pacote_separa_raizes_e_autoridades(mundo):
     assert [c.subject.rfc4514_string() for c in r.raizes] == [mundo.raiz.cert.subject.rfc4514_string()] and len(r.autoridades) == 2
     assert len(icp_guarda.ler_pacote(sim.pacote_p7b(mundo.gov_raiz, mundo.gov)[0]).raizes) == 1
     assert len(icp_guarda.ler_pacote(mundo.raiz.der).raizes) == 1
+
+
+def test_pacote_liga_autoridade_com_o_nome_do_emissor_em_outra_codificacao(mundo):
+    ac, _ = _escrita_de_outro_jeito(mundo)
+    r = icp_guarda.ler_pacote(sim.pacote_zip(mundo.raiz, mundo.ac1, ac)[0])
+    assert len(icp_guarda._ligadas(r.autoridades, r.raizes)) == 2
+
+
+TIPO_DE_CHAVE = "06072a8648ce3d0209"        # não existe; faz o papel da curva da raiz v7 do ITI, que a biblioteca não lê
+
+
+def test_raiz_que_nao_da_para_conferir_sai_com_o_nome_e_o_motivo(plataforma, adm, limpo, mundo):
+    nova = sim.refeito(sim.Autoridade("Autoridade Certificadora Raiz Brasileira v97 TESTE"), tipo_de_chave=TIPO_DE_CHAVE)
+    velha = sim.refeito(sim.Autoridade("Autoridade Certificadora Raiz Brasileira v91 TESTE", de=-5000, ate=-100), algoritmo="sha1")
+    p = propor(adm, *sim.pacote_zip(mundo.raiz, nova, velha, mundo.ac1)).json()
+    assert [x["nome"] for x in p["raizes"]] == [icp_brasil.nome_de(mundo.raiz.cert.subject)] and p["ilegiveis"] == 0
+    fora = {x["nome"][-9:]: x for x in p["nao_conferidas"]}
+    assert set(fora) == {"v97 TESTE", "v91 TESTE"}
+    assert "não conhece" in fora["v97 TESTE"]["motivo"] and fora["v97 TESTE"]["vencida"] is False
+    assert "SHA-1" in fora["v91 TESTE"]["motivo"] and fora["v91 TESTE"]["vencida"] is True
+    so = propor(adm, *sim.pacote_zip(nova))
+    assert so.status_code == 422 and "v97 TESTE" in so.json()["erro"]["mensagem"] and "não conhece" in so.json()["erro"]["mensagem"]
 
 
 def test_pacote_malformado_ou_gigante_e_recusado(mundo, monkeypatch):
@@ -910,6 +1024,19 @@ def test_internet_nasce_desligada_e_so_busca_quando_ligada(plataforma, adm, pess
     assert acoes(e, "icp.configurar")[-1]["detalhe"] == {"internet": True, "internet_antes": False}
     enviado = json.dumps([(h, p, c) for h, p, c in Repositorio.vistos])
     assert "a.pdf" not in enviado and CPF not in enviado and "FULANA" not in enviado
+
+
+def test_lista_guardada_e_achada_com_o_nome_em_outra_escrita(plataforma, adm, e, limpo, mundo):
+    instalar(adm, mundo)
+    fontes = icp_guarda.FontesDaInstalacao(e.banco, None, False)
+    assert importar_lcr(adm, mundo.ac1.lcr(emissor=sim.noutra_escrita(mundo.ac1.cert.subject))).status_code == 201
+    assert len(fontes.guardadas(mundo.ac1.cert)) == 1
+    # a que uma versão anterior guardou, com a chave pelos bytes do nome, continua servindo
+    assert importar_lcr(adm, mundo.ac2.lcr()).status_code == 201
+    with e.banco.conexao() as c:
+        c.execute("UPDATE icp_lcrs SET emissor = %s WHERE emissor_nome = %s",
+                  (hashlib.sha256(mundo.ac2.cert.subject.public_bytes()).hexdigest(), icp_brasil.nome_de(mundo.ac2.cert.subject)))
+    assert len(fontes.guardadas(mundo.ac2.cert)) == 1
 
 
 def test_lcr_da_internet_sai_ao_vencer_e_a_importada_fica(plataforma, adm, e, limpo, mundo):

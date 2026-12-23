@@ -56,6 +56,7 @@ class ErroProposta(Exception):
 class Pacote:
     raizes: list[x509.Certificate] = field(default_factory=list)
     autoridades: list[x509.Certificate] = field(default_factory=list)
+    nao_conferidas: list[tuple[x509.Certificate, str]] = field(default_factory=list)     # raízes que ficam de fora, com o motivo
     ilegiveis: int = 0
 
 
@@ -68,15 +69,33 @@ def _sha(c: x509.Certificate) -> str:
 
 
 def _emissor(n: x509.Name) -> str:
+    return hashlib.sha256(json.dumps(icp_brasil.chave_do_nome(n)).encode()).hexdigest()
+
+
+def _emissor_antigo(n: x509.Name) -> str:
+    """Como a primeira versão guardava as listas: pelos bytes do nome, que mudam com a codificação."""
     return hashlib.sha256(n.public_bytes()).hexdigest()
 
 
 def _emitiu(emissor: x509.Certificate, c: x509.Certificate) -> bool:
     try:
-        c.verify_directly_issued_by(emissor)
+        icp_brasil.conferir_emissao(c, emissor)
         return True
     except (InvalidSignature, ValueError, TypeError, UnsupportedAlgorithm):
         return False
+
+
+def _porque_nao(raiz: x509.Certificate) -> str:
+    """Por que a raiz não pode ser conferida com a própria chave, ou vazio se pode."""
+    if fraco := icp_brasil.resumo_fraco(raiz):
+        return f"usa um algoritmo antigo ({fraco}), que já não dá garantia"
+    try:
+        icp_brasil.conferir_emissao(raiz, raiz)
+    except (UnsupportedAlgorithm, TypeError):
+        return "usa um algoritmo que esta versão não conhece"
+    except (InvalidSignature, ValueError):
+        return "não confere com a própria chave"
+    return ""
 
 
 # ------------------------------------------------------------------ leitura do pacote
@@ -138,13 +157,16 @@ def ler_pacote(dados: bytes) -> Pacote:
                 r.ilegiveis += 1
             elif not icp_brasil.e_autoridade(c):
                 continue
-            elif c.subject != c.issuer:
+            elif icp_brasil.chave_do_nome(c.subject) != icp_brasil.chave_do_nome(c.issuer):
                 r.autoridades.append(c)
-            elif _emitiu(c, c):
-                r.raizes.append(c)
+            elif motivo := _porque_nao(c):
+                r.nao_conferidas.append((c, motivo))
             else:
-                r.ilegiveis += 1
+                r.raizes.append(c)
     if not r.raizes and not r.autoridades:
+        if r.nao_conferidas:
+            c, motivo = r.nao_conferidas[0]
+            raise PacoteInvalido(f"A raiz {icp_brasil.nome_de(c.subject)} {motivo}. Ela não pode ser guardada.")
         raise PacoteInvalido("Não há certificado de autoridade neste arquivo.")
     return r
 
@@ -157,18 +179,19 @@ def sha512_publicado(texto: str) -> str:
 
 def _ligadas(autoridades: list[x509.Certificate], raizes: list[x509.Certificate]) -> list[x509.Certificate]:
     """Só as autoridades que chegam a uma destas raízes, pela assinatura."""
-    por_nome: dict[x509.Name, list[x509.Certificate]] = {}
+    nome = icp_brasil.chave_do_nome
+    por_nome: dict[tuple, list[x509.Certificate]] = {}
     for c in raizes:
-        por_nome.setdefault(c.subject, []).append(c)
+        por_nome.setdefault(nome(c.subject), []).append(c)
     faltam, ligadas = list(autoridades), []
     for _ in range(icp_brasil.MAX_NIVEIS):
-        novas = [c for c in faltam if any(_emitiu(e, c) for e in por_nome.get(c.issuer, ()))]
+        novas = [c for c in faltam if any(_emitiu(e, c) for e in por_nome.get(nome(c.issuer), ()))]
         if not novas:
             break
         ligadas += novas
         faltam = [c for c in faltam if c not in novas]
         for c in novas:
-            por_nome.setdefault(c.subject, []).append(c)
+            por_nome.setdefault(nome(c.subject), []).append(c)
     return ligadas
 
 
@@ -205,6 +228,8 @@ def propor(c, dados: bytes, publicado: str, cadeia: str, origem: str, usuario_id
     neste = {x["sha256"] for x in raizes}
     resumo = {"raizes": sorted(raizes, key=lambda x: x["valida_de"], reverse=True), "autoridades_novas": sum(_sha(a) not in conhecidas for a in ligadas),
               "autoridades_sem_raiz": len(p.autoridades) - len(ligadas), "ilegiveis": p.ilegiveis, "sha512_conferido": conferido,
+              "nao_conferidas": [{"nome": icp_brasil.nome_de(x.subject), "motivo": m, "valida_ate": x.not_valid_after_utc.isoformat(),
+                                  "vencida": x.not_valid_after_utc < agora} for x, m in p.nao_conferidas],
               "fora_do_pacote": [{"sha256": k, "nome": g["nome"], "vencida": g["valida_ate"] < agora} for k, g in guardadas.items()
                                  if g["cadeia"] == cadeia and g["situacao"] == "confiavel" and k not in neste]}
     c.execute("SELECT pg_advisory_xact_lock(727272084)")
@@ -303,7 +328,7 @@ def importar_lcr(c, dados: bytes) -> dict:
     if lista is None:
         raise LcrInvalida("O arquivo não é uma lista de certificados revogados (LCR).")
     ders = [r["der"] for r in c.execute("SELECT der FROM icp_raizes WHERE situacao = 'confiavel' UNION ALL SELECT der FROM icp_autoridades").fetchall()]
-    de_quem = [a for d in ders if (a := icp_brasil.carregar(bytes(d))) and a.subject == lista.issuer]
+    de_quem = [a for d in ders if (a := icp_brasil.carregar(bytes(d))) and icp_brasil.chave_do_nome(a.subject) == icp_brasil.chave_do_nome(lista.issuer)]
     if not de_quem:
         raise LcrInvalida("A autoridade desta lista não está guardada nesta instalação. Atualize as raízes primeiro.")
     if not any(icp_brasil.assinatura_da_lcr_confere(lista, a) for a in de_quem):
@@ -353,8 +378,8 @@ class FontesDaInstalacao(Fontes):
 
     def guardadas(self, emissor: x509.Certificate) -> list[bytes]:
         with self.banco.conexao() as c:
-            return [bytes(r["der"]) for r in c.execute("SELECT der FROM icp_lcrs WHERE emissor = %s ORDER BY emitida_em DESC LIMIT %s",
-                                                       (_emissor(emissor.subject), LISTAS_POR_AUTORIDADE)).fetchall()]
+            return [bytes(r["der"]) for r in c.execute("SELECT der FROM icp_lcrs WHERE emissor = ANY(%s) ORDER BY emitida_em DESC LIMIT %s",
+                                                       ([_emissor(emissor.subject), _emissor_antigo(emissor.subject)], LISTAS_POR_AUTORIDADE)).fetchall()]
 
     def buscar(self, url: str, tipo: str) -> bytes:
         if self.cliente is None or not self.ligada:

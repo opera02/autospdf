@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-23 ("Remover informação oculta" sem nada a remover, seção 3.27).
+Última atualização: 2026-12-23 (raízes verdadeiras do ITI, respostas OCSP e "Remover informação oculta", seção 3.27).
 
 ## 1. Revisões fixadas
 
@@ -29,7 +29,7 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 
 ## 3. Última verificação
 
-- **"Remover informação oculta" sem nada a remover** (seção 3.27), em 2026-12-23, com o núcleo local: os dois arquivos de teste ligados passam inteiros (92 passed).
+- **Raízes verdadeiras do ITI, respostas OCSP e "Remover informação oculta"** (seção 3.27): suíte completa **2.047 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 05:58–06:10 UTC, com o núcleo local (`pytest-20261223T055802Z-*`).
 - **Arquivos de até 600 MB em todas as funções e conferência ICP-Brasil** (seções 3.26 e 3.25), em 2026-12-23 00:53–01:16 UTC: suíte completa **2.033 passed, 2 failed, 16 skipped, 1 xfailed**; os dois, de tempo, passaram depois de acertados (`pytest-20261223T005318Z-*`).
 - **Página mantida ao recarregar, instruções da API e PRs 11 a 13** (seção 3.23), em 2026-12-22 20:43–20:56 UTC: suíte completa **1.636 passed, 0 failed, 17 skipped, 1 xfailed** (`pytest-20261222T204317Z-*`).
 - **PDFs de centenas de MB** (seção 3.22), em 2026-12-22: `verificar_arquivo_grande.py` **ok** com 302 MB, com os contêineres no limite calculado, e com 600 MB só no envio, nas páginas e no download; suíte completa **1.609 passed, 1 failed, 16 skipped, 1 xfailed**, e o que falhou passou contra a imagem do núcleo (`pytest-20261222T193339Z-*`).
@@ -172,14 +172,32 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
 
-### 3.27 "Remover informação oculta" sem nada a remover (2026-12-23)
+### 3.27 Raízes verdadeiras do ITI, respostas OCSP e "Remover informação oculta" (2026-12-23)
 
-Falha achada no ensaio do servidor (seção 3.26): num PDF sem nada das categorias escolhidas, a operação aparecia como falha do componente.
+Pedido: testar aqui o pacote de raízes do ITI, avaliar o PR 14 e corrigir a falha achada no ensaio do servidor. Cada correção tem teste visto falhar antes.
 
-- A mensagem agora diz que não há o que remover. Se o arquivo guarda versões anteriores, que quem o recebe pode recuperar, ela avisa e indica "Reparar", que regrava o arquivo inteiro.
-- O PDF do `verificar_arquivo_grande.py` passou a ter metadados, para o ensaio remover alguma coisa de verdade.
-- **Testes**, vistos falhar antes: [`test_y_oculto_acessibilidade.py`](../plataforma/testes/test_y_oculto_acessibilidade.py) e [`test_z_operacoes_grandes.py`](../plataforma/testes/test_z_operacoes_grandes.py). Os dois arquivos passam inteiros (92 passed).
-- A imagem do Docker não foi recompilada aqui.
+**Pacote do ITI** (`ACcompactadox.zip`, 348 arquivos, SHA-512 igual ao publicado), instalado numa instância de teste:
+
+| Conferido | Resultado |
+|---|---|
+| SHA-512 com um dígito trocado, ou sem SHA-512 | Recusado; nada muda |
+| Proposta | Pronta em 0,3 s: 8 raízes novas (v2, v4, v5, v6, v10 a v13); a v3 sai como revogada e não pode ser marcada |
+| Autoridades | 269 chegam a uma raiz, com todas as 189 em vigor, e os 269 caminhos passam nas regras do padrão |
+| Certificado forjado em nome da raiz v10 | Reprovado |
+
+Defeitos que só o material verdadeiro mostrou, corrigidos em `icp_brasil.py`, `icp_guarda.py`, `icp_rede.py` e `web/icp.js`:
+
+- **Uma autoridade em vigor, a AC SAFEWEB CD V12, ficava sem raiz.** O nome do emissor está gravado nela em outra codificação, e a biblioteca compara os bytes. Agora os nomes são comparados como manda a RFC 5280, também nas listas de revogados, e a assinatura continua obrigatória. Nos 310 pares do pacote com nomes iguais, o resultado é o da biblioteca, menos nesse.
+- **Três raízes sumiam sem aviso:** a primeira e a v1, em SHA-1 e vencidas, e a **v7, que vale até 2038** e usa uma curva que a biblioteca não lê. A tela agora diz quais ficaram de fora e por quê. Nenhuma autoridade do pacote depende da v7.
+- **Dez endereços de LCR de autoridades em vigor não vinham liberados** (AC-JUS, Serasa, SyngularID, Digitalsign, AC Digital e Prodesp). Entraram na lista de fábrica; a resposta deles não foi testada.
+- **Duas frases enganavam:** cadeia em SHA-1 mandava atualizar as raízes, e certificado forjado em nome de uma autoridade guardada dizia que faltava o certificado dela.
+
+**Respostas OCSP (PR 14 do repositório público).** O problema existe: quem tivesse a chave vencida de um respondente OCSP poderia dizer hoje que um certificado revogado está bom. A correção proposta cobre só parte: com todas as datas da resposta recuadas, a chave vencida e a revogada continuavam aceitas (reproduzido com o patch aplicado). A daqui não usa as datas da resposta: o respondente precisa valer hoje e, se a autoridade não dispensou a consulta sobre ele, constar como não revogado numa LCR. Resposta posterior ao vencimento do certificado também não serve. Na dúvida, "não conferido". O PR não foi mesclado.
+
+**"Remover informação oculta"** num PDF sem nada das categorias escolhidas aparecia como falha do componente. Agora diz que não há o que remover e, se o arquivo guarda versões anteriores, avisa e indica "Reparar". O PDF do `verificar_arquivo_grande.py` passou a ter metadados, para o ensaio remover alguma coisa de verdade.
+
+- **Suíte completa:** **2.047 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 05:58–06:10 UTC, com o núcleo local (`pytest-20261223T055802Z-*`).
+- **Falta** (seção 4, item 21): documentos assinados com certificado real, LCR real, comparação com o VALIDAR e o serviço no Docker. SIG-07 continua **parcial**. A imagem do Docker não foi recompilada aqui.
 
 ### 3.26 Arquivos de até 600 MB em todas as funções (2026-12-22)
 
@@ -200,7 +218,7 @@ Pedido: levar a 600 MB tudo o que ainda parava em 95, 200 ou 300 MB, num só des
 - **Tela** conferida em computador e em 375 px, com o limite do servidor de teste em 2 MB por pedido: nuvens, celular, Office, imagens, edições por páginas e o assistente num PDF de 8 MB, que citou a página certa. Não foram vistos na tela a tarja e o anexo num PDF grande: só nos testes.
 - `verificar_arquivo_grande.py --operacoes tudo` repete a prova com todas as operações e as conversões. Aqui o roteiro só rodou com arquivos pequenos.
 - **Suíte completa** com tudo junto, em 2026-12-23 00:53–01:16 UTC, com o núcleo local e um Nextcloud 31 de teste: **2.033 passed, 2 failed, 16 skipped, 1 xfailed**. Os dois que falharam medem tempo, e a máquina estava sem memória livre: um contava no prazo a carga do Python, o outro comparava com uma espera curta demais. Os testes foram acertados, sem mudar o código do produto, e os dois arquivos passaram inteiros em três rodadas seguidas (138 passed cada) (`pytest-20261223T005318Z-*`).
-- **Ensaio no servidor com 150 MB**, na versão `7aa0a43` pública, em 2026-12-23: 88 etapas certas e 1 falha, a de "Remover informação oculta" (seção 3.27). As mais demoradas: efeito de digitalização 118 s, separar fotos 87 s, reparar 40 s; quase todas as outras, de 1 a 8 s. Pico: núcleo 2.996 MB, trabalhador 744 MB, plataforma 349 MB, verificador 133 MB, sem reinício nem morte por falta de memória.
+- **Ensaio no servidor com 150 MB**, na versão `7aa0a43` pública, em 2026-12-23: 88 etapas certas e 1 falha, a de "Remover informação oculta" (seção 3.27). As mais demoradas: efeito de digitalização 118 s, separar fotos 87 s, reparar 40 s; quase todas as outras, de 1 a 8 s. Pico: núcleo 2.996 MB, trabalhador 744 MB, plataforma 349 MB, verificador 133 MB, sem reinício nem morte por falta de memória. Com o PDF de 3.000 páginas, só a lista (2,2 s) e as páginas (até 2,6 s cada) foram medidas nessa versão; o OCR dele e os 600 MB não rodaram.
 - **Falta** (seção 4, item 20): o ensaio com 600 MB em todas as operações, num servidor. A imagem do Docker não foi recompilada aqui.
 
 ### 3.25 Conferência ICP-Brasil das assinaturas (2026-12-22)
@@ -663,7 +681,7 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
         --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt
     ```
     Depois, com o token ligado, assinar um PDF desse tamanho pela tela (só o titular).
-21. **Conferência ICP-Brasil com material real** (com ela, SIG-07 passa a validado): numa instância de teste, instalar as raízes do ITI ([`instalacao.md`](instalacao.md), seção 4.3.8), subir `compose.icp-brasil.yaml`, ligar a busca e comparar com o VALIDAR documentos de teste, sem dado de cliente, assinados com A1, A3, gov.br, certificado vencido e revogado.
+21. **Conferência ICP-Brasil com material real** (com ela, SIG-07 passa a validado): numa instância de teste, instalar as raízes do ITI ([`instalacao.md`](instalacao.md), seção 4.3.8; o pacote já foi conferido, seção 3.27), subir `compose.icp-brasil.yaml`, ligar a busca e comparar com o VALIDAR documentos de teste, sem dado de cliente, assinados com A1, A3, gov.br, certificado vencido e revogado.
 
 ## 5. Próximas etapas (ordem definida pelo usuário)
 

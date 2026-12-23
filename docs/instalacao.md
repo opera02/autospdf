@@ -434,7 +434,7 @@ A ferramenta **Validar assinaturas** confere a integridade, a cadeia até uma ra
    | Só as vigentes | `ACcompactado.zip` (cerca de 360 KB) | `hashsha512.txt` |
 
 2. Em **Administração → ICP-Brasil**, envie o pacote e cole o SHA-512 publicado. Se não conferir, o pacote é recusado.
-3. A tela mostra o que mudaria. Compare a impressão digital de cada raiz nova com a do [repositório da AC Raiz](https://www.gov.br/iti/pt-br/assuntos/repositorio/repositorio-ac-raiz), marque as que aceita e confirme. As v3, v8 e v9 foram revogadas e não podem ser aceitas.
+3. A tela mostra o que mudaria. Compare a impressão digital de cada raiz nova com a do [repositório da AC Raiz](https://www.gov.br/iti/pt-br/assuntos/repositorio/repositorio-ac-raiz), marque as que aceita e confirme. As v3, v8 e v9 foram revogadas e não podem ser aceitas. Três raízes do pacote completo ficam de fora, e a tela diz por quê: a primeira e a v1, em SHA-1 e vencidas, e a v7, de um algoritmo que esta versão não conhece. Assinaturas que cheguem a elas saem como não conferidas.
 
 Repita quando o ITI publicar uma raiz nova. Só a administração da instalação, com login, faz isso; chave de API não faz. Tudo fica na auditoria.
 
@@ -469,9 +469,14 @@ Desligada por padrão. Quem acessa a internet é um contêiner separado, o `icp`
 | Serpro | `repositorio.serpro.gov.br`, `certificados2.serpro.gov.br` |
 | Valid | `icp-brasil.validcertificadora.com.br`, `icp-brasil2.validcertificadora.com.br` |
 | Receita Federal | `www.receita.fazenda.gov.br` |
-| AC-JUS | `www.acjus.jus.br` |
+| AC-JUS | `www.acjus.jus.br`, `lcr.acjus.jus.br` |
+| Serasa | `www.certificadodigital.com.br`, `lcr.certificados.com.br` |
+| SyngularID | `syngularid.com.br`, `icp-brasil.syngularid.com.br` |
+| Digitalsign | `www.digitalsigncertificadora.com.br` |
+| AC Digital | `repositorio.acdigital.com.br`, `repositorio2.acdigital.com.br` |
+| Prodesp | `lcr1.prodesp.sp.gov.br`, `lcr2.prodesp.sp.gov.br` |
 
-Responderam em 2026-12-22. Os da Serasa e da Caixa não puderam ser confirmados e ficaram de fora. Quando faltar um endereço, o resultado diz qual: confira se é mesmo de uma autoridade credenciada e acrescente-o em `AUTOSPDF_ICP_ENDERECOS`. Preencher essa variável troca a lista inteira, então copie também os acima.
+São os endereços que aparecem nas autoridades em vigor do pacote do ITI de 12/2026. Os até a Receita Federal, mais `www.acjus.jus.br`, responderam em 2026-12-22; os outros não foram testados. A Caixa não tem autoridade em vigor nesse pacote. Quando faltar um endereço, o resultado diz qual: confira se é mesmo de uma autoridade credenciada e acrescente-o em `AUTOSPDF_ICP_ENDERECOS`. Preencher essa variável troca a lista inteira, então copie também os acima.
 
 O que saber antes de ligar:
 

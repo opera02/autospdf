@@ -31,6 +31,7 @@ from asn1crypto import x509 as ax509
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, padding, rsa
 from cryptography.hazmat.primitives.serialization import Encoding
 from cryptography.x509 import ocsp
 from cryptography.x509.oid import AuthorityInformationAccessOID, ExtendedKeyUsageOID, ExtensionOID, NameOID
@@ -212,6 +213,43 @@ def _der(c: x509.Certificate) -> bytes:
     return c.public_bytes(Encoding.DER)
 
 
+def chave_do_nome(n: x509.Name) -> tuple:
+    """Nomes iguais pela RFC 5280 (7.1): mesmo texto, sem contar codificação, caixa e espaço repetido. No pacote do ITI há autoridade em vigor com
+    o nome do emissor gravado em outra codificação."""
+    return tuple(tuple(sorted((a.oid.dotted_string, " ".join(a.value.split()).casefold() if isinstance(a.value, str) else a.value.hex()) for a in r))
+                 for r in n.rdns)
+
+
+def resumo_fraco(c: x509.Certificate) -> str:
+    """"SHA-1", "MD5"… quando é com um deles que o certificado foi assinado."""
+    try:
+        return _FRACOS.get(ax509.Certificate.load(_der(c))["signature_algorithm"].hash_algo, "")
+    except ValueError:                     # algoritmo que não diz o resumo, ou desconhecido
+        return ""
+
+
+def conferir_emissao(c: x509.Certificate, emissor: x509.Certificate) -> None:
+    """Confere o certificado com a chave do emissor. InvalidSignature ou ValueError: não foi ele. UnsupportedAlgorithm ou TypeError: não dá para saber."""
+    if chave_do_nome(c.issuer) != chave_do_nome(emissor.subject):
+        raise ValueError("o emissor é outro")
+    a = ax509.Certificate.load(_der(c))
+    if a.issuer.dump() == ax509.Certificate.load(_der(emissor)).subject.dump():
+        c.verify_directly_issued_by(emissor)
+        return
+    # A biblioteca compara os nomes byte a byte. Quando só a escrita muda, a assinatura é conferida aqui, com as mesmas exigências dela.
+    if a["signature_algorithm"].dump() != a["tbs_certificate"]["signature"].dump() or resumo_fraco(c):
+        raise ValueError("algoritmo recusado")
+    chave, como = emissor.public_key(), c.signature_algorithm_parameters
+    if isinstance(chave, rsa.RSAPublicKey) and isinstance(como, (padding.PKCS1v15, padding.PSS)):
+        chave.verify(c.signature, c.tbs_certificate_bytes, como, c.signature_hash_algorithm)
+    elif isinstance(chave, ec.EllipticCurvePublicKey) and isinstance(como, ec.ECDSA):
+        chave.verify(c.signature, c.tbs_certificate_bytes, como)
+    elif isinstance(chave, (ed25519.Ed25519PublicKey, ed448.Ed448PublicKey)):
+        chave.verify(c.signature, c.tbs_certificate_bytes)
+    else:
+        raise ValueError("a chave não é do algoritmo da assinatura")
+
+
 def _extensao(c, classe):
     try:
         return c.extensions.get_extension_for_class(classe).value
@@ -350,11 +388,11 @@ class _Documento:
         return tuple(saida)
 
     @staticmethod
-    def _indexar(ders) -> dict[x509.Name, list[x509.Certificate]]:
-        indice: dict[x509.Name, list[x509.Certificate]] = {}
+    def _indexar(ders) -> dict[tuple, list[x509.Certificate]]:
+        indice: dict[tuple, list[x509.Certificate]] = {}
         for d in dict.fromkeys(ders):
             if c := carregar(d):
-                indice.setdefault(c.subject, []).append(c)
+                indice.setdefault(chave_do_nome(c.subject), []).append(c)
         return indice
 
     def conferir(self, campos) -> list[dict]:
@@ -451,7 +489,7 @@ class _Documento:
             if gasto[0] > MAX_TENTATIVAS:
                 raise _Esgotado
             try:
-                c.verify_directly_issued_by(emissor)
+                conferir_emissao(c, emissor)
                 self._emitiu[chave] = True
             except (UnsupportedAlgorithm, TypeError) as e:
                 raise _SemSuporte(c.signature_algorithm_oid.dotted_string) from e
@@ -468,10 +506,11 @@ class _Documento:
             return caminho
         if len(caminho) >= MAX_NIVEIS:
             return None
+        de = chave_do_nome(c.issuer)
         for _, r in self.raizes:
-            if r.subject == c.issuer and self._foi_emitido(c, r, gasto):
+            if chave_do_nome(r.subject) == de and self._foi_emitido(c, r, gasto):
                 return [*caminho, r]
-        for a in (*extras.get(c.issuer, ()), *self.indice.get(c.issuer, ())):
+        for a in (*extras.get(de, ()), *self.indice.get(de, ())):
             if a not in caminho and e_autoridade(a) and self._foi_emitido(c, a, gasto) and (r := self._subir(a, extras, gasto, caminho, maior)):
                 return r
         return None
@@ -510,7 +549,7 @@ class _Documento:
         topo = trecho[-1]
         falta, org = nome_de(topo.issuer), _atributo(topo.issuer, NameOID.ORGANIZATION_NAME)
         nomes = [f"{_atributo(n)} {_atributo(n, NameOID.ORGANIZATION_NAME)}" for c in trecho for n in (c.subject, c.issuer)]
-        if any(r.subject == topo.issuer for _, r in self.raizes):
+        if any(chave_do_nome(r.subject) == chave_do_nome(topo.issuer) for _, r in self.raizes):
             return _Cadeia(REPROVADO, "problema", f"O certificado diz que foi emitido por {falta}, mas a assinatura dessa raiz não confere.")
         if org != ORGANIZACAO_ICP and any(_GOVBR.search(n) for n in nomes[1:]):     # o nome do titular não decide
             return _Cadeia(NAO_CONFERIDO, "govbr", f"O certificado se apresenta como do gov.br ({nome_de(trecho[0].issuer)}), que usa uma cadeia própria, fora da "
@@ -518,10 +557,16 @@ class _Documento:
         if org == ORGANIZACAO_ICP:
             if not self.tem_icp:
                 return _Cadeia(NAO_CONFERIDO, "desconhecida", "As raízes da ICP-Brasil ainda não foram guardadas nesta instalação.")
+            if fraco := resumo_fraco(topo):
+                return _Cadeia(NAO_CONFERIDO, "desconhecida", f"A cadeia usa um algoritmo antigo ({fraco}), que já não dá garantia.")
             if len(trecho) >= MAX_NIVEIS:
                 return _Cadeia(NAO_CONFERIDO, "desconhecida", f"A cadeia tem mais de {MAX_NIVEIS} níveis e não foi conferida.")
-            if topo.subject == topo.issuer:
+            if chave_do_nome(topo.subject) == chave_do_nome(topo.issuer):
                 return _Cadeia(NAO_CONFERIDO, "desconhecida", f"A raiz {falta} não está guardada nesta instalação. Quem administra pode atualizar as raízes.")
+            guardadas = self.indice.get(chave_do_nome(topo.issuer), ())
+            if guardadas and not any(self._emitiu.get((_der(topo), _der(a))) for a in guardadas):
+                return _Cadeia(NAO_CONFERIDO, "desconhecida", f"O certificado diz que foi emitido por {falta}, mas a assinatura não confere com a dessa autoridade "
+                                                              "guardada nesta instalação. Pode ser falso, ou de outra autoridade com o mesmo nome.")
             return _Cadeia(NAO_CONFERIDO, "desconhecida", f"Falta o certificado da autoridade {falta}. Ele não veio no documento nem está nesta instalação.")
         return _Cadeia(REPROVADO, "outra", f"O certificado foi emitido por {falta}, que não é da ICP-Brasil.")
 
@@ -669,7 +714,7 @@ class _Documento:
             self._situacoes[chave] = self._consultar(c, emissor, quando)
         return self._situacoes[chave]
 
-    def _consultar(self, c: x509.Certificate, emissor: x509.Certificate, quando: dt.datetime) -> _Situacao:
+    def _consultar(self, c: x509.Certificate, emissor: x509.Certificate, quando: dt.datetime, so_lcr: bool = False) -> _Situacao:
         motivos: list[str] = []
         servem: list[tuple[x509.CertificateRevocationList, str]] = []
 
@@ -703,6 +748,8 @@ class _Documento:
             revogacoes = [r for li, _ in servem if (r := _revogado_na_lista(li, c)) is not None]
             lista, origem = max(servem, key=lambda x: x[0].last_update_utc)
             return _Situacao(True, min(revogacoes, default=None), f"a LCR {origem} de {nome_de(emissor.subject)}, de {dia(lista.last_update_utc)}")
+        if so_lcr:
+            return _Situacao(False, motivo=next(iter(motivos), "nenhuma foi guardada"))
         return self._por_ocsp(c, emissor, quando, venceu, motivos)
 
     def _buscar(self, url: str, tipo: str) -> bytes:
@@ -730,7 +777,7 @@ class _Documento:
         lista = self._lcrs[sha]
         if lista is None:
             return None, "o arquivo recebido não é uma LCR"
-        if lista.issuer != c.issuer:
+        if chave_do_nome(lista.issuer) != chave_do_nome(c.issuer):
             return None, ""
         chave = (sha, _der(emissor))
         if chave not in self._lcr_ok:
@@ -771,13 +818,17 @@ class _Documento:
             basica = aocsp.OCSPResponse.load(der).basic_ocsp_response
             chave = ax509.Certificate.load(_der(emissor)).public_key["public_key"].contents[1:]
             quem = next((x for x in (emissor, *itertools.islice(r.certificates, 5)) if _responde(r, x)), None)
-            if quem is None or (quem != emissor and not self._delegado(quem, emissor, r.produced_at_utc)):
+            if quem is None:
                 return None
             VALIDADOR.validate_signature(basica["signature"].native, basica["tbs_response_data"].dump(), ax509.Certificate.load(_der(quem)).public_key,
                                          basica["signature_algorithm"])
+            if quem != emissor and not self._delegado(quem, emissor):
+                return None
             for u in itertools.islice(r.responses, 20):
                 a = u.hash_algorithm
                 if (u.serial_number, u.issuer_name_hash, u.issuer_key_hash) != (c.serial_number, _resumir(c.issuer.public_bytes(), a), _resumir(chave, a)):
+                    continue
+                if u.this_update_utc > c.not_valid_after_utc:       # quem responde pode já ter esquecido um certificado vencido
                     continue
                 if u.this_update_utc > self.agora + FOLGA or (u.next_update_utc or u.this_update_utc + dt.timedelta(days=1)) < quando:
                     continue
@@ -790,9 +841,16 @@ class _Documento:
             return None
         return None
 
-    def _delegado(self, quem: x509.Certificate, emissor: x509.Certificate, quando: dt.datetime) -> bool:
+    def _delegado(self, quem: x509.Certificate, emissor: x509.Certificate) -> bool:
+        """Quem responde pela autoridade precisa valer hoje. As datas da resposta não servem de prova: são escritas por quem tem a chave, e uma chave
+        vencida ou revogada escreveria uma data antiga."""
         uso = _extensao(quem, x509.ExtendedKeyUsage)
-        return uso is not None and ExtendedKeyUsageOID.OCSP_SIGNING in uso and _valiam([quem], quando) and self._foi_emitido(quem, emissor, [0])
+        if uso is None or ExtendedKeyUsageOID.OCSP_SIGNING not in uso or not _valiam([quem], self.agora) or not self._foi_emitido(quem, emissor, [0]):
+            return False
+        if _extensao(quem, x509.OCSPNoCheck) is not None:          # RFC 6960, 4.2.2.2.1: a autoridade dispensa a consulta sobre ele
+            return True
+        s = self._consultar(quem, emissor, self.agora, so_lcr=True)
+        return s.sabe and s.revogado_em is None
 
     # ---------------------------------------------------------------- política
     def _politica(self, s: EmbeddedPdfSignature) -> tuple[str, str]:
@@ -1044,5 +1102,5 @@ def _revogado_na_lista(lista: x509.CertificateRevocationList, c: x509.Certificat
 
 def _responde(r: ocsp.OCSPResponse, c: x509.Certificate) -> bool:
     if r.responder_name is not None:
-        return r.responder_name == c.subject
+        return chave_do_nome(r.responder_name) == chave_do_nome(c.subject)
     return r.responder_key_hash == hashlib.sha1(ax509.Certificate.load(_der(c)).public_key["public_key"].contents[1:], usedforsecurity=False).digest()

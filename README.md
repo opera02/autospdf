@@ -81,7 +81,7 @@ não abra uma issue pública.
 
 ## O que o projeto não promete
 
-- **Validade jurídica.** A plataforma assina e confere a integridade, mas não garante validade jurídica. A conferência ICP-Brasil é técnica, foi testada só com certificados sintéticos e exige que a administração instale as raízes do ITI ([como](docs/instalacao.md#438-conferência-icp-brasil)). O resultado oficial é o do VALIDAR, do ITI.
+- **Validade jurídica.** A plataforma assina e confere a integridade, mas não garante validade jurídica. A conferência ICP-Brasil é técnica, foi testada com as raízes do ITI, mas só com assinaturas sintéticas, e exige que a administração instale as raízes do ITI ([como](docs/instalacao.md#438-conferência-icp-brasil)). O resultado oficial é o do VALIDAR, do ITI.
 - **Conformidade com a LGPD.** Ela depende de como o escritório usa e administra o sistema.
 - **Tarja infalível.** A verificação reduz o risco, mas não substitui a conferência humana.
 - **Paridade total com os planos pagos do Stirling-PDF.** De 106 itens acompanhados, 94 estão validados por teste, 11 parciais e 1 fora do

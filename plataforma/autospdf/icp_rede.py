@@ -36,10 +36,12 @@ MAX_URL_OCSP = 1500
 _ITI = "https://acraiz.icpbrasil.gov.br/credenciadas/CertificadosAC-ICP-Brasil/"
 PACOTES = {"vigente": (_ITI + "ACcompactado.zip", _ITI + "hashsha512.txt"), "completa": (_ITI + "ACcompactadox.zip", _ITI + "hashsha512x.txt")}
 
-# Autoridades cujos endereços de LCR responderam em 12/2026. Outros entram por AUTOSPDF_ICP_ENDERECOS.
+# Os pontos de LCR das autoridades em vigor no pacote do ITI de 12/2026, mais um da AC-JUS. Outros entram por AUTOSPDF_ICP_ENDERECOS.
 ENDERECOS = ("acraiz.icpbrasil.gov.br", "icp-brasil.certisign.com.br", "icp-brasil.outralcr.com.br", "ccd.acsoluti.com.br", "ccd2.acsoluti.com.br",
              "repositorio.acsafeweb.com.br", "repositorio2.acsafeweb.com.br", "repositorio.serpro.gov.br", "certificados2.serpro.gov.br",
-             "icp-brasil.validcertificadora.com.br", "icp-brasil2.validcertificadora.com.br", "www.receita.fazenda.gov.br", "www.acjus.jus.br")
+             "icp-brasil.validcertificadora.com.br", "icp-brasil2.validcertificadora.com.br", "www.receita.fazenda.gov.br", "www.acjus.jus.br",
+             "lcr.acjus.jus.br", "syngularid.com.br", "icp-brasil.syngularid.com.br", "www.digitalsigncertificadora.com.br", "www.certificadodigital.com.br",
+             "lcr.certificados.com.br", "repositorio.acdigital.com.br", "repositorio2.acdigital.com.br", "lcr1.prodesp.sp.gov.br", "lcr2.prodesp.sp.gov.br")
 _LIBERADO = re.compile(r"(\*\.)?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})")
 _SUFIXOS_PUBLICOS = re.compile(r"(?:com|gov|org|net|edu|jus|leg|mp|adv|ind)\.br")
 _MENSAGENS = {

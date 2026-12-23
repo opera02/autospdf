@@ -85,8 +85,20 @@ function proposta(p, t, agir) {
     el("p", { class: "ajuda", texto: p.sha512_conferido ? "O SHA-512 do pacote confere com o informado." : "O SHA-512 deste pacote não foi conferido. Compare a impressão digital da raiz com a publicada antes de aceitar." }),
     novas.length ? null : el("p", { texto: "Não há raiz nova neste pacote." }), lista,
     el("p", { class: "ajuda", texto: `${plural(p.autoridades_novas, "autoridade nova", "autoridades novas")}, sem confiança própria: só ajudam a montar o caminho até a raiz.` }),
+    deFora(p),
     fora.length ? el("p", { class: "ajuda", texto: `Guardadas aqui e ausentes do pacote: ${fora.map((x) => x.nome + (x.vencida ? " (vencida)" : "")).join(", ")}. Elas continuam valendo; se o ITI revogou alguma, retire a confiança abaixo.` }) : null,
     el("div", { class: "linha-botoes acoes-proposta" }, aceitar, recusar));
+}
+
+// O que veio no pacote e não entra, para ninguém pensar que entrou.
+function deFora(p) {
+  const nao = p.nao_conferidas || [];
+  const resto = [p.autoridades_sem_raiz ? `${plural(p.autoridades_sem_raiz, "autoridade ficou de fora, porque a raiz dela não está", "autoridades ficaram de fora, porque a raiz delas não está")} entre as que podem ser conferidas` : "",
+    p.ilegiveis ? `${plural(p.ilegiveis, "arquivo não pôde ser lido", "arquivos não puderam ser lidos")}` : ""].filter(Boolean).join("; ");
+  if (!nao.length && !resto) return null;
+  return el("div", {}, nao.length ? el("p", { class: "ajuda", texto: "Raízes do pacote que esta versão não confere. Assinaturas que cheguem a elas saem como não conferidas:" }) : null,
+    nao.length ? el("ul", { class: "ajuda" }, ...nao.map((x) => el("li", { texto: `${x.nome}: ${x.motivo} (${x.vencida ? "vencida" : "vale até"} ${x.vencida ? "em " : ""}${dia(x.valida_ate)})` }))) : null,
+    resto ? el("p", { class: "ajuda", texto: resto.charAt(0).toUpperCase() + resto.slice(1) + "." }) : null);
 }
 
 function raizes(r, t, agir) {
