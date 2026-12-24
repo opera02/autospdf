@@ -42,7 +42,8 @@ class _Ficam:
         if not isinstance(o, DictionaryObject) or isinstance(o, StreamObject):
             return False
         tipo = _valor(o, "/Type")
-        if tipo == "/Page" or (tipo is None and "/Contents" in o and "/Resources" in o):
+        # sem /Type, o que diz que é página é o /Contents: nela é um fluxo ou uma lista, e numa anotação é um texto
+        if tipo == "/Page" or (tipo is None and isinstance(_valor(o, "/Contents"), (StreamObject, ArrayObject))):
             return numero not in self.paginas
         return "/Rect" in o and _valor(o, "/Subtype") not in (None, "/Popup") and numero not in self.anotacoes and not _de_assinatura(o)
 

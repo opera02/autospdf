@@ -209,23 +209,28 @@ def test_a_espera_pelo_banco_nao_consome_a_hora_da_resposta(app, admin, estado, 
     obtida, conferindo, original, conferir = [], [], estado.banco.conexao, seguranca.conferir_senha
 
     def conferir_e_marcar(h, s):
-        conferindo.append(1)
+        conferindo.append(threading.get_ident())
         return conferir(h, s)
 
     @contextmanager
     def cheio():
-        if conferindo:   # só a conexão pedida depois do cálculo da senha demora
+        # só a conexão que o pedido de login abre depois do cálculo da senha: o sinal de vida também usa o banco, noutra linha
+        do_login = threading.get_ident() in conferindo
+        if do_login:
             time.sleep(0.6)
         with original() as c:
-            obtida.append(time.monotonic())
+            if do_login:
+                obtida.append(time.monotonic())
             yield c
 
     monkeypatch.setattr(seguranca, "conferir_senha", conferir_e_marcar)
     monkeypatch.setattr(estado.banco, "conexao", cheio)
     for email in ("ninguem@teste.local", u.email):
         conferindo.clear()
+        obtida.clear()
         assert _entrar(app, email).status_code == 401
-        assert time.monotonic() - obtida[-1] >= 0.35
+        fim = time.monotonic()
+        assert len(obtida) == 1 and fim - obtida[0] >= 0.35
 
 
 def test_links_inexistentes_tambem_somam_na_auditoria(app, estado, monkeypatch):

@@ -166,11 +166,14 @@ def test_vale_tambem_dentro_de_uma_automacao(contas, executor):
 def _sem_a_tres(*ligacoes) -> tuple[PdfReader, bytes]:
     """O arquivo como o núcleo o devolve: a página sai da lista, e o que aponta para ela continua."""
     w = PdfWriter(clone_from=io.BytesIO(_autos(*ligacoes)))
-    lista = w.root_object["/Pages"]["/Kids"]
-    del lista[FORA - 1]
-    w.root_object["/Pages"][N("/Count")] = I(3)
+    _tirar_da_lista(w)
     dados = ferramentas_pdf.sem_paginas_retiradas(_gravar(w))
     return PdfReader(io.BytesIO(dados)), dados
+
+
+def _tirar_da_lista(w):
+    del w.root_object["/Pages"]["/Kids"][FORA - 1]
+    w.root_object["/Pages"][N("/Count")] = I(3)
 
 
 def test_sem_nada_a_tirar_devolve_os_mesmos_bytes():
@@ -186,6 +189,31 @@ def test_o_que_e_das_paginas_que_ficam_continua():
     [campo] = r.trailer["/Root"]["/AcroForm"]["/Fields"][0]["/Kids"]
     assert campo.get_object()["/V"] == "autor"
     assert [a.get_object()["/Subtype"] for a in r.pages[0]["/Annots"]] == ["/Link", "/Link", "/Link", "/Widget"]
+
+
+def _sem_tipo_e_com_recursos_do_pai(w):
+    """Fora do padrão, mas os leitores aceitam: a página não diz que é página, e as fontes dela estão no nó de cima."""
+    _link(w)
+    pagina = w.pages[FORA - 1]
+    w.root_object["/Pages"][N("/Resources")] = pagina.pop("/Resources")
+    del pagina["/Type"]
+
+
+@pytest.mark.parametrize("retirar", [lambda: ferramentas_pdf.sem_paginas_retiradas(_autos(_sem_tipo_e_com_recursos_do_pai, _tirar_da_lista)),
+                                     lambda: ferramentas_pdf.organizar(_autos(_sem_tipo_e_com_recursos_do_pai), PLANO)], ids=["limpeza", "organizar"])
+def test_pagina_retirada_fora_do_padrao_tambem_sai(retirar):
+    """Sem _sem_a_tres: abrir o arquivo de novo para gravar já conserta a página."""
+    dados = retirar()
+    assert _folhas(dados) == ["Folha 1", "Folha 2", "Folha 4"] and _restos(dados, [FORA]) == []
+
+
+def test_comentario_sem_tipo_de_uma_pagina_que_fica_continua():
+    """O comentário também tem /Contents, mas nele é um texto: não é uma página fora da lista."""
+    def comentario(w):
+        _link(w)
+        del _anotar(w, 0, Subtype=N("/Text"), Contents=T("conferir a data")).get_object()["/Type"]
+    r, dados = _sem_a_tres(comentario)
+    assert r.pages[0]["/Annots"][1].get_object()["/Contents"] == "conferir a data" and _restos(dados, [FORA]) == []
 
 
 def test_campo_que_so_existia_na_pagina_retirada_sai_inteiro():
