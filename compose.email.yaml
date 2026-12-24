@@ -1,0 +1,33 @@
+# Notificações por e-mail (ADR 89): sobreposição opcional, desligada por padrão. Use junto do compose.yaml:
+#
+#   docker compose -f compose.yaml -f compose.email.yaml up -d
+#
+# Antes: preencha AUTOSPDF_SMTP_SERVIDOR, AUTOSPDF_SMTP_REMETENTE e, se o servidor pedir login, AUTOSPDF_SMTP_USUARIO no .env.
+# A senha vai em segredos/smtp_senha.txt. Em instalação que já existia, rode ./scripts/gerar-segredos.sh de novo: ele cria só o que falta.
+# Depois, mande um teste em Admin > Configurações. O passo a passo está em docs/instalacao.md.
+#
+# Só a plataforma envia, porque só ela tem saída para a internet, e só ela recebe a senha. O trabalhador grava os avisos na fila do banco:
+# recebe o nome do servidor para saber que o envio está ligado. O e-mail não leva nome de arquivo, de pasta nem de cliente.
+
+services:
+  plataforma:
+    environment:
+      AUTOSPDF_SMTP_SERVIDOR: ${AUTOSPDF_SMTP_SERVIDOR:?preencha AUTOSPDF_SMTP_SERVIDOR no .env}
+      AUTOSPDF_SMTP_REMETENTE: ${AUTOSPDF_SMTP_REMETENTE:?preencha AUTOSPDF_SMTP_REMETENTE no .env}
+      AUTOSPDF_SMTP_SEGURANCA: ${AUTOSPDF_SMTP_SEGURANCA:-starttls}
+      AUTOSPDF_SMTP_PORTA: ${AUTOSPDF_SMTP_PORTA:-}
+      AUTOSPDF_SMTP_USUARIO: ${AUTOSPDF_SMTP_USUARIO:-}
+      AUTOSPDF_SMTP_SENHA_ARQUIVO: /run/secrets/smtp_senha
+      AUTOSPDF_SMTP_CA: /run/secrets/smtp_ca
+    secrets: [smtp_senha, smtp_ca]
+
+  trabalhador:
+    environment:
+      AUTOSPDF_SMTP_SERVIDOR: ${AUTOSPDF_SMTP_SERVIDOR:?preencha AUTOSPDF_SMTP_SERVIDOR no .env}
+      AUTOSPDF_SMTP_REMETENTE: ${AUTOSPDF_SMTP_REMETENTE:?preencha AUTOSPDF_SMTP_REMETENTE no .env}
+
+secrets:
+  smtp_senha:
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/smtp_senha.txt
+  smtp_ca:                     # autoridade certificadora da rede do escritório, se o servidor de e-mail usar certificado próprio (PEM)
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/smtp_ca.pem

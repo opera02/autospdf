@@ -38,6 +38,9 @@ def _com_imagens(kbytes: list[int], compartilhada: bool = False) -> bytes:
             ref = w._add_object(img)
         from pypdf.generic import DictionaryObject
         p["/Resources"][NameObject("/XObject")] = DictionaryObject({NameObject("/Im"): ref})
+        desenho = DecodedStreamObject()   # a página usa a imagem: a que ninguém usa sai do resultado (ADR 91)
+        desenho.set_data(p.get_contents().get_data() + b"\nq 9 0 0 9 0 0 cm /Im Do Q")
+        p[NameObject("/Contents")] = w._add_object(desenho)
     return _gravar(w)
 
 

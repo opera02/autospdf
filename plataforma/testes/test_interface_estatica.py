@@ -149,6 +149,22 @@ def test_desenho_livre_tem_tela_propria_com_todas_as_formas_do_servidor():
     assert {i for _, i in formas} <= icones
 
 
+def test_toda_pasta_da_lista_tem_menu_de_criar_renomear_e_excluir():
+    """A exclusão só aparecia com a pasta vazia aberta, e ninguém a achava."""
+    js = (WEB / "bancada.js").read_text(encoding="utf-8")
+    painel = js[js.index("app.painelBiblioteca = "):js.index("function desenharSelecaoBiblioteca")]
+    laco = painel[painel.index("of arvorePastas()"):painel.index("const novaPasta")]
+    assert all(x in laco for x in ("pedirNovaPasta(cam)", "renomearPasta(cam)", '"Excluir pasta"', "excluirPasta(cam)"))
+
+
+def test_o_cuidado_da_ferramenta_fica_fora_da_caixa_que_recolhe():
+    """Um aviso como “o corte só esconde” não pode depender de a pessoa abrir a explicação."""
+    texto = (WEB / "ferramentas.js").read_text(encoding="utf-8")
+    caixa = texto[texto.index("function entenda(op)"):texto.index("function desenharOpcoes(")]
+    assert "atencao" not in caixa and "observacao" not in caixa
+    assert "op.ajuda?.atencao || op.observacao" in texto[texto.index("function desenharOpcoes("):]
+
+
 def test_campos_por_ia_confirmam_o_envio_externo_e_nao_mandam_posicao():
     texto = _web("campos.js")
     assert '"/api/v1/ia/campos"' in texto and "confirmar_envio_externo = true" in texto and "confirmarExplicito" in texto

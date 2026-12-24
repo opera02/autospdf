@@ -415,7 +415,7 @@ docker compose exec plataforma autospdf confirmar-token --certificado <impressã
 
 ### 4.3.7 Arquivos com macro e JavaScript do PDF
 
-Os dois são recusados por padrão. Quem usa pode liberar **um arquivo de cada vez**, na interface: a tela mostra os riscos, a pessoa marca que os aceita, e a declaração fica na auditoria ("Risco aceito para um arquivo", com a versão do texto). Chaves de API, MCP, lotes e automações não podem liberar.
+Os dois são recusados por padrão. Quem usa pode liberar **um arquivo de cada vez**, na interface: a tela mostra os riscos, a pessoa marca que os aceita, e a declaração fica na auditoria ("Risco aceito", com a versão do texto). Chaves de API, MCP, lotes e automações não podem liberar.
 
 - **Office com macro:** a macro nunca é executada; o arquivo é só convertido em PDF.
 - **JavaScript do PDF** (ferramenta "Executar JavaScript"): roda no verificador, sem rede, e só pode mudar os campos do formulário.
@@ -611,6 +611,38 @@ O que saber antes de ligar:
 - A auditoria guarda só o nome do site, não o endereço completo.
 
 Para conferir, rode `scripts/verificar_funcoes.py` (seção 3) com a sobreposição ligada: ele tenta alcançar os outros contêineres, a própria máquina e o endereço de metadados das nuvens, e todos precisam ser recusados. Com `--pagina-publica https://example.com/`, converte também uma página de verdade, saindo para a internet.
+
+### 4.8.2 Notificações por e-mail (opcional)
+
+Desligadas por padrão. A plataforma avisa por e-mail quando chega a vez de alguém assinar, quando um arquivo é compartilhado ou comentado, quando a automação de uma pasta não roda ou falha, quando um trabalho demorado termina e quando um certificado está para vencer.
+
+1. Numa instalação que já existia, crie os arquivos que faltam: `./scripts/gerar-segredos.sh` (os existentes são mantidos).
+2. Preencha no `.env`:
+
+   ```sh
+   AUTOSPDF_SMTP_SERVIDOR=smtp.seudominio.com.br
+   AUTOSPDF_SMTP_REMETENTE="AutosPDF <avisos@seudominio.com.br>"
+   AUTOSPDF_SMTP_USUARIO=avisos@seudominio.com.br
+   ```
+
+   Grave a senha em `segredos/smtp_senha.txt`, nunca no `.env`. O padrão é STARTTLS na porta 587. Se o provedor pedir a porta 465, acrescente `AUTOSPDF_SMTP_SEGURANCA=tls`.
+3. Suba com a sobreposição, junto das que você já usa:
+
+   ```sh
+   docker compose -f compose.yaml -f compose.email.yaml up -d
+   ```
+
+4. Em Administração → Configurações, clique em **Enviar e-mail de teste**. Ele vai para o endereço da sua conta. Se falhar, a tela diz o motivo: conexão, certificado, senha, remetente ou destinatário.
+
+O que saber antes de ligar:
+
+- **O que sai do servidor:** o nome e o e-mail de quem recebe, o tipo do aviso e o endereço da plataforma. Nome de arquivo, de pasta, de cliente e de quem fez a ação não vão no e-mail.
+- Muitos provedores não aceitam a senha normal da conta: crie uma senha de aplicativo. Use uma conta só para isso e confira o SPF e o DKIM do domínio, para as mensagens não caírem no spam.
+- Os avisos de alguns minutos vão juntos, em no máximo um e-mail a cada 10 minutos por pessoa. Cada pessoa escolhe o que recebe em Conta → Notificações.
+- Servidor de e-mail da própria rede, com certificado próprio: grave o certificado da autoridade em `segredos/smtp_ca.pem` (PEM). `AUTOSPDF_SMTP_SEGURANCA=nenhuma` só funciona sem usuário e senha.
+- O endereço que vai no e-mail é o de `AUTOSPDF_URL_PUBLICA`: confira se ele abre no computador de quem recebe.
+- Com vários servidores, use a sobreposição e os mesmos valores em todos.
+- **Depois de mudar o `.env` ou a senha:** repita o passo 3 com `--force-recreate plataforma trabalhador` no fim. Para desligar, suba sem a sobreposição.
 
 ### 4.9 Login único (OIDC ou SAML) e provisionamento SCIM (opcional)
 

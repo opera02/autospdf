@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from . import capacidade, celular, chegada, conversoes, envios, memoria, observabilidade, office, pedidos_assinatura, token_a3
+from . import capacidade, celular, chegada, conversoes, envios, memoria, notificacoes, observabilidade, office, pedidos_assinatura, token_a3
 from . import acessibilidade, anexos, anotacoes, auditoria, automacoes, blocos, cabecalhos, carimbo, catalogo, certificados, comentarios, desenhos, divisao, execucao_js, exportacao, ferramentas_pdf, formularios, icp_guarda, icp_rede, imagem_cor, imagens, inspecao, layout, ocr_blocos, oculto, paragrafos, pdf_util, recorte, revisao_ocr, riscos, servicos
 from .adaptadores.pdfcraft import FalhaExecucao, PdfCraft, ResultadoAuditoria
 from .adaptadores.stirling import ErroNucleo, Stirling
@@ -131,7 +131,7 @@ def conferir_fila(conexao, config, *, op: catalogo.Operacao, solicitante_id: uui
 # ---------------------------------------------------------------------------- enfileirar
 def enfileirar(conexao, chaveiro, *, operacao: str, parametros: dict, entradas: list[uuid.UUID], solicitante_id: uuid.UUID,
                canal: str, chave_idempotencia: str | None = None, max_tentativas: int | None = None,
-               lote_id: uuid.UUID | None = None, escopos: list[str] | None = None, chave_id: uuid.UUID | None = None) -> dict:
+               lote_id: uuid.UUID | None = None, escopos: list[str] | None = None, chave_id: uuid.UUID | None = None, origem: str = "pessoa") -> dict:
     """`escopos` e `chave_id` são os da credencial do pedido: o trabalho roda só com eles (nulos: a sessão da própria pessoa)."""
     op = catalogo.OPERACOES[operacao]
     tid = uuid.uuid4()
@@ -141,11 +141,11 @@ def enfileirar(conexao, chaveiro, *, operacao: str, parametros: dict, entradas: 
             selados[nome] = chaveiro.selar(catalogo.selar_valor(selados[nome]), f"trabalho:{tid}:{nome}")
     linha = conexao.execute(
         """INSERT INTO trabalhos (id, operacao, parametros, entradas, solicitante_id, canal, estado, max_tentativas, chave_idempotencia,
-                                  lote_id, rastro, escopos, chave_id)
-           VALUES (%s, %s, %s, %s, %s, %s, 'pendente', %s, %s, %s, %s, %s, %s)
+                                  lote_id, rastro, escopos, chave_id, origem)
+           VALUES (%s, %s, %s, %s, %s, %s, 'pendente', %s, %s, %s, %s, %s, %s, %s)
            ON CONFLICT (solicitante_id, chave_idempotencia) DO NOTHING RETURNING *""",
         (tid, operacao, json.dumps(selados), entradas, solicitante_id, canal, max_tentativas or op.tentativas, chave_idempotencia,
-         lote_id, observabilidade.traceparent(), escopos, chave_id),
+         lote_id, observabilidade.traceparent(), escopos, chave_id, origem),
     ).fetchone()
     if linha is None:  # repetição com a mesma chave de idempotência: devolve o trabalho existente
         return conexao.execute(
@@ -156,7 +156,7 @@ def enfileirar(conexao, chaveiro, *, operacao: str, parametros: dict, entradas: 
 
 
 def pedir(conexao, config, chaveiro, p: Principal, op: catalogo.Operacao, parametros: dict, entradas: list, *, chave: str | None = None,
-          lote_id: uuid.UUID | None = None, conferir=lambda versoes: None) -> tuple[dict, list[dict]]:
+          lote_id: uuid.UUID | None = None, conferir=lambda versoes: None, origem: str = "pessoa") -> tuple[dict, list[dict]]:
     """Enfileira em nome de `p`, com a leitura de cada entrada conferida, e devolve o trabalho e as versões. `conferir(versoes)` é o que
     a operação exige além disso."""
     versoes = [versao_para_leitura(conexao, p, vid, f"operacao.{op.id}") for vid in entradas]
@@ -165,7 +165,8 @@ def pedir(conexao, config, chaveiro, p: Principal, op: catalogo.Operacao, parame
         conferir_passos(config, sequencia(conexao, chaveiro, p.usuario_id, op.id, parametros), sum(v["tamanho"] for v in versoes))
     conferir(versoes)
     t = enfileirar(conexao, chaveiro, operacao=op.id, parametros=parametros, entradas=[v["id"] for v in versoes], solicitante_id=p.usuario_id,
-                   canal=p.canal, chave_idempotencia=chave, lote_id=lote_id, escopos=None if p.tipo == "sessao" else sorted(p.escopos), chave_id=p.chave_id)
+                   canal=p.canal, chave_idempotencia=chave, lote_id=lote_id, escopos=None if p.tipo == "sessao" else sorted(p.escopos), chave_id=p.chave_id,
+                   origem=origem)
     auditoria.de(conexao, p, "trabalho.criar", "trabalho", t["id"], detalhe={"operacao": op.id, "entradas": [str(v["id"]) for v in versoes],
                                                                              **({"lote": str(lote_id)} if lote_id else {})})
     return t, versoes
@@ -235,13 +236,14 @@ class Executor:
                           erro_mensagem = 'O processamento foi interrompido repetidamente e não pôde ser concluído.',
                           concluido_em = now(), lease_ate = NULL, executor = NULL
                     WHERE estado = 'executando' AND lease_ate < now() AND tentativas >= max_tentativas
-                    RETURNING id, solicitante_id, canal, operacao""",
+                    RETURNING id, solicitante_id, canal, operacao, origem, chave_id, criado_em""",
             ).fetchall():
                 op = catalogo.OPERACOES.get(t["operacao"])   # as senhas saem da fila também neste fim
                 if op and catalogo.sigilosos(op):
                     c.execute("UPDATE trabalhos SET parametros = parametros - %s::text[] WHERE id = %s", (list(catalogo.sigilosos(op)), t["id"]))
                 auditoria.registrar(c, acao="trabalho.falhou", resultado="falha", canal=t["canal"], ator_tipo="sistema",
                                     objeto_tipo="trabalho", objeto_id=t["id"], detalhe={"codigo": "tentativas_esgotadas"})
+                notificacoes.do_trabalho(c, self.config, t, falhou=True)
             # Rodízio entre pessoas: primeiro quem tem menos trabalhos rodando, depois quem foi atendido há mais tempo.
             # Dentro da mesma pessoa vale a ordem de chegada. Um lote grande não segura os pedidos dos outros.
             return c.execute(
@@ -879,7 +881,7 @@ class Executor:
         partes = [d for _, d in extrair_pdfs_zip(r.conteudo, self.config.max_resultado_bytes)]
         if len(partes) != len(cortes) + 1:
             raise ErroTrabalho("resposta_invalida", "O núcleo devolveu um número inesperado de partes.")
-        return partes
+        return _sem_as_retiradas(partes)
 
     def _dividir(self, op: catalogo.Operacao, versao: dict, dados: bytes, params: dict) -> tuple[list[Saida], dict]:
         """Divisões em que a plataforma decide os cortes (ver divisao.py), conferidas página a página."""
@@ -1352,12 +1354,16 @@ class Executor:
         base = servicos.nome_seguro(versao["documento_nome"])[:-4]
         if conteudo.startswith(b"%PDF-") or b"%PDF-" in conteudo[:1024]:
             pdf_util.validar_pdf(conteudo, self.config.max_resultado_bytes)
+            if op.retira_paginas:
+                conteudo = ferramentas_pdf.sem_paginas_retiradas(conteudo)
             return [Saida(conteudo, f"{base}{op.sufixo}.pdf")], {"estado": "nao_aplicavel"}
         if conteudo.startswith(b"PK\x03\x04"):
             partes = [d for nome, d in extrair_pdfs_zip(conteudo, self.config.max_arquivo_bytes)
                       if not nome.endswith(op.descartar_no_zip or ("\0",))]
             if not partes:
                 raise ErroTrabalho("resposta_invalida", "O resultado não contém PDFs.")
+            if op.retira_paginas:
+                partes = _sem_as_retiradas(partes)
             if len(partes) == 1:
                 return [Saida(partes[0], f"{base}{op.sufixo}.pdf")], {"estado": "nao_aplicavel"}
             return [Saida(d, f"{base}{op.sufixo} parte {i}.pdf") for i, d in enumerate(partes, 1)], {"estado": "nao_aplicavel"}
@@ -1528,6 +1534,7 @@ class Executor:
                       erro_codigo = NULL, erro_mensagem = NULL, parametros = parametros - %s::text[] WHERE id = %s""",
             (json.dumps(resultado), list(catalogo.sigilosos(op)), t["id"]),
         )
+        notificacoes.do_trabalho(c, self.config, t, falhou=False)
 
     def _publicar_verificacao(self, t: dict, versao: dict, r: ResultadoAuditoria) -> None:
         op = catalogo.OPERACOES["verificar_tarjas"]
@@ -1616,6 +1623,7 @@ class Executor:
                 auditoria.registrar(c, acao="pedido_assinatura.assinar", resultado="sucesso", canal=t["canal"], ator_tipo="usuario",
                                     ator_id=t["solicitante_id"], objeto_tipo="documento", objeto_id=pedido["documento_id"],
                                     detalhe={"pedido": str(pedido["id"]), "versao": criados[0]["versao_id"], "estado": estado_pedido})
+                notificacoes.do_pedido(c, self.config, pedido, estado_pedido, t["solicitante_id"])
             if verificacoes is not None:
                 resultado["verificacoes"] = verificados
             self._concluir(c, t, op, resultado)
@@ -1652,6 +1660,7 @@ class Executor:
             )
             auditoria.registrar(c, acao=f"operacao.{t['operacao']}", resultado="falha", canal=t["canal"], ator_tipo="usuario",
                                 ator_id=t["solicitante_id"], objeto_tipo="trabalho", objeto_id=t["id"], detalhe={"codigo": codigo})
+            notificacoes.do_trabalho(c, self.config, t, falhou=True)
 
 
 # ---------------------------------------------------------------------------- utilidades
@@ -1681,6 +1690,13 @@ def _conferir_bates(antes: bytes, depois: bytes, rotulos: list[str]) -> bool:
     if len(novas) != len(rotulos) or len(originais) != len(rotulos) or any(junto(r) not in n for r, n in zip(rotulos, novas)):
         raise ErroTrabalho("conferencia_divergente", "A conferência independente encontrou página sem o número esperado. O resultado foi descartado.")
     return all(n == o + junto(r) for o, n, r in zip(originais, novas, rotulos))
+
+
+def _sem_as_retiradas(partes: list[bytes]) -> list[bytes]:
+    """Troca cada parte no lugar: a lista antiga e a nova ao mesmo tempo dobrariam a memória."""
+    for i, parte in enumerate(partes):
+        partes[i] = ferramentas_pdf.sem_paginas_retiradas(parte)
+    return partes
 
 
 def _conferir_partes(original: bytes, partes: list[bytes], faixas: list[tuple[int, int]]) -> dict:

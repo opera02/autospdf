@@ -239,9 +239,41 @@ app.fecharFerramenta = () => fecharFerramenta();
 
 function fecharFerramenta() {
   estado.ferramenta = null;
+  entendaAgora = { id: null, aberta: false };
   app.painelFerramentas($("#painel"));
   if (app.aoMudarFerramenta) app.aoMudarFerramenta();
   const b = $("#busca-ferramentas"); if (b) b.focus();
+}
+
+// ------------------------------------------------------------------ explicação da ferramenta
+const CHAVE_ENTENDA = "autospdf.entendidas";
+let entendaAgora = { id: null, aberta: false };
+
+/** Aberta na primeira vez que a pessoa entra em cada ferramenta e recolhida depois, para as opções ficarem à vista de quem já conhece. */
+function entendaAberta(id) {
+  if (entendaAgora.id === id) return entendaAgora.aberta;   // a mesma visita, redesenhada
+  let vistas = [];
+  try { const v = JSON.parse(localStorage.getItem(CHAVE_ENTENDA)); if (Array.isArray(v)) vistas = v; } catch { /* nada guardado */ }
+  const aberta = !vistas.includes(id);
+  if (aberta) try { localStorage.setItem(CHAVE_ENTENDA, JSON.stringify([...vistas, id])); } catch { /* modo privado */ }
+  entendaAgora = { id, aberta };
+  return aberta;
+}
+
+/** O que muda e onde ver, um exemplo e as ferramentas parecidas. Os cuidados ficam fora da caixa, sempre à vista. */
+function entenda(op) {
+  const a = op.ajuda;
+  const parecidas = (a.veja || []).map(operacao).filter((o) => o && o.disponivel !== false);
+  const caixa = el("details", { class: "dobra entenda", open: entendaAberta(op.id) },
+    el("summary", {}, icone("baixo", 16), el("span", { texto: "Entenda esta ferramenta" })),
+    el("div", { class: "dobra-corpo" },
+      el("dl", { class: "lista-entenda" },
+        el("dt", { texto: "O que acontece" }), el("dd", { texto: a.resultado }),
+        el("dt", { texto: "Quando usar" }), el("dd", { texto: a.quando })),
+      parecidas.length ? el("div", { class: "entenda-veja" }, el("p", { class: "ajuda", texto: "Talvez você procure:" }),
+        el("div", { class: "linha-botoes" }, parecidas.map((o) => botao(o.nome, { classe: "secundario pequeno", onclick: () => abrirFerramenta(o.id) })))) : null));
+  caixa.addEventListener("toggle", () => { entendaAgora = { id: op.id, aberta: caixa.open }; });
+  return caixa;
 }
 
 // ------------------------------------------------------------------ opções da ferramenta
@@ -259,7 +291,9 @@ function desenharOpcoes(painel, op) {
   estrela(false);
   const corpo = el("div", { class: "painel-rolagem" });
   corpo.append(el("p", { class: "descricao-op", texto: op.descricao }));
-  if (op.observacao) corpo.append(el("p", { class: "ajuda", texto: op.observacao }));
+  if (op.ajuda) corpo.append(entenda(op));
+  const cuidado = op.ajuda?.atencao || op.observacao;
+  if (cuidado) corpo.append(el("p", { class: "ajuda cuidado-op" }, el("strong", { texto: "Atenção: " }), cuidado));
   if (op.verificar_apos) corpo.append(el("p", { class: "nota-op" }, icone("escudo-check", 16),
     el("span", { texto: "O resultado passa automaticamente pela verificação de tarjas." })));
   if (op.saida === "arquivo") corpo.append(el("p", { class: "nota-op nota-neutra" }, icone("baixar", 16),
@@ -1236,6 +1270,7 @@ function resultadoDeItens(c) {
     : c.anexos ? `${plural(c.anexos, "anexo conferido", "anexos conferidos")} no resultado (nome e conteúdo).` : "O PDF ficou sem anexos.";
   const vazios = c.obrigatorios_vazios || [];
   return [el("p", { class: "ajuda", texto }),
+    c.anexos ? el("p", { class: "ajuda", texto: "Os anexos ficam guardados dentro do PDF e não viram páginas. Para ver, use “Extrair anexos” ou clique no ícone de clipe do seu leitor de PDF." }) : null,
     vazios.length ? el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("alerta", 16), el("strong", { texto: "Campos obrigatórios vazios" })), el("p", { texto: vazios.join(", ") + "." })) : null].filter(Boolean);
 }
 

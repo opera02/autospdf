@@ -9,7 +9,8 @@ contínua, divisão avançada (tamanho, capítulos, seções, folha separadora),
 CBZ para PDF sem buscar nada fora do arquivo, exportações (PowerPoint, Excel, CSV, HTML, XML, EPUB, CBZ), cabeçalho e rodapé,
 detecção de campos, revisão de OCR (leitura com confiança e correções aplicadas), lista de arquivos em páginas com busca,
 informação oculta, acessibilidade, substituir texto e anotar, desenhar e carimbar, Office de 97-2003, recusa e aceite de riscos
-(macro do Office e JavaScript do PDF), página da web (desligada, ou ligada e recusando a rede interna), políticas obrigatórias desligadas e se a interface servida é a desta versão do código. Com --registros, confere também que nomes de arquivos, campos,
+(macro do Office e JavaScript do PDF), pastas (criar, subpasta, renomear e excluir), pasta monitorada com PDF assinado só com o aceite,
+página retirada que não fica dentro do arquivo, explicação das ferramentas, notificações por e-mail, página da web (desligada, ou ligada e recusando a rede interna), políticas obrigatórias desligadas e se a interface servida é a desta versão do código. Com --registros, confere também que nomes de arquivos, campos,
 anexos, valores e buscas não aparecem nos registros dos contêineres (usa `docker compose logs`). Usa apenas dados sintéticos; o certificado é gerado na
 hora e descartado. Requer: httpx, pypdf e cryptography.
 
@@ -603,6 +604,93 @@ def verificar_editor_paragrafos(s: Sessao, marca: str) -> None:
         etapa("a leitura dos parágrafos só vale para a versão lida", r.status_code == 422, status=r.status_code)
 
 
+def verificar_pastas(s: Sessao, marca: str) -> None:
+    def pastas() -> dict[str, int]:
+        return {x["pasta"]: x["arquivos"] for x in s.c.get("/api/v1/arquivos/resumo").json()["pastas"]}
+
+    def pedir(rota: str, **corpo) -> int:
+        return s.c.post(f"/api/v1/pastas{rota}", json=corpo).status_code
+
+    antes, depois = f"/Pasta {marca}", f"/Outro nome {marca}"
+    feito = [pedir("", caminho=antes), pedir("", caminho=f"{antes}/Contratos"), pedir("/renomear", caminho=antes, nome=depois[1:])]
+    atuais = pastas()
+    etapa("pasta criada, com subpasta, e renomeada com o que está dentro", feito == [201, 201, 200] and antes not in atuais
+          and {depois, f"{depois}/Contratos"} <= set(atuais), status=feito)
+    r = s.c.post("/api/v1/arquivos", files={"arquivo": ("Contrato.pdf", sinteticos.anexo(), "application/pdf")}, data={"pasta": f"{depois}/Contratos"})
+    com_arquivo = pedir("/excluir", caminho=f"{depois}/Contratos")
+    s.c.delete(f"/api/v1/arquivos/{r.json()['id']}", params={"confirmar": True})
+    vazias = [pedir("/excluir", caminho=f"{depois}/Contratos"), pedir("/excluir", caminho=depois)]
+    etapa("só a pasta vazia pode ser excluída", com_arquivo == 409 and vazias == [200, 200] and depois not in pastas(),
+          com_arquivo=com_arquivo, vazias=vazias)
+
+
+def verificar_pasta_com_assinados(s: Sessao, marca: str) -> None:
+    pasta = f"/Assinados {marca}"
+    corpo = {"nome": "Assinados", "pasta_monitorada": pasta, "destino": "nova_versao", "passos": [{"operacao": "numerar_paginas", "parametros": {}}]}
+
+    def enviar() -> dict:
+        return s.c.post("/api/v1/arquivos", files={"arquivo": ("Assinada.pdf", sinteticos.peticao_assinada(), "application/pdf")}, data={"pasta": pasta}).json()
+
+    a = s.c.post("/api/v1/automacoes", json=corpo).json()
+    etapa("pasta monitorada não mexe em PDF assinado sem o aceite", (enviar().get("automacao") or {}).get("estado") == "nao_executada")
+    r = s.c.patch(f"/api/v1/automacoes/{a['id']}", json={"processar_assinados": True})
+    erro = r.json().get("erro", {})
+    etapa("ligar a opção pede a leitura e o aceite dos riscos", r.status_code == 409 and erro.get("codigo") == "risco_requer_aceite", status=r.status_code)
+    r = s.c.patch(f"/api/v1/automacoes/{a['id']}", json={"processar_assinados": True, "aceite_riscos": (erro.get("risco") or {}).get("aceite", "")})
+    d = enviar()
+    disparo = d.get("automacao") or {}
+    t = _esperar(s, disparo["trabalho_id"]) if disparo.get("trabalho_id") else {"estado": "não disparou"}
+    versoes = s.c.get(f"/api/v1/arquivos/{d['id']}").json()["versoes"]
+    guardado = s.c.get(f"/api/v1/versoes/{d['versao_atual']['id']}/conteudo").content
+    etapa("com o aceite, o PDF assinado é processado em arquivo novo e o original não muda", r.status_code == 200 and t["estado"] == "concluido"
+          and t["resultado"]["saidas"][0]["documento_id"] != d["id"] and len(versoes) == 1 and guardado == sinteticos.peticao_assinada(), **_falha(t))
+    s.c.delete(f"/api/v1/automacoes/{a['id']}")
+
+
+def _por_dentro(dados: bytes) -> str:
+    """Tudo o que alguém acha abrindo o arquivo por dentro, mesmo o que nenhuma página mostra."""
+    from pypdf.generic import IndirectObject, StreamObject
+    pdf, achado = PdfReader(io.BytesIO(dados)), []
+    for n in range(1, pdf.trailer["/Size"]):
+        o = pdf.get_object(IndirectObject(n, 0, pdf))
+        achado.append(repr(o) + (o.get_data().decode("latin-1") if isinstance(o, StreamObject) else ""))
+    return "\n".join(achado)
+
+
+def verificar_paginas_retiradas(s: Sessao, marca: str) -> None:
+    from pypdf.annotations import Link
+    w = PdfWriter(clone_from=io.BytesIO(sinteticos.montar_pdf([P().texto(72, 700, f"Folha {i} {marca}", 22) for i in range(1, 5)], "Autos")))
+    w.add_annotation(page_number=0, annotation=Link(rect=(50, 50, 200, 100), target_page_index=2))
+    b = io.BytesIO()
+    w.write(b)
+    vid = s.enviar("Autos com link.pdf", b.getvalue())["versao_atual"]["id"]
+    plano = [{"pagina": i, "rotacao": 0} for i in (1, 2, 4)]
+    sobrou = {}
+    for op, params in (("remover_paginas", {"paginas": "3"}), ("reorganizar_paginas", {"paginas": "1,2,4"}), ("organizar_paginas", {"plano": plano}),
+                       ("dividir", {"paginas": "2"})):
+        t = s.operar(op, [vid], **params, **({} if op == "dividir" else {"destino": "novo_documento"}))
+        if t["estado"] != "concluido":
+            sobrou[op] = _falha(t)
+            continue
+        dados = s.c.get(f"/api/v1/versoes/{t['resultado']['saidas'][0]['versao_id']}/conteudo").content
+        folhas = [x.split()[1] for x in _textos(PdfReader(io.BytesIO(dados)))]
+        sobrou[op] = f"Folha 3 {marca}" in _por_dentro(dados) or folhas != (["1", "2"] if op == "dividir" else ["1", "2", "4"])
+    etapa("página retirada não fica dentro do arquivo (remover, reordenar, organizar e dividir)",
+          f"Folha 3 {marca}" in _por_dentro(b.getvalue()) and not any(sobrou.values()), sobrou=sobrou)
+
+
+def verificar_explicacoes_e_avisos(s: Sessao, adm: Sessao, testar_email: bool) -> None:
+    ops = s.c.get("/api/v1/operacoes").json()["operacoes"]
+    sem = [o["id"] for o in ops if not ((o.get("ajuda") or {}).get("resultado") and o["ajuda"].get("quando"))]
+    etapa("toda ferramenta explica o que faz e quando usar", bool(ops) and not sem, ferramentas=len(ops), sem=sem)
+    r = s.c.get("/api/v1/eu/notificacoes")
+    etapa("cada pessoa vê as notificações por e-mail e escolhe quais recebe", r.status_code == 200 and bool(r.json()["categorias"])
+          and s.c.get("/api/v1/admin/email").status_code == 403, envio_ligado=r.json().get("ligado"))
+    if testar_email:   # vai só para o e-mail da conta de administração
+        r = adm.c.post("/api/v1/admin/email/teste")
+        etapa("e-mail de teste aceito pelo servidor de e-mail", r.status_code == 200, status=r.status_code, codigo=r.json().get("erro", {}).get("codigo"))
+
+
 def verificar_registros(marca: str, desde: str) -> None:
     r = subprocess.run(["docker", "compose", "logs", "--no-color", "--since", desde], cwd=RAIZ, capture_output=True, timeout=120)
     linhas = r.stdout.decode("utf-8", "replace").splitlines()
@@ -619,6 +707,7 @@ def main() -> None:
     ap.add_argument("--admin-senha-arquivo", required=True, type=Path)
     ap.add_argument("--pagina-publica", metavar="URL", help="com a página da web ligada, converter também este endereço (sai para a internet)")
     ap.add_argument("--registros", action="store_true", help="conferir também os registros dos contêineres (docker compose logs)")
+    ap.add_argument("--testar-email", action="store_true", help="com o e-mail configurado, mandar um e-mail de teste para a conta de administração")
     a = ap.parse_args()
     verify = False if a.inseguro else (a.ca or True)
     sufixo = secrets.token_hex(3)
@@ -719,6 +808,10 @@ def main() -> None:
         verificar_riscos(dora, marca)
         verificar_desenhos(dora, marca)
         verificar_pagina_web(dora, a.pagina_publica)
+        verificar_pastas(dora, marca)
+        verificar_pasta_com_assinados(dora, marca)
+        verificar_paginas_retiradas(dora, marca)
+        verificar_explicacoes_e_avisos(dora, adm, a.testar_email)
         pol = adm.c.get("/api/v1/politicas")
         dora_put = dora.c.put("/api/v1/politicas", json={"entrada_recusar_javascript": True})
         etapa("políticas obrigatórias desligadas numa instalação nova e só a administração altera",

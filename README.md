@@ -12,12 +12,12 @@ operações de PDF, e o [PdfCraft](https://github.com/storytold/pdfcraft) (MIT/A
 volta dos dois, este projeto acrescenta o que um escritório precisa: contas, equipes, permissões por arquivo, versões, auditoria,
 assinaturas e automações.
 
-> **Situação:** versão 0.1, em desenvolvimento. Foi testada com Docker Compose no Docker Desktop (motor Linux). Falta repetir a
-> instalação num servidor Linux nativo. Comece por um ambiente de teste, com documentos fictícios.
+> **Situação:** versão 0.1, em desenvolvimento. Foi testada com Docker Compose no Docker Desktop e num servidor Linux
+> nativo. Comece por um ambiente de teste, com documentos fictícios.
 
 ## O que faz
 
-São 95 operações na interface; quase todas também na API:
+São 97 operações na interface, cada uma com uma explicação de uso; quase todas também na API:
 
 | Área | Recursos |
 |---|---|
@@ -32,8 +32,8 @@ São 95 operações na interface; quase todas também na API:
 | **Automatizar** | Sequências de operações, lotes, pastas monitoradas, políticas obrigatórias, API REST e servidor MCP |
 | **Administrar** | Auditoria encadeada, login único (OIDC e SAML), SCIM, organizações isoladas, S3, vários servidores, métricas e backup |
 
-Integrações opcionais, todas **desligadas por padrão**: Nextcloud, Google Drive, OneDrive/SharePoint, página da web em PDF e
-assistente de IA (modelo na sua rede ou provedor externo), que também sugere campos de formulário.
+Integrações opcionais, todas **desligadas por padrão**: Nextcloud, Google Drive, OneDrive/SharePoint, página da web em PDF,
+notificações por e-mail e assistente de IA (modelo na sua rede ou provedor externo), que também sugere campos de formulário.
 
 <table>
 <tr>
@@ -71,6 +71,8 @@ O [guia de instalação](docs/instalacao.md) trata de TLS, backup, instalação 
 - Os conversores rodam em contêineres sem privilégios, sem internet e com limites de memória e tempo.
 - Arquivo do Office com macro e JavaScript de PDF são recusados. A pessoa pode liberar um arquivo de cada vez, depois de ler os riscos e
   declarar que os aceita; a macro nunca é executada, e o JavaScript roda isolado. A administração pode proibir.
+- PDF com assinatura digital não é alterado sem a pessoa confirmar. Numa pasta monitorada, ela precisa ligar a opção e aceitar os riscos, e o
+  resultado sai em arquivo novo.
 - Só o proxy publica porta. Os logs e as métricas não levam nomes de arquivos, pessoas ou conteúdo.
 
 Em dezembro de 2026, o projeto passou por uma revisão de segurança com agentes de IA, e as falhas confirmadas foram corrigidas com
@@ -84,10 +86,10 @@ não abra uma issue pública.
 - **Validade jurídica.** A plataforma assina e confere a integridade, mas não garante validade jurídica. A conferência ICP-Brasil é técnica, foi testada com as raízes do ITI, mas só com assinaturas sintéticas, e exige que a administração instale as raízes do ITI ([como](docs/instalacao.md#438-conferência-icp-brasil)). O resultado oficial é o do VALIDAR, do ITI.
 - **Conformidade com a LGPD.** Ela depende de como o escritório usa e administra o sistema.
 - **Tarja infalível.** A verificação reduz o risco, mas não substitui a conferência humana.
-- **Paridade total com os planos pagos do Stirling-PDF.** De 106 itens acompanhados, 95 estão validados por teste, 10 parciais e 1 fora do
+- **Paridade total com os planos pagos do Stirling-PDF.** De 107 itens acompanhados, 95 estão validados por teste, 11 parciais e 1 fora do
   escopo (aplicativo de desktop). Veja a [matriz](docs/paridade.csv) e as [lacunas](docs/lacunas.md).
 
-Entre os itens parciais: Google Drive, Microsoft e IA foram testados só com simuladores; a assinatura com token A3 funcionou com um token
+Entre os itens parciais: Google Drive, Microsoft, IA e notificações por e-mail foram testados só com simuladores; a assinatura com token A3 funcionou com um token
 físico no Windows, mas falta repetir num servidor Linux; a conferência ICP-Brasil ainda não viu
 um certificado real.
 

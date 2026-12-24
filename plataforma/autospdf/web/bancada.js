@@ -348,7 +348,9 @@ function desenharGrade(conteudo) {
   const procurando = !!estado.filtroNome.trim();
   if (!estado.arquivos.length) {
     if (estado.escopo === "compartilhados") conteudo.append(vazio(acervo ? procurando ? "Nenhum arquivo corresponde à busca." : "Esta pasta está vazia." : "Ninguém compartilhou arquivos com você ainda.", "compartilhado"));
-    else if (acervo && (procurando || estado.pasta)) conteudo.append(vazio(procurando ? "Nenhum arquivo corresponde à busca." : "Esta pasta está vazia.", "busca"), areaSoltar(true));
+    else if (acervo && (procurando || estado.pasta)) conteudo.append(vazio(procurando ? "Nenhum arquivo corresponde à busca." : "Esta pasta está vazia.", "busca"),
+      !procurando && estado.pasta ? el("div", { class: "acoes-pasta-vazia" }, botao("Excluir esta pasta", { icone: "lixeira", classe: "fantasma pequeno", onclick: () => excluirPasta(estado.pasta) })) : "",
+      areaSoltar(true));
     else conteudo.append(areaSoltar(false));
     return;
   }
@@ -564,7 +566,6 @@ async function converterImagens(imagens) {
   const au = r.automacao;
   avisarAutomacoes(au && au.estado === "enfileirada" ? [{ nome: au.nome, trabalho_id: au.trabalho_id, arquivo: r.nome }] : [],
     au && au.estado === "nao_executada" ? [{ nome: au.nome, motivo: au.motivo, arquivo: r.nome }] : []);
-  estado.pastasExtras.delete(pasta);
   await app.carregarArquivos();
   app.atualizarTudo();
 }
@@ -643,7 +644,6 @@ async function enviarUmAUm(arquivos, enviar, rotulos) {
   }
   progresso.remove();
   if (ok) avisar(`${plural(ok, rotulos.um, rotulos.varios)} em Meus arquivos${pasta !== "/" ? ` (pasta ${pasta})` : ""}.`, "ok");
-  estado.pastasExtras.delete(pasta);
   avisarAutomacoes(iniciadas, naoExecutadas);
   await app.carregarArquivos();
   app.atualizarTudo();
@@ -682,9 +682,6 @@ function arvorePastas() {
     let cam = "";
     for (const p of x.pasta.split("/").filter(Boolean)) { cam += "/" + p; contagem.set(cam, (contagem.get(cam) || 0) + x.arquivos); }
   }
-  // Pastas sem arquivos: as criadas agora nesta página e as monitoradas por automações (é para elas que se envia).
-  const monitoradas = estado.pastasMonitoradas ? [...estado.pastasMonitoradas.keys()].filter((p) => p !== "/") : [];
-  for (const p of [...estado.pastasExtras, ...monitoradas]) if (!contagem.has(p)) contagem.set(p, 0);
   return [...contagem.entries()].sort((x, y) => x[0].localeCompare(y[0], "pt-BR"));
 }
 
@@ -726,7 +723,14 @@ app.painelBiblioteca = (painel) => {
         b.title = `${cam} — monitorada pela automação “${au.nome}”${au.ativa === false ? " (inativa)" : ""}`;
         b.querySelector(".nav-rotulo").after(el("span", { class: "marca-monitorada" + (au.ativa === false ? " inativa" : ""), "aria-label": "monitorada por automação" }, icone("automacao", 12)));
       }
-      pastas.append(b);
+      const acoes = botao(`Ações da pasta ${cam}`, { icone: "mais-opcoes", soIcone: true, classe: "fantasma mini", "aria-haspopup": "menu", "aria-expanded": "false",
+        onclick: (ev) => abrirMenu(ev.currentTarget, [
+          { rotulo: "Nova pasta aqui dentro…", icone: "mais", acao: () => pedirNovaPasta(cam) },
+          { rotulo: "Renomear…", icone: "editar", acao: () => renomearPasta(cam) },
+          "-",
+          { rotulo: "Excluir pasta", icone: "lixeira", perigo: true, acao: () => excluirPasta(cam) },
+        ], { rotulo: `Ações da pasta ${cam}` }) });
+      pastas.append(el("div", { class: "nav-linha" }, b, acoes));
     }
     const novaPasta = botao("Nova pasta", { icone: "mais", classe: "fantasma pequeno", onclick: () => pedirNovaPasta() });
     corpo.append(el("div", { class: "secao-painel-linha" }, el("h3", { class: "secao-painel", texto: "Pastas" }), novaPasta), pastas,
@@ -756,27 +760,55 @@ function desenharSelecaoBiblioteca() {
     botao("Usar em uma ferramenta", { icone: "ferramentas", classe: "secundario largo", onclick: () => app.ir("ferramentas") }));
 }
 
-async function pedirNovaPasta() {
-  const nome = await dialogo("Nova pasta", (corpo, fechar) => {
-    const entrada = el("input", { type: "text", maxlength: "120", required: true, autocomplete: "off" });
+/** Pede um nome de pasta e o passa a `gravar`, que devolve o caminho. Devolve null se a pessoa desistir. */
+function pedirNomeDePasta(titulo, { valor = "", ajuda, acao, gravar }) {
+  return dialogo(titulo, (corpo, fechar) => {
+    const entrada = el("input", { type: "text", maxlength: "100", required: true, autocomplete: "off", value: valor });
     const erro = el("p", { class: "erro", role: "alert" });
     const form = el("form", { class: "formulario" },
       el("label", { class: "campo" }, el("span", { class: "rotulo", texto: "Nome da pasta" }), entrada),
-      el("p", { class: "ajuda", texto: estado.pasta ? `Será criada dentro de ${estado.pasta}. A pasta passa a existir quando receber o primeiro arquivo.` : "A pasta passa a existir quando receber o primeiro arquivo." }),
-      erro, el("div", { class: "dialogo-acoes" }, botao("Cancelar", { classe: "secundario", onclick: () => fechar(null) }), botao("Criar", { classe: "primario", tipo: "submit" })));
-    form.addEventListener("submit", (ev) => {
+      el("p", { class: "ajuda", texto: ajuda }),
+      erro, el("div", { class: "dialogo-acoes" }, botao("Cancelar", { classe: "secundario", onclick: () => fechar(null) }), botao(acao, { classe: "primario", tipo: "submit" })));
+    form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const n = entrada.value.trim().replace(/[\\/]+/g, "-");
       if (!n || n === "." || n === "..") { erro.textContent = "Informe um nome válido."; return; }
-      fechar(n);
+      try { fechar((await gravar(n)).pasta); }
+      catch (e) { erro.textContent = e.message; entrada.focus(); }
     });
     corpo.append(form);
-    setTimeout(() => entrada.focus(), 0);
+    setTimeout(() => { entrada.focus(); entrada.select(); }, 0);
   });
-  if (!nome) return;
-  const caminho = (estado.pasta || "") + "/" + nome;
-  estado.pastasExtras.add(caminho);
+}
+
+async function pedirNovaPasta(dentro = estado.pasta || "") {
+  const caminho = await pedirNomeDePasta("Nova pasta", { acao: "Criar",
+    ajuda: dentro ? `Será criada dentro de ${dentro}.` : "Será criada em Meus arquivos. Para criar dentro de outra pasta, use o menu ao lado dela.",
+    gravar: (nome) => api("POST", "/api/v1/pastas", { caminho: `${dentro}/${nome}` }) });
+  if (!caminho) return;
   estado.pasta = caminho;
+  await app.carregarArquivos();
+  app.atualizarTudo();
+}
+
+async function renomearPasta(caminho) {
+  const novo = await pedirNomeDePasta("Renomear pasta", { valor: caminho.split("/").pop(), acao: "Renomear",
+    ajuda: "Os arquivos e as pastas de dentro vão junto. Se uma automação monitora esta pasta, ela continua valendo com o nome novo.",
+    gravar: (nome) => api("POST", "/api/v1/pastas/renomear", { caminho, nome }) });
+  if (!novo || novo === caminho) return;
+  if (estado.pasta === caminho || (estado.pasta || "").startsWith(caminho + "/")) estado.pasta = novo + estado.pasta.slice(caminho.length);
+  avisar(`Pasta renomeada para “${novo.split("/").pop()}”.`, "ok");
+  await Promise.all([app.carregarArquivos(), app.carregarAutomacoes ? app.carregarAutomacoes(true) : null]);
+  app.atualizarTudo();
+}
+
+/** O servidor só exclui pasta vazia; se não for o caso, a mensagem dele diz o que fazer antes. */
+async function excluirPasta(caminho) {
+  try { await api("POST", "/api/v1/pastas/excluir", { caminho }); }
+  catch (e) { avisar(e.message, "erro"); return; }
+  avisar(`Pasta “${caminho}” excluída.`, "ok");
+  if (estado.pasta === caminho) estado.pasta = null;
+  await app.carregarArquivos();
   app.atualizarTudo();
 }
 
@@ -877,7 +909,6 @@ app.moverArquivo = async (a) => {
     setTimeout(() => sel.focus(), 0);
   });
   if (!r) return;
-  estado.pastasExtras.delete(r.pasta);
   avisar(`“${r.nome}” movido para ${r.pasta === "/" ? "a raiz de Meus arquivos" : r.pasta}.`, "ok");
   await aposAlterar(a.id);
 };

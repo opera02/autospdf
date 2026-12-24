@@ -7,7 +7,8 @@ Regras:
 - os parâmetros de cada passo são validados pelo catálogo na criação e de novo na execução;
 - parâmetros sigilosos (termos de tarja, senhas) ficam selados no chaveiro, com contexto próprio de cada passo, e
   nunca voltam na listagem;
-- a automação é do dono; outra pessoa recebe 404, como em qualquer objeto.
+- a automação é do dono; outra pessoa recebe 404, como em qualquer objeto;
+- a pasta monitorada só processa PDF com assinatura digital depois do aceite de riscos do dono, dado na tela (ADR 90).
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import json
 import uuid
 from typing import Any
 
-from . import catalogo, servicos
+from . import catalogo, riscos, servicos
 
 MAX_PASSOS = 10
 MASCARA = "••••"
@@ -101,7 +102,7 @@ def publico(r: dict) -> dict:
                 params[nome] = MASCARA
         passos.append({"operacao": passo["operacao"], "nome": op.nome if op else passo["operacao"], "parametros": params})
     return {"id": str(r["id"]), "nome": r["nome"], "passos": passos, "pasta_monitorada": r["pasta_monitorada"],
-            "destino": r["destino"], "ativa": r["ativa"], "execucoes": r["execucoes"],
+            "destino": r["destino"], "ativa": r["ativa"], "execucoes": r["execucoes"], "processar_assinados": processa_assinados(r),
             "criado_em": r["criado_em"].isoformat(), "atualizado_em": r["atualizado_em"].isoformat()}
 
 
@@ -111,14 +112,30 @@ def _pasta(pasta: str | None) -> str | None:
     return servicos.pasta_segura(pasta)
 
 
-def criar(c, chaveiro, dono_id: uuid.UUID, nome: str, passos: Any, pasta: str | None, destino: str) -> dict:
+def processa_assinados(r: dict) -> bool:
+    """O aceite vale enquanto o texto dos riscos for o que a pessoa leu."""
+    return r["pasta_monitorada"] is not None and r["aceite_assinados"] == riscos.RISCOS["pasta_pdf_assinado"].aceite
+
+
+def _aceite_assinados(pasta: str | None, pedido: bool, aceite: str, canal: str) -> str | None:
+    if not pedido:
+        return None
+    if pasta is None:
+        raise ErroAutomacao("sem_pasta_monitorada", "Escolha a pasta monitorada antes de aceitar o processamento de PDFs assinados.")
+    return riscos.exigir("pasta_pdf_assinado", aceite, permitido=True, canal=canal).aceite
+
+
+def criar(c, chaveiro, dono_id: uuid.UUID, nome: str, passos: Any, pasta: str | None, destino: str, *, processar_assinados: bool,
+          aceite: str, canal: str) -> dict:
     normalizados = validar_passos(passos)
+    aceito = _aceite_assinados(_pasta(pasta), processar_assinados, aceite, canal)
     aid = uuid.uuid4()
+    servicos.guardar_pasta(c, dono_id, _pasta(pasta))
     try:
         return c.execute(
-            """INSERT INTO automacoes (id, dono_id, nome, passos, pasta_monitorada, destino)
-               VALUES (%s, %s, %s, %s, %s, %s) RETURNING *""",
-            (aid, dono_id, nome.strip(), json.dumps(selar(chaveiro, aid, normalizados), ensure_ascii=False), _pasta(pasta), destino),
+            """INSERT INTO automacoes (id, dono_id, nome, passos, pasta_monitorada, destino, aceite_assinados)
+               VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING *""",
+            (aid, dono_id, nome.strip(), json.dumps(selar(chaveiro, aid, normalizados), ensure_ascii=False), _pasta(pasta), destino, aceito),
         ).fetchone()
     except Exception as e:  # noqa: BLE001
         if "automacoes_pasta_unica" in str(e):
@@ -138,15 +155,23 @@ def do_usuario(c, dono_id: uuid.UUID, aid: str, travar: bool = False) -> dict | 
 
 
 def atualizar(c, chaveiro, r: dict, *, nome: str | None, passos: Any, pasta: Any, destino: str | None, ativa: bool | None,
-              mudar_pasta: bool) -> dict:
+              mudar_pasta: bool, processar_assinados: bool | None, aceite: str, canal: str) -> dict:
+    """`processar_assinados` nulo mantém o que já valia, menos quando a pasta muda: o aceite foi dado para a pasta anterior."""
+    destino_pasta = _pasta(pasta) if mudar_pasta else r["pasta_monitorada"]
+    if processa_assinados(r) and destino_pasta == r["pasta_monitorada"] and processar_assinados is not False:
+        aceito = r["aceite_assinados"]
+    else:
+        aceito = _aceite_assinados(destino_pasta, bool(processar_assinados), aceite, canal)
     novos_passos = json.dumps(selar(chaveiro, r["id"], validar_passos(passos)), ensure_ascii=False) if passos is not None else None
+    if mudar_pasta:
+        servicos.guardar_pasta(c, r["dono_id"], _pasta(pasta))
     try:
         return c.execute(
             """UPDATE automacoes SET nome = coalesce(%s, nome), passos = coalesce(%s::jsonb, passos),
                       pasta_monitorada = CASE WHEN %s THEN %s ELSE pasta_monitorada END,
-                      destino = coalesce(%s, destino), ativa = coalesce(%s, ativa), atualizado_em = now()
+                      destino = coalesce(%s, destino), ativa = coalesce(%s, ativa), aceite_assinados = %s, atualizado_em = now()
                 WHERE id = %s RETURNING *""",
-            (nome.strip() if nome else None, novos_passos, mudar_pasta, _pasta(pasta) if mudar_pasta else None, destino, ativa, r["id"]),
+            (nome.strip() if nome else None, novos_passos, mudar_pasta, destino_pasta, destino, ativa, aceito, r["id"]),
         ).fetchone()
     except Exception as e:  # noqa: BLE001
         if "automacoes_pasta_unica" in str(e):

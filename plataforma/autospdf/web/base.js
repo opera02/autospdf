@@ -27,7 +27,6 @@ export const estado = {
   pasta: null,         // filtro de pasta (null = todas)
   dono: null,          // filtro de dono ({ id, nome }) em "Compartilhados comigo"
   filtroNome: "",
-  pastasExtras: new Set(), // pastas criadas localmente e ainda vazias
   selecao: [],         // [{ versao_id, documento_id, nome, assinado, paginas }] na ordem escolhida
   ativo: null,         // documento_id do arquivo aberto no visualizador / editor de páginas
   secao: "ferramentas",
@@ -198,8 +197,8 @@ export function confirmarExplicito({ titulo, mensagem, caixa, acao, perigo = fal
 }
 
 /** Mostra os riscos e a declaração que o servidor mandou. Devolve o aceite da pessoa, ou null. */
-export async function pedirAceite(nome, risco) {
-  const aceitou = await confirmarExplicito({ titulo: risco.titulo, mensagem: `“${nome}” foi recusado por segurança. Leia antes de decidir:`,
+export async function pedirAceite(nome, risco, mensagem = `“${nome}” foi recusado por segurança. Leia antes de decidir:`) {
+  const aceitou = await confirmarExplicito({ titulo: risco.titulo, mensagem,
     extra: el("ul", { class: "lista-riscos" }, risco.pontos.map((p) => el("li", { texto: p }))), caixa: risco.declaracao, acao: risco.acao, perigo: true });
   return aceitou ? risco.aceite : null;
 }
@@ -208,12 +207,12 @@ export async function pedirAceite(nome, risco) {
  * Chama `enviar()`; se o servidor recusar por risco (409 risco_requer_aceite), mostra os riscos e a declaração que ele mandou
  * e só repete com o aceite da pessoa. Vale para um arquivo por vez: nada fica guardado. Devolve null se a pessoa desistir.
  */
-export async function comAceiteDeRiscos(nome, enviar) {
+export async function comAceiteDeRiscos(nome, enviar, mensagem) {
   try { return await enviar(); }
   catch (e) {
     const risco = e.codigo === "risco_requer_aceite" && e.dados && e.dados.risco;
     if (!risco) throw e;
-    const aceite = await pedirAceite(nome, risco);
+    const aceite = await pedirAceite(nome, risco, mensagem);
     return aceite ? enviar(aceite) : null;
   }
 }

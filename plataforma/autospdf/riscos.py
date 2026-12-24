@@ -1,7 +1,10 @@
 """Riscos que a plataforma recusa por padrão e que só a própria pessoa pode assumir, um arquivo de cada vez (ADR 67).
 
+A exceção é a pasta monitorada, que trabalha sem ninguém olhando: o aceite para PDF assinado fica na automação, vale só para a
+pasta aceita e pode ser desligado a qualquer momento (ADR 90).
+
 O texto da declaração mora no servidor. O pedido leva o identificador com a versão do texto ("office_macro:1"): mudar o
-texto muda a versão, e um aceite antigo deixa de valer. O aceite nunca fica guardado como preferência.
+texto muda a versão, e um aceite antigo deixa de valer.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ class Risco:
     pontos: tuple[str, ...]
     declaracao: str
     acao: str
-    proibido: str  # mensagem quando a administração não permite
+    proibido: str = ""  # mensagem quando a administração não permite; vazia: não há essa escolha
 
     @property
     def aceite(self) -> str:
@@ -48,6 +51,13 @@ RISCOS = {r.id: r for r in (
            "O que ele mudar nos campos vai para uma nova versão. A versão atual continua guardada; confira o resultado antes de usar."),
           "Conheço a origem deste PDF, li os riscos acima e assumo a decisão de executar o código dele.", "Executar mesmo assim",
           "A administração deste servidor não permite executar o JavaScript de PDFs."),
+    Risco("pasta_pdf_assinado", 1, "Processar PDFs com assinatura digital",
+          ("A automação altera o arquivo, e o resultado sai sem assinatura digital válida.",
+           "O PDF assinado continua na pasta, sem mudanças. O resultado é sempre um arquivo novo, na raiz de Meus arquivos, mesmo que "
+           "a automação grave os outros PDFs como nova versão.",
+           "Isso vale para todo PDF assinado que chegar a esta pasta, sem perguntar de novo, até você desligar a opção ou trocar a pasta.",
+           "Para protocolar ou provar a assinatura, use o arquivo original, não o resultado."),
+          "Li os avisos acima e aceito que a automação processe os PDFs assinados desta pasta.", "Aceitar e salvar"),
 )}
 
 

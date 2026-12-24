@@ -12,6 +12,8 @@ Uso:  .venv/Scripts/python scripts/dev_local.py [--novo]
   --icp-simulada  liga a busca da conferência ICP-Brasil com o serviço de verdade e autoridades sintéticas (testes/icp_simulada.py), e
                     grava em build/dev/icp-simulada o pacote de raízes, as LCRs e PDFs assinados para experimentar. As autoridades
                     mudam a cada partida: use com --novo.
+  --email-simulado  liga as notificações por e-mail com um servidor SMTP simulado (testes/smtp_simulado.py). Nada é entregue: cada mensagem
+                    fica em build/dev/emails, em HTML e em texto. Os avisos saem em 10 segundos, em vez de 2 minutos.
   --tsa-simulada  liga o carimbo de tempo com a autoridade simulada dos testes (testes/tsa_simulada.py) em
                     http://127.0.0.1:18318/tsr, endereço que o núcleo local (scripts/nucleo-local.sh) aceita.
   --keycloak-teste  liga o login único (OIDC e SAML) e o SCIM com o Keycloak de teste já no ar
@@ -45,6 +47,7 @@ def main() -> None:
     ap.add_argument("--pagina-simulada", action="store_true")
     ap.add_argument("--icp-simulada", action="store_true")
     ap.add_argument("--tsa-simulada", action="store_true")
+    ap.add_argument("--email-simulado", action="store_true")
     ap.add_argument("--keycloak-teste", action="store_true")
     ap.add_argument("--sso-exclusivo", action="store_true")
     ap.add_argument("--minio-teste", action="store_true")
@@ -83,6 +86,8 @@ def main() -> None:
         simular_pagina()
     if a.icp_simulada:
         simular_icp(dev / "icp-simulada")
+    if a.email_simulado:
+        simular_email(dev / "emails")
     if a.keycloak_teste:
         ligar_keycloak(a.sso_exclusivo)
     if a.minio_teste:
@@ -144,6 +149,29 @@ def ligar_token() -> None:
         sys.exit("Token de teste fora do ar: rode antes  .venv/Scripts/python scripts/token_teste.py subir")
     amb = json.loads(arquivo.read_text(encoding="utf-8"))
     os.environ.update({"AUTOSPDF_URL_ASSINADOR": amb["url"], "AUTOSPDF_ASSINADOR_TOKEN_ARQUIVO": amb["segredo_arquivo"]})
+
+
+def simular_email(pasta: Path) -> None:
+    sys.path.insert(0, str(RAIZ / "plataforma" / "testes"))
+    from autospdf import notificacoes
+    from smtp_simulado import SmtpSimulado
+
+    pasta.mkdir(parents=True, exist_ok=True)
+
+    class Caixa(list):
+        def append(self, m: dict) -> None:
+            super().append(m)
+            for tipo, fim in (("html", "html"), ("plain", "txt")):
+                (pasta / f"{len(self):03d}-{m['para'][0].split('@')[0]}.{fim}").write_text(
+                    f"<!-- {m['mensagem']['Subject']} -->\n" + m["mensagem"].get_body((tipo,)).get_content(), encoding="utf-8")
+
+    s = SmtpSimulado().iniciar()
+    s.mensagens = Caixa()
+    os.environ.update({"AUTOSPDF_SMTP_SERVIDOR": "127.0.0.1", "AUTOSPDF_SMTP_PORTA": str(s.porta), "AUTOSPDF_SMTP_USUARIO": "autospdf",
+                       "AUTOSPDF_SMTP_SENHA": secrets.token_urlsafe(16), "AUTOSPDF_SMTP_REMETENTE": "AutosPDF <avisos@exemplo.local>", "AUTOSPDF_SMTP_CA": s.ca})
+    notificacoes.ESPERA_S, notificacoes.INTERVALO_PESSOA_S = 10, 0
+    iniciar = notificacoes.iniciar
+    notificacoes.iniciar = lambda banco, config, parar: iniciar(banco, config, parar, 5)
 
 
 def simular_nuvens(porta: int) -> None:

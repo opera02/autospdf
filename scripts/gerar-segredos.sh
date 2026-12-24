@@ -36,6 +36,8 @@ vazio saml_sp_cert.pem
 vazio sso_ca.pem
 vazio s3_segredo.txt
 vazio s3_ca.pem
+vazio smtp_senha.txt              # senha do e-mail que manda as notificações (compose.email.yaml, opcional)
+vazio smtp_ca.pem
 vazio token_pin.txt               # PIN do token A3 do servidor (compose.token.yaml); vazio = o assinador não tenta
 vazio prometheus_chave.txt        # chave de API só com o escopo "metricas" (compose.observabilidade.yaml)
 # Destinos nomeados por organização (ADR 63): destinos.json e os segredos de cada destino S3, montados em /run/destinos.

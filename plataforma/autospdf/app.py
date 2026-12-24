@@ -36,7 +36,8 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import celular, chegada, conversoes, envios, limites, memoria, observabilidade, politicas, scim, servidores, sso, transferencias
-from . import __version__, anexos, auditoria, automacoes, campos_ia, catalogo, certificados, coletor, comentarios, contas, db, divisao, entradas, exportacao, ferramentas_pdf, formularios, ia, icp_rede, imagens, manutencao, nuvens, ocr_blocos, office, paragrafos, pdf_util, pedidos_assinatura, revisao_ocr, riscos, seguranca, servicos, token_a3, trabalhos
+from . import __version__, anexos, auditoria, automacoes, campos_ia, catalogo, certificados, coletor, comentarios, contas, db, divisao, entradas, exportacao, ferramentas_pdf, formularios, ia, icp_rede, imagens, manutencao, notificacoes, nuvens, ocr_blocos, office, paragrafos, pdf_util, pedidos_assinatura, revisao_ocr, riscos, seguranca, servicos, token_a3, trabalhos
+from .ajuda import AJUDA
 from .autorizacao import PODE_LER
 from .adaptadores.pdfcraft import FalhaExecucao, PdfCraft
 from .adaptadores import modelo as modelo_ia
@@ -368,6 +369,8 @@ class PedidoAutomacao(BaseModel):
     passos: list[dict[str, Any]] = Field(min_length=1, max_length=automacoes.MAX_PASSOS)
     pasta_monitorada: str | None = Field(default=None, max_length=2000)
     destino: Literal["nova_versao", "novo_documento"] = "nova_versao"
+    processar_assinados: bool = False   # só com pasta monitorada e com a declaração de riscos aceita na tela (ADR 90)
+    aceite_riscos: str = Field(default="", max_length=100)
 
 
 class AlteraAutomacao(BaseModel):
@@ -376,6 +379,8 @@ class AlteraAutomacao(BaseModel):
     pasta_monitorada: str | None = Field(default=None, max_length=2000)
     destino: Literal["nova_versao", "novo_documento"] | None = None
     ativa: bool | None = None
+    processar_assinados: bool | None = None
+    aceite_riscos: str = Field(default="", max_length=100)
 
 
 class PedidoComentario(BaseModel):
@@ -482,6 +487,14 @@ class AlteraDocumento(BaseModel):
     pasta: str | None = Field(default=None, max_length=2000)
 
 
+class PedidoPasta(BaseModel):
+    caminho: str = Field(max_length=2000)
+
+
+class PedidoRenomearPasta(PedidoPasta):
+    nome: str = Field(min_length=1, max_length=100)
+
+
 class TrocaSenha(BaseModel):
     atual: str = Field(max_length=500)
     nova: str = Field(min_length=12, max_length=500)
@@ -544,6 +557,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         parar_sinal = threading.Event()
         sinal = servidores.iniciar(e.no, parar_sinal, e.a_cada_sinal)
         exportador = e.rastreador.iniciar(parar_sinal) if e.rastreador.ligado else None
+        carteiro = notificacoes.iniciar(e.banco, config, parar_sinal)
         if rodar:
             e.parar, _ = trabalhos.iniciar_trabalhadores([e.executor() for _ in range(max(1, config.trabalhadores))])
             manutencao.iniciar(e.banco, e.arm, config, e.parar)
@@ -555,6 +569,8 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         sinal.join(timeout=10)
         if exportador is not None:
             exportador.join(timeout=15)
+        if carteiro is not None:
+            carteiro.join(timeout=10)
         e.montador.shutdown(wait=True, cancel_futures=True)   # o que não começou volta a ser pedido (envios.MONTAGEM_MIN)
         e.banco.fechar()
 
@@ -772,6 +788,10 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         if e.status == 403:
             _auditar_negacao(request, "risco.aceitar", None, None, e.codigo)
         return _erro(e.status, e.codigo, e.mensagem, **e.extra)
+
+    @app.exception_handler(servicos.ErroPasta)
+    async def _erro_pasta(request: Request, e: servicos.ErroPasta):
+        return _erro(e.status, e.codigo, e.mensagem)
 
     @app.exception_handler(automacoes.ErroAutomacao)
     async def _erro_automacao(request: Request, e: automacoes.ErroAutomacao):
@@ -1425,6 +1445,34 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         with E().banco.conexao() as c:
             return servicos.resumo_documentos(c, p)
 
+    # O nome da pasta vai no corpo do pedido, nunca no endereço, e não entra na auditoria: costuma ser o nome de um cliente.
+    @app.post("/api/v1/pastas", status_code=201)
+    def criar_pasta(dados: PedidoPasta, p: Principal = Depends(principal)):
+        """Cria uma pasta em Meus arquivos, mesmo sem arquivo. Pedir uma que já existe não é erro."""
+        p.exigir_escopo("arquivos:escrever", "pasta.criar")
+        with E().banco.conexao() as c:
+            pasta = servicos.criar_pasta(c, p.usuario_id, dados.caminho)
+            _audit(c, p, "pasta.criar", "pasta", None)
+        return {"pasta": pasta}
+
+    @app.post("/api/v1/pastas/renomear")
+    def renomear_pasta(dados: PedidoRenomearPasta, p: Principal = Depends(principal)):
+        """Troca o nome de uma pasta. O que está dentro e a automação que a monitora vão junto."""
+        p.exigir_escopo("arquivos:escrever", "pasta.renomear")
+        with E().banco.conexao() as c:
+            pasta = servicos.renomear_pasta(c, p.usuario_id, dados.caminho, dados.nome)
+            _audit(c, p, "pasta.renomear", "pasta", None)
+        return {"pasta": pasta}
+
+    @app.post("/api/v1/pastas/excluir")
+    def excluir_pasta(dados: PedidoPasta, p: Principal = Depends(principal)):
+        """Exclui uma pasta vazia, que nenhuma automação monitore."""
+        p.exigir_escopo("arquivos:escrever", "pasta.excluir")
+        with E().banco.conexao() as c:
+            servicos.excluir_pasta(c, p.usuario_id, dados.caminho)
+            _audit(c, p, "pasta.excluir", "pasta", None)
+        return {"excluida": True}
+
     @app.post("/api/v1/arquivos", status_code=201)
     def enviar(arquivo: UploadFile = File(...), pasta: str = Form("/"), p: Principal = Depends(principal)):
         p.exigir_escopo("arquivos:escrever", "documento.enviar")
@@ -1906,6 +1954,8 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             nome = servicos.nome_seguro(dados.nome) if dados.nome is not None else d["nome"]
             pasta = servicos.pasta_segura(dados.pasta) if dados.pasta is not None else d["pasta"]
             c.execute("UPDATE documentos SET nome = %s, pasta = %s WHERE id = %s", (nome, pasta, d["id"]))
+            servicos.guardar_pasta(c, d["dono_id"], d["pasta"])   # a de onde o arquivo saiu continua na lista
+            servicos.guardar_pasta(c, d["dono_id"], pasta)
             _audit(c, p, "documento.alterar", "documento", d["id"],
                    detalhe={"campos": [k for k in ("nome", "pasta") if getattr(dados, k) is not None]})
         return {"id": str(d["id"]), "nome": nome, "pasta": pasta}
@@ -2621,6 +2671,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             _audit(c, p, "compartilhamento.criar", "documento", d["id"],
                    detalhe={"compartilhamento": str(cid), "tipo": dados.tipo, "alvo": str(alvo_u or alvo_e or "link"), "papel": papel,
                             "verificacao": estado_ver, "confirmado_sem_verificacao": bool(dados.confirmar_sem_verificacao and estado_ver != "sem_indicios")})
+            notificacoes.do_compartilhamento(c, config, autor_id=p.usuario_id, usuario_id=alvo_u, equipe_id=alvo_e)
         corpo = {"id": str(cid), "tipo": dados.tipo, "papel": papel}
         if token:
             corpo["url"] = f"{config.url_publica}/l/{token}"
@@ -2711,6 +2762,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             _audit(c, p, "pedido_assinatura.criar", "documento", d["id"],
                    detalhe={"pedido": str(pid), "signatarios": [str(u) for u in ids], "acessos_criados": len(novos),
                             "prazo_dias": dados.prazo_dias, "verificacao": estado_ver})
+            notificacoes.do_pedido(c, config, {"id": pid, "criado_por": p.usuario_id}, "aberto", p.usuario_id)
             pd = pedidos_assinatura.listar(c, p.usuario_id, documento_id=d["id"])[0]
             return pedidos_assinatura.publico(c, e.chaveiro, pd, p.usuario_id)
 
@@ -2779,6 +2831,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 raise _erro_pedido(ex) from None
             pedidos_assinatura.recusar(c, e.chaveiro, pd, p.usuario_id, dados.motivo.strip())
             _audit(c, p, "pedido_assinatura.recusar", "documento", pd["documento_id"], detalhe={"pedido": str(pd["id"])})
+            notificacoes.do_pedido(c, config, pd, "recusado", p.usuario_id)
         return {"id": str(pd["id"]), "estado": "recusado"}
 
     @app.post("/api/v1/pedidos-assinatura/{pedido_id}/cancelar")
@@ -2842,6 +2895,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         ops = catalogo.catalogo_publico()
         for o in ops:
             o["disponivel"] = _disponivel(o["id"], o["componente"])
+            o["ajuda"] = AJUDA[o["id"]]
         return {"operacoes": ops}
 
     def _disponivel(op_id: str, componente: str) -> bool:
@@ -3017,6 +3071,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             k = comentarios.criar(c, e.chaveiro, documento=d, autor_id=p.usuario_id, texto=dados.texto, versao_id=dados.versao_id,
                                   pagina=dados.pagina, resposta_a=dados.resposta_a)
             _audit(c, p, "comentario.criar", "documento", d["id"], detalhe={"comentario": str(k["id"]), "resposta": k["resposta_a"] is not None})
+            notificacoes.do_comentario(c, config, k, d["dono_id"])
             k = {**k, "autor_nome": p.nome}
             return comentarios.publico(e.chaveiro, k, usuario_id=p.usuario_id, sou_dono=d["sou_dono"])
 
@@ -3253,6 +3308,10 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         if p.canal == "mcp":  # regra permanente: só o próprio usuário cria ou altera, nunca um assistente de IA
             raise SemPermissao(acao, "Automações só podem ser criadas ou alteradas pelo próprio usuário, na interface ou na API.")
 
+    def _auditar_aceite_assinados(c, p: Principal, r: dict, antes: str | None = None) -> None:
+        if r["aceite_assinados"] and r["aceite_assinados"] != antes:
+            _audit(c, p, "risco.aceitar", "automacao", r["id"], detalhe={"aceite": r["aceite_assinados"]})
+
     @app.get("/api/v1/automacoes")
     def listar_automacoes(p: Principal = Depends(principal)):
         p.exigir_escopo("operacoes:executar", "automacao.listar")
@@ -3265,9 +3324,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         _gerir_automacao(p, "automacao.criar")
         e = E()
         with e.banco.conexao() as c:
-            r = automacoes.criar(c, e.chaveiro, p.usuario_id, dados.nome, dados.passos, dados.pasta_monitorada, dados.destino)
+            r = automacoes.criar(c, e.chaveiro, p.usuario_id, dados.nome, dados.passos, dados.pasta_monitorada, dados.destino,
+                                 processar_assinados=dados.processar_assinados, aceite=dados.aceite_riscos, canal=p.canal)
             _audit(c, p, "automacao.criar", "automacao", r["id"], detalhe={
                 "passos": [x["operacao"] for x in r["passos"]], "monitora_pasta": r["pasta_monitorada"] is not None})
+            _auditar_aceite_assinados(c, p, r)
             return automacoes.publico(r)
 
     @app.get("/api/v1/automacoes/{automacao_id}")
@@ -3287,9 +3348,12 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             r = automacoes.do_usuario(c, p.usuario_id, automacao_id, travar=True)
             if r is None:
                 raise NaoEncontrado("automacao.alterar", "automacao", automacao_id)
+            antes = r
             r = automacoes.atualizar(c, e.chaveiro, r, nome=dados.nome, passos=dados.passos, pasta=dados.pasta_monitorada,
-                                     destino=dados.destino, ativa=dados.ativa, mudar_pasta="pasta_monitorada" in dados.model_fields_set)
-            _audit(c, p, "automacao.alterar", "automacao", r["id"], detalhe={"campos": sorted(dados.model_fields_set)})
+                                     destino=dados.destino, ativa=dados.ativa, mudar_pasta="pasta_monitorada" in dados.model_fields_set,
+                                     processar_assinados=dados.processar_assinados, aceite=dados.aceite_riscos, canal=p.canal)
+            _audit(c, p, "automacao.alterar", "automacao", r["id"], detalhe={"campos": sorted(dados.model_fields_set - {"aceite_riscos"})})
+            _auditar_aceite_assinados(c, p, r, antes["aceite_assinados"] if antes["pasta_monitorada"] == r["pasta_monitorada"] else None)
             return automacoes.publico(r)
 
     @app.delete("/api/v1/automacoes/{automacao_id}")
@@ -4024,10 +4088,17 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     @app.get("/api/v1/configuracoes")
     def configuracoes(p: Principal = Depends(admin_instalacao)):
+        fora = [nome for nome, ligado in (("notificações por e-mail", config.smtp_servidor),
+                                          ("assistente de IA", config.ia_provedor == "anthropic" and config.ia_envio_externo),
+                                          ("cópias para o Google Drive", config.google_client_id and config.google_exportar),
+                                          ("cópias para o OneDrive e o SharePoint", config.microsoft_client_id and config.microsoft_exportar),
+                                          ("consultas da ICP-Brasil", config.url_icp),
+                                          ("rastros de desempenho", config.otel_endpoint and config.otel_envio_externo),
+                                          ("carimbo do tempo", config.tsa_url)) if ligado]
         return {"url_nucleo": config.url_nucleo, "pdfcraft_modo": config.pdfcraft_modo, "max_upload_mb": config.max_upload_mb,
                 "timeout_nucleo_s": config.timeout_nucleo_s, "timeout_pdfcraft_s": config.timeout_pdfcraft_s,
                 "trabalhadores": config.trabalhadores, "sessao_horas": config.sessao_horas,
-                "exigir_verificacao_link": config.exigir_verificacao_link, "envio_externo": "desativado",
+                "exigir_verificacao_link": config.exigir_verificacao_link, "envio_externo": "ligado: " + ", ".join(fora) if fora else "desativado",
                 "retencao_resultados_dias": config.retencao_resultados_dias, "retencao_auditoria_dias": config.retencao_auditoria_dias,
                 "observacao": "Valores definidos por variáveis de ambiente (ver .env.example)."}
 
@@ -4345,6 +4416,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     from .icp_rotas import registrar_icp
 
     registrar_icp(app, E, admin_instalacao_na_interface, ErroApi, _audit, _audit_isolado)
+
+    # ------------------------------------------------------------------ notificações por e-mail (ADR 89)
+    from .notificacoes_rotas import registrar_notificacoes
+
+    registrar_notificacoes(app, E, principal, so_sessao, admin_instalacao_na_interface, ErroApi, _audit)
 
     # ------------------------------------------------------------------ interface web
     web = Path(str(resources.files("autospdf") / "web"))

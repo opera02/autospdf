@@ -175,7 +175,7 @@ const ROTULO_ACAO = {
   "certificado.excluir": "Certificado removido", "documento.renomear": "Arquivo renomeado", "documento.mover": "Arquivo movido",
   "comentario.criar": "Comentário escrito", "comentario.resolver": "Comentário resolvido ou reaberto", "comentario.excluir": "Comentário excluído",
   "comentario.listar": "Consulta de comentários", "uso.consultar": "Consulta do painel de uso", "documento.converter_imagens": "Imagens convertidas em PDF", "documento.converter_pagina": "Página da web convertida em PDF",
-  "documento.converter": "Documento convertido em PDF", "documento.converter_office": "Documento do Office convertido em PDF", "risco.aceitar": "Risco aceito para um arquivo",
+  "documento.converter": "Documento convertido em PDF", "documento.converter_office": "Documento do Office convertido em PDF", "risco.aceitar": "Risco aceito",
   "ia.campos": "Campos de formulário propostos pela IA",
   "documento.alterar": "Arquivo renomeado ou movido", "trabalho.baixar": "Download de arquivo exportado",
   "trabalho.relatorio": "Consulta de relatório de operação", "compartilhamento.alterar": "Papel de compartilhamento alterado",
@@ -195,6 +195,7 @@ const ROTULO_ACAO = {
   "scim.usuario_criar": "Conta criada pelo provedor (SCIM)", "scim.usuario_alterar": "Conta alterada pelo provedor (SCIM)",
   "scim.usuario_excluir": "Conta excluída pelo provedor (SCIM)", "scim.equipe_criar": "Equipe criada pelo provedor (SCIM)",
   "auditoria.podar": "Registros antigos retirados depois de exportados", "auditoria.ler": "Consulta da auditoria",
+  "email.testar": "Teste do envio de e-mails", "pasta.criar": "Pasta criada", "pasta.excluir": "Pasta excluída", "pasta.renomear": "Pasta renomeada",
   "automacao.criar": "Automação criada", "automacao.alterar": "Automação alterada", "automacao.remover": "Automação excluída",
   "automacao.disparar": "Automação disparada por envio na pasta", "automacao.executar": "Automação executada", "automacao.ler": "Consulta de automação", "automacao.listar": "Consulta de automações",
   "certificado.importar": "Certificado cadastrado", "certificado.usar": "Uso de certificado", "certificado.listar": "Consulta de certificados",
@@ -211,16 +212,25 @@ const ROTULO_AUTOR = { usuario: "Usuário", anonimo: "Sem login", sistema: "Sist
 const ROTULO_OBJETO = {
   documento: "Arquivo", versao: "Versão", trabalho: "Trabalho", usuario: "Usuário", equipe: "Equipe", organizacao: "Organização",
   compartilhamento: "Compartilhamento", chave_api: "Chave de API", certificado: "Certificado", token_certificado: "Certificado do token", token_scim: "Token SCIM",
-  automacao: "Automação", envio_celular: "Envio pelo celular", pedido_assinatura: "Pedido de assinatura", ia_proposta: "Proposta da IA",
+  automacao: "Automação", pasta: "Pasta", envio_celular: "Envio pelo celular", pedido_assinatura: "Pedido de assinatura", ia_proposta: "Proposta da IA",
   comentario: "Comentário", politica: "Política", auditoria: "Auditoria", icp_proposta: "Pacote de raízes", icp_raiz: "Raiz ICP-Brasil", icp_lcr: "Lista de revogados",
 };
 const CANAL = { web: "Interface web", api: "API", mcp: "MCP", sistema: "Sistema", celular: "Celular", link: "Link externo", scim: "SCIM", cli: "Servidor (comando)" };
 const ROTULO_RESULTADO = { sucesso: "Sucesso", negado: "Negado", falha: "Falha" };
+// O motivo de uma recusa, quando o registro o traz e ele ajuda a pessoa a resolver.
+const MOTIVO_RECUSA = {
+  "automacao.disparar:pdf_assinado": "O PDF tem assinatura digital, e a alteração a invalidaria. Execute a automação à mão neste arquivo, confirmando, ou ligue nela a opção de processar PDFs assinados.",
+  "automacao.disparar:sem_permissao": "A chave de API que enviou o arquivo não tem permissão para executar operações.",
+  "automacao.disparar:fila_cheia": "Você tinha trabalhos demais em andamento quando o arquivo chegou. Execute a automação à mão neste arquivo.",
+  "automacao.disparar:entradas_grandes": "O arquivo é grande demais para esta automação.",
+};
 // As integrações são registradas como "integracao.<provedor>.<ação>".
 const rotuloAcao = (a) => ROTULO_ACAO[a] || ROTULO_ACAO[a.replace(/^integracao\./, "")] || (a.startsWith("operacao.") ? "Operação: " + nomeOperacao(a.slice(9)) : a);
 
 const nomeAutor = (a, nomes) => (a.ator_tipo === "usuario" && a.ator_id && (nomes.get(a.ator_id) || a.ator_id.slice(0, 8))) || ROTULO_AUTOR[a.ator_tipo] || a.ator_tipo;
 const nomeObjeto = (a) => (a.objeto_tipo ? ROTULO_OBJETO[a.objeto_tipo] || a.objeto_tipo : "");
+
+const motivoRecusa = (a) => (a.resultado !== "sucesso" && a.detalhe && MOTIVO_RECUSA[`${a.acao}:${a.detalhe.motivo}`]) || "";
 
 function linhaAuditoria(a, nomes) {
   const objeto = el("td", { texto: nomeObjeto(a) });
@@ -229,7 +239,8 @@ function linhaAuditoria(a, nomes) {
   else if (a.objeto_tipo && a.objeto_id) objeto.append(" ", el("span", { class: "mono sutil", texto: String(a.objeto_id).slice(0, 8), title: String(a.objeto_id) }));
   return el("tr", {}, td(quando(a.em)), el("td", { title: a.acao, texto: rotuloAcao(a.acao) }),
     nomes ? td(nomeAutor(a, nomes)) : null, td(CANAL[a.canal] || a.canal), objeto,
-    el("td", {}, el("span", { class: "selo selo-resultado-" + a.resultado, texto: ROTULO_RESULTADO[a.resultado] || a.resultado })));
+    el("td", {}, el("span", { class: "selo selo-resultado-" + a.resultado, texto: a.acao === "automacao.disparar" && a.resultado === "negado" ? "Não executada" : ROTULO_RESULTADO[a.resultado] || a.resultado }),
+      motivoRecusa(a) ? el("p", { class: "ajuda motivo-recusa", texto: motivoRecusa(a) }) : null));
 }
 
 async function paginaHistorico(barra, conteudo) {
@@ -246,10 +257,10 @@ async function paginaHistorico(barra, conteudo) {
 app.secaoConta = (painel, barra, conteudo) => {
   const redesenhar = () => app.secaoConta(painel, barra, conteudo);
   navegacao(painel, "Conta", [["perfil", "Perfil", "usuario"], ["senha", "Senha", "cadeado"], ["certificados", "Certificados", "certificado"],
-    ["chaves", "Chaves de API", "chave"], ["aparencia", "Aparência", "sol"], ["sobre", "Sobre", "info"]], "conta", redesenhar,
+    ["notificacoes", "Notificações", "sino"], ["chaves", "Chaves de API", "chave"], ["aparencia", "Aparência", "sol"], ["sobre", "Sobre", "info"]], "conta", redesenhar,
   botao("Sair", { icone: "sair", classe: "secundario largo", onclick: app.sair }));
   app.aoMudarTema = () => { if (estado.secao === "conta" && subpagina.conta === "aparencia") redesenhar(); };
-  ({ perfil: paginaPerfil, senha: paginaSenha, certificados: paginaCertificados, chaves: paginaChaves, aparencia: paginaAparencia, sobre: paginaSobre })[subpagina.conta](barra, conteudo);
+  ({ perfil: paginaPerfil, senha: paginaSenha, certificados: paginaCertificados, notificacoes: paginaNotificacoes, chaves: paginaChaves, aparencia: paginaAparencia, sobre: paginaSobre })[subpagina.conta](barra, conteudo);
 };
 
 /** Abre Atividade numa subpágina (ex.: "assinaturas"). */
@@ -296,6 +307,32 @@ function paginaSenha(barra, conteudo) {
     catch (e) { erro.textContent = e.message; }
   });
   pagina(conteudo, cartao("Trocar senha", form));
+}
+
+/** Notificações por e-mail (ADR 89): cada escolha vale na hora. */
+async function paginaNotificacoes(barra, conteudo) {
+  barraTitulo(barra, "Notificações");
+  let n;
+  try { n = await api("GET", "/api/v1/eu/notificacoes"); }
+  catch (e) { pagina(conteudo, cartao(null, el("p", { class: "erro", texto: e.message }))); return; }
+  const status = el("p", { class: "ajuda", role: "status" });
+  const opcao = (c) => {
+    const cx = el("input", { type: "checkbox", id: "not-" + c.id, checked: c.ligada, "aria-describedby": "not-ajuda-" + c.id });
+    cx.addEventListener("change", async () => {
+      cx.disabled = true;
+      try { await api("PATCH", "/api/v1/eu/notificacoes", { [c.id]: cx.checked }); status.textContent = `${c.nome}: ${cx.checked ? "você vai receber" : "você não vai mais receber"}.`; }
+      catch (e) { cx.checked = !cx.checked; status.textContent = e.message; }
+      cx.disabled = false; cx.focus();
+    });
+    return el("div", { class: "politica" }, el("label", { class: "caixa-confirmacao", for: cx.id }, cx, el("span", { texto: c.nome })),
+      el("p", { class: "ajuda", id: "not-ajuda-" + c.id, texto: c.descricao }));
+  };
+  pagina(conteudo, cartao("Avisos por e-mail",
+    n.ligado ? el("p", { class: "ajuda", texto: `Os avisos vão para ${n.email}.` })
+      : el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("info", 16), el("strong", { texto: "O envio de e-mails está desligado neste servidor" })),
+        el("p", { texto: "As escolhas abaixo ficam guardadas e passam a valer quando a administração ligar o envio." })),
+    ...n.categorias.map(opcao), status,
+    el("p", { class: "ajuda", texto: "O que acontece em poucos minutos vai junto em um e-mail só. Ele diz o que aconteceu e onde olhar, sem nomes de arquivos, pastas ou pessoas." })));
 }
 
 // ------------------------------------------------------------------ certificados digitais (PKCS#12)
@@ -1115,10 +1152,32 @@ async function paginaPoliticas(barra, conteudo) {
       el("div", { class: "linha-botoes" }, salvar), status));
 }
 
+/** Situação do envio de e-mails (ADR 89) e o teste, que vai só para quem está na tela. */
+function cartaoEmail(m) {
+  if (!m.ligado) return cartao("Notificações por e-mail", el("p", { class: "ajuda", texto: "Desligadas. Para ligar, informe o servidor de e-mail no arquivo .env do servidor e suba a plataforma com o compose.email.yaml. O guia de instalação traz o passo a passo." }));
+  const SEGURANCA = { starttls: "STARTTLS", tls: "TLS", nenhuma: "sem cifra" };
+  const dl = el("dl", { class: "lista-dados larga" });
+  const l = (k, v) => dl.append(el("dt", { texto: k }), el("dd", { texto: v }));
+  l("Servidor", `${m.servidor}, porta ${m.porta} (${SEGURANCA[m.seguranca]}${m.com_login ? ", com login" : ", sem login"})`);
+  l("Remetente", m.remetente);
+  l("Na fila", plural(m.pendentes, "aviso", "avisos"));
+  l("Nas últimas 24 horas", `${plural(m.avisos_enviados_24h, "aviso enviado", "avisos enviados")}${m.avisos_perdidos_24h ? `, ${plural(m.avisos_perdidos_24h, "perdido", "perdidos")} depois de várias tentativas` : ""}`);
+  l("Último envio", m.ultimo_envio ? quando(m.ultimo_envio) : "nenhum");
+  if (m.ultima_falha) l("Última falha", `${quando(m.ultima_falha.em)}: ${m.ultima_falha.mensagem}`);
+  const status = el("p", { class: "ajuda", role: "status" });
+  const testar = botao("Enviar e-mail de teste", { icone: "enviar", classe: "secundario", onclick: async () => {
+    testar.disabled = true; status.className = "ajuda"; status.textContent = "Enviando…";
+    try { const r = await api("POST", "/api/v1/admin/email/teste"); status.textContent = `Enviado para ${r.enviado_para}. Confira também a pasta de spam.`; }
+    catch (e) { status.className = "erro"; status.textContent = e.message; }
+    testar.disabled = false;
+  } });
+  return cartao("Notificações por e-mail", dl, el("div", { class: "linha-botoes acoes-cartao" }, testar), status);
+}
+
 async function paginaConfiguracoes(barra, conteudo) {
   barraTitulo(barra, "Configurações");
-  let c;
-  try { c = await api("GET", "/api/v1/configuracoes"); }
+  let c, email;
+  try { [c, email] = await Promise.all([api("GET", "/api/v1/configuracoes"), api("GET", "/api/v1/admin/email")]); }
   catch (e) { pagina(conteudo, cartao(null, el("p", { class: "erro", texto: e.message }))); return; }
   const ROT = { url_nucleo: "Endereço do núcleo", pdfcraft_modo: "Modo do verificador", max_upload_mb: "Tamanho máximo de envio (MB)",
     timeout_nucleo_s: "Tempo limite do núcleo (s)", timeout_pdfcraft_s: "Tempo limite do verificador (s)", trabalhadores: "Trabalhadores",
@@ -1127,5 +1186,5 @@ async function paginaConfiguracoes(barra, conteudo) {
     retencao_auditoria_dias: "Retenção da auditoria (dias; 0 = guarda tudo)" };
   const dl = el("dl", { class: "lista-dados larga" });
   for (const [k, v] of Object.entries(c)) if (k !== "observacao") dl.append(el("dt", { texto: app.rotuloChave(k, ROT) }), el("dd", { texto: app.valorLegivel(v) }));
-  pagina(conteudo, cartao("Configuração em vigor", dl, c.observacao ? el("p", { class: "ajuda", texto: c.observacao }) : null));
+  pagina(conteudo, cartaoEmail(email), cartao("Configuração em vigor", dl, c.observacao ? el("p", { class: "ajuda", texto: c.observacao }) : null));
 }

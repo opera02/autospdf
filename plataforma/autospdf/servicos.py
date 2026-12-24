@@ -48,7 +48,7 @@ def pasta_segura(pasta: str | None) -> str:
     no máximo 20 níveis de até 100 caracteres."""
     partes = (pasta or "/").replace("\\", "/").split("/")
     limpas = [y for y in (_PROIBIDOS.sub("_", unicodedata.normalize("NFC", x)).strip(" .")[:100] for x in partes) if y][:20]
-    return ("/" + "/".join(limpas))[:500]
+    return ("/" + "/".join(limpas))[:MAX_CAMINHO]
 
 
 @dataclass(frozen=True)
@@ -87,7 +87,96 @@ def criar_documento(conexao, arm: Armazenamento, *, dono_id: uuid.UUID, nome: st
         (did, dono_id, pasta_segura(pasta), nome_seguro(nome)),
     ).fetchone()
     versao = _inserir_versao(conexao, arm, did, dados, origem=origem, criado_por=dono_id, trabalho_id=trabalho_id)
+    guardar_pasta(conexao, dono_id, doc["pasta"])
     return doc, versao
+
+
+# ------------------------------------------------------------------ pastas (ADR 87)
+MAX_PASTAS = 5000   # criadas à mão, por conta
+
+
+class ErroPasta(Exception):
+    def __init__(self, status: int, codigo: str, mensagem: str) -> None:
+        super().__init__(mensagem)
+        self.status, self.codigo, self.mensagem = status, codigo, mensagem
+
+
+def guardar_pasta(conexao, dono_id: uuid.UUID, caminho: str | None) -> None:
+    """A pasta passa a existir por si: continua na lista quando fica sem arquivos. A raiz existe sempre."""
+    if caminho and caminho != "/":
+        conexao.execute("INSERT INTO pastas (dono_id, caminho) VALUES (%s, %s) ON CONFLICT DO NOTHING", (dono_id, caminho))
+
+
+def criar_pasta(conexao, dono_id: uuid.UUID, caminho: str) -> str:
+    pasta = pasta_segura(caminho)
+    if pasta == "/":
+        raise ErroPasta(422, "pasta_invalida", "Informe o nome da pasta.")
+    if conexao.execute("SELECT count(*) AS n FROM pastas WHERE dono_id = %s", (dono_id,)).fetchone()["n"] >= MAX_PASTAS:
+        raise ErroPasta(409, "pastas_demais", f"A conta chegou a {MAX_PASTAS} pastas. Exclua as que não usa.")
+    guardar_pasta(conexao, dono_id, pasta)
+    return pasta
+
+
+# Onde o caminho de uma pasta fica guardado: tabela, coluna e coluna do dono.
+_USOS_DA_PASTA = (("pastas", "caminho", "dono_id"), ("documentos", "pasta", "dono_id"), ("automacoes", "pasta_monitorada", "dono_id"),
+                  ("envios", "pasta", "usuario_id"), ("envios_celular", "pasta", "usuario_id"))
+MAX_CAMINHO = 500
+
+
+def _pasta_existe(conexao, dono_id: uuid.UUID, pasta: str) -> bool:
+    """Também a que só existe pelo que tem dentro."""
+    return conexao.execute(
+        """SELECT EXISTS (SELECT 1 FROM pastas WHERE dono_id = %(d)s AND (caminho = %(p)s OR starts_with(caminho, %(p)s || '/')))
+                  OR EXISTS (SELECT 1 FROM documentos WHERE dono_id = %(d)s AND excluido_em IS NULL
+                                AND (pasta = %(p)s OR starts_with(pasta, %(p)s || '/'))) AS existe""", {"d": dono_id, "p": pasta}).fetchone()["existe"]
+
+
+def renomear_pasta(conexao, dono_id: uuid.UUID, caminho: str, nome: str) -> str:
+    """Troca o nome da pasta, no mesmo lugar. Os arquivos, as pastas de dentro, a automação que a monitora (com o aceite de PDF assinado) e os
+    envios em andamento vão junto."""
+    velha = pasta_segura(caminho)
+    acima = velha.rpartition("/")[0]
+    nova = pasta_segura(f"{acima}/{nome}")
+    if velha == "/" or re.search(r"[\\/]", nome) or nova == (acima or "/"):
+        raise ErroPasta(422, "pasta_invalida", "Informe um nome de pasta, sem barras.")
+    longo = ErroPasta(422, "caminho_longo", "O nome é longo demais para este lugar ou para as pastas de dentro. Escolha um mais curto.")
+    if len(acima) + 1 + len(nome.strip()) > MAX_CAMINHO:   # pasta_segura cortaria o nome sem avisar
+        raise longo
+    if not _pasta_existe(conexao, dono_id, velha):
+        raise ErroPasta(404, "nao_encontrado", "Pasta não encontrada.")
+    if nova == velha:
+        return velha
+    if _pasta_existe(conexao, dono_id, nova):
+        raise ErroPasta(409, "pasta_ja_existe", "Já existe uma pasta com esse nome neste lugar.")
+    p = {"d": dono_id, "velha": velha, "nova": nova}
+    for tabela, coluna, dono in _USOS_DA_PASTA:
+        dentro = f"{dono} = %(d)s AND ({coluna} = %(velha)s OR starts_with({coluna}, %(velha)s || '/'))"
+        maior = conexao.execute(f"SELECT max(length({coluna})) AS n FROM {tabela} WHERE {dentro}", p).fetchone()["n"]
+        if maior and maior - len(velha) + len(nova) > MAX_CAMINHO:
+            raise longo
+        conexao.execute(f"UPDATE {tabela} SET {coluna} = %(nova)s || substr({coluna}, length(%(velha)s) + 1) WHERE {dentro}", p)
+    return nova
+
+
+def excluir_pasta(conexao, dono_id: uuid.UUID, caminho: str) -> None:
+    """Só a pasta vazia: excluir arquivos é sempre um pedido à parte, com a confirmação dele."""
+    pasta = pasta_segura(caminho)
+    existe = conexao.execute("SELECT 1 FROM pastas WHERE dono_id = %s AND caminho = %s FOR UPDATE", (dono_id, pasta)).fetchone()
+    dentro = conexao.execute(
+        """SELECT EXISTS (SELECT 1 FROM documentos WHERE dono_id = %(d)s AND excluido_em IS NULL AND pasta = %(p)s) AS arquivos,
+                  EXISTS (SELECT 1 FROM documentos WHERE dono_id = %(d)s AND excluido_em IS NULL AND starts_with(pasta, %(p)s || '/'))
+                  OR EXISTS (SELECT 1 FROM pastas WHERE dono_id = %(d)s AND starts_with(caminho, %(p)s || '/')) AS subpastas,
+                  EXISTS (SELECT 1 FROM automacoes WHERE dono_id = %(d)s AND removido_em IS NULL AND pasta_monitorada = %(p)s) AS monitorada""",
+        {"d": dono_id, "p": pasta}).fetchone()
+    if dentro["arquivos"]:
+        raise ErroPasta(409, "pasta_com_arquivos", "A pasta tem arquivos. Mova ou exclua os arquivos antes.")
+    if dentro["subpastas"]:
+        raise ErroPasta(409, "pasta_com_subpastas", "A pasta tem outras pastas dentro. Exclua as de dentro antes.")
+    if dentro["monitorada"]:
+        raise ErroPasta(409, "pasta_monitorada", "Uma automação sua monitora esta pasta. Mude a pasta da automação antes.")
+    if existe is None:
+        raise ErroPasta(404, "nao_encontrado", "Pasta não encontrada.")
+    conexao.execute("DELETE FROM pastas WHERE dono_id = %s AND caminho = %s", (dono_id, pasta))
 
 
 def nova_versao(conexao, arm: Armazenamento, *, documento_id: uuid.UUID, dados: bytes | Gravado, criado_por: uuid.UUID,
@@ -174,8 +263,10 @@ def listar_documentos(conexao, p: Principal, *, escopo: str = "todos", nome: str
 def resumo_documentos(conexao, p: Principal) -> dict:
     """Contagens do acervo inteiro que `p` pode ler: pastas dos próprios documentos e quem compartilhou os demais."""
     pastas = conexao.execute(
-        "SELECT d.pasta, count(*) AS n FROM documentos d WHERE d.excluido_em IS NULL AND d.dono_id = %s GROUP BY d.pasta ORDER BY d.pasta",
-        (p.usuario_id,)).fetchall()
+        """SELECT pasta, sum(n)::int AS n FROM (
+               SELECT pasta, count(*) AS n FROM documentos WHERE excluido_em IS NULL AND dono_id = %(u)s GROUP BY pasta
+               UNION ALL SELECT caminho, 0 FROM pastas WHERE dono_id = %(u)s) x GROUP BY pasta ORDER BY pasta""",
+        {"u": p.usuario_id}).fetchall()
     donos = conexao.execute(
         f"""SELECT u.id, u.nome, count(*) AS n FROM documentos d JOIN usuarios u ON u.id = d.dono_id
              WHERE d.excluido_em IS NULL AND d.dono_id <> %(u)s AND {PODE_LER} GROUP BY u.id, u.nome ORDER BY u.nome, u.id""",

@@ -6,6 +6,8 @@ import os
 import re
 import socket
 from dataclasses import dataclass, field
+from email.headerregistry import Address
+from email.utils import parseaddr
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -47,6 +49,38 @@ def _armazenamento() -> str:
 def _prefixo_s3(valor: str) -> str:
     valor = valor.strip().strip("/")
     return f"{valor}/" if valor else ""
+
+
+def endereco_remetente(texto: str) -> Address | None:
+    """AutosPDF <avisos@dominio>, ou só o endereço. None se não serve para um cabeçalho de e-mail."""
+    nome, endereco = parseaddr(texto)
+    if "\r" in texto or "\n" in texto or not re.fullmatch(r"[^@\s<>]+@[^@\s<>]+", endereco):
+        return None
+    try:
+        return Address(display_name=nome or "AutosPDF", addr_spec=endereco)
+    except Exception:
+        return None
+
+
+def _smtp() -> dict:
+    """Servidor das notificações por e-mail (ADR 89). Sem AUTOSPDF_SMTP_SERVIDOR, nada é gerado nem enviado."""
+    servidor = (_env("SMTP_SERVIDOR", "") or "").strip()
+    if not servidor:
+        return {}
+    seguranca = (_env("SMTP_SEGURANCA", "starttls") or "").strip().lower()
+    portas = {"starttls": 587, "tls": 465, "nenhuma": 25}
+    if seguranca not in portas:
+        raise ValueError(f"AUTOSPDF_SMTP_SEGURANCA inválida: {seguranca} (use starttls, tls ou nenhuma)")
+    remetente, usuario = _env("SMTP_REMETENTE", "") or "", (_env("SMTP_USUARIO", "") or "").strip()
+    if endereco_remetente(remetente) is None:
+        raise ValueError("AUTOSPDF_SMTP_REMETENTE inválido: use algo como AutosPDF <avisos@seudominio.com.br>")
+    senha = _segredo("SMTP_SENHA") or ""
+    if usuario and seguranca == "nenhuma":
+        raise ValueError("AUTOSPDF_SMTP_USUARIO exige conexão cifrada: com AUTOSPDF_SMTP_SEGURANCA=nenhuma a senha iria em claro")
+    if usuario and not senha:
+        raise ValueError("AUTOSPDF_SMTP_USUARIO está definido sem senha: preencha segredos/smtp_senha.txt")
+    return dict(smtp_servidor=servidor, smtp_porta=int(_env("SMTP_PORTA", "") or portas[seguranca]), smtp_seguranca=seguranca, smtp_usuario=usuario,
+                smtp_senha=senha, smtp_remetente=remetente, smtp_ca=_arquivo_opcional("SMTP_CA"))
 
 
 @dataclass
@@ -170,6 +204,13 @@ class Config:
     otel_envio_externo: bool = False
     otel_ca: str = ""                # CA extra para o https do coletor (o TLS é sempre verificado)
     otel_timeout_s: float = 10.0
+    smtp_servidor: str = ""             # notificações por e-mail (ADR 89); vazio = desligadas
+    smtp_porta: int = 587
+    smtp_seguranca: str = "starttls"    # starttls | tls | nenhuma (só sem usuário e senha, num servidor da própria rede)
+    smtp_usuario: str = ""
+    smtp_senha: str = field(default="", repr=False)
+    smtp_remetente: str = ""
+    smtp_ca: str = ""                   # autoridade certificadora da rede do escritório, somada às públicas
     url_codigo_fonte: str = "https://github.com/opera02/autospdf"  # oferta do código a quem usa pela rede (AGPL-3.0, seção 13)
     extras: dict = field(default_factory=dict)
 
@@ -341,6 +382,7 @@ def carregar() -> Config:
         s3_ca=_arquivo_opcional("S3_CA"),
         s3_timeout_s=max(5, int(_env("S3_TIMEOUT_S", "60"))),
         destinos_arquivo=_arquivo_opcional("DESTINOS_ARQUIVO"),
+        **_smtp(),
         url_codigo_fonte=endereco_codigo_fonte(),
         extras={
             "admin_email": _env("ADMIN_EMAIL"),

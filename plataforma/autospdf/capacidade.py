@@ -31,13 +31,13 @@ _NUCLEO = {                   # as que gastam mais: (parte fixa fora do Java, ve
     "pdf_para_html": (100, 5.9), "pdf_para_xml": (100, 5.9)}   # o LibreOffice grava as imagens em texto: 275 MB no /tmp com 50 MB de PDF
 # Trabalhador: a conta tem uns 15% de folga sobre o maior pico medido. Com 2% (1.570 MB para um pico de 1.533), um trabalho sozinho
 # passava, e o segundo de uma sequência derrubou o contêiner. Os picos de todas as operações com 100 MB estão em test_z_operacoes_grandes.py.
-TRABALHADOR = (300, 3.9)      # guarda o arquivo e o resultado: dividir usou 1.276 MB com 302 MB de PDF
+TRABALHADOR = (300, 3.9)      # guarda o arquivo e o resultado: dividir usou 1.276 MB com 302 MB de PDF (antes da limpeza do ADR 91)
 TRABALHADOR_PYPDF = (300, 4.8)   # a plataforma monta com o pypdf: dividir por tamanho usou 1.533 MB com 302 MB; o OCR em blocos, 1.269 MB
 TRABALHADOR_DUAS_VEZES = (300, 6.3)   # ela regrava antes e depois do núcleo: até 546 MB com 100
 _TRABALHADOR = {
-    **dict.fromkeys(("ocr", "dividir_tamanho", "organizar_paginas", "recortar", "comparar", "adicionar_imagem", "marca_dagua_imagem", "assinatura_visual",
-                     "incorporar_fontes", "remover_em_branco", "tarjar_regioes"), TRABALHADOR_PYPDF),
-    **dict.fromkeys(("remover_margens", "redimensionar_paginas", "varias_por_folha", "livreto", "criar_campos", "editar_campos", "adicionar_anexos",
+    **dict.fromkeys(("ocr", "organizar_paginas", "recortar", "comparar", "adicionar_imagem", "marca_dagua_imagem", "assinatura_visual",
+                     "incorporar_fontes", "tarjar_regioes"), TRABALHADOR_PYPDF),
+    **dict.fromkeys(("remover_paginas", "reorganizar_paginas", "remover_em_branco", "dividir", "dividir_tamanho", "remover_margens", "redimensionar_paginas", "varias_por_folha", "livreto", "criar_campos", "editar_campos", "adicionar_anexos",
                      "renomear_anexo", "excluir_anexos", "dividir_capitulos", "dividir_secoes", "dividir_qr", "tarjar_texto", "executar_automacao", "executar_proposta_ia"), TRABALHADOR_DUAS_VEZES),
     "poster": (300, 7.0)}
 # Quantas vezes o PDF as imagens feitas dele pesam: 100 MB viraram 398 a 150 pontos por polegada, e 50 MB, 395 no efeito de digitalização

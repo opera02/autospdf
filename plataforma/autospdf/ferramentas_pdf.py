@@ -17,9 +17,10 @@ from typing import Any
 
 from pypdf import PageObject, PdfReader, PdfWriter
 from pypdf.errors import LimitReachedError
-from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, IndirectObject, NameObject, NullObject, NumberObject, StreamObject, read_object
+from pypdf.generic import (ArrayObject, DictionaryObject, FloatObject, IndirectObject, NameObject, NullObject, NumberObject, StreamObject, TreeObject,
+                           read_object)
 
-from . import pdf_util
+from . import pdf_util, sobras
 
 MAX_MARCADORES = 2000
 MAX_PALAVRAS_PAGINA = 20_000
@@ -38,6 +39,7 @@ PRAZO_TEXTO_S = 900
 # Para quem espera a resposta na tela e ocupa uma linha de execução da API.
 LIMITES_CONSULTA = {"max_paginas": 5000, "max_caracteres": 20_000_000, "max_conteudo_pagina": 5 * 1024 * 1024,
                     "max_conteudo": 100 * 1024 * 1024, "prazo_s": 60}
+_ACOES_PARA_FORA = ("/URI", "/GoToR", "/Named")   # as de um marcador que não apontam para uma página deste arquivo
 MAX_COORDENADA = 100_000  # pontos; acima disso o núcleo, que usa números de 32 bits, perde precisão na posição da tarja
 
 
@@ -470,19 +472,99 @@ def paginas_so_texto(leitor: PdfReader):
 
 
 # ---------------------------------------------------------------------------- transformações
+def _copiar_marcadores(leitor: PdfReader, escritor: PdfWriter, novas: dict[int, IndirectObject]) -> None:
+    """Refaz a árvore de marcadores. `novas`: de cada página do original (a partir de 0) que ficou, a primeira cópia no resultado.
+
+    O marcador de uma página excluída sai; se algum filho dele fica, continua, e leva ao primeiro que ficou. Nenhuma referência a página do
+    original é copiada: ela traria a página excluída de volta para dentro do arquivo."""
+    def que_ficam(lista: list) -> list[tuple[Any, ArrayObject | None, list]]:
+        saida = []
+        for i, item in enumerate(lista):   # os filhos vêm numa lista logo depois do pai
+            if isinstance(item, list):
+                continue
+            filhos = que_ficam(lista[i + 1]) if i + 1 < len(lista) and isinstance(lista[i + 1], list) else []
+            pagina = item["/Page"]
+            if not isinstance(pagina, int):
+                pagina = leitor.get_destination_page_number(item)
+            if pagina is None:
+                destino = None
+            elif pagina in novas:
+                destino = ArrayObject([novas[pagina], *item.dest_array[1:]])
+            elif filhos:
+                destino = filhos[0][1]
+            else:
+                continue
+            saida.append((item, destino, filhos))
+        return saida
+
+    def gravar(ramo: list, pai: IndirectObject | None) -> None:
+        for item, destino, filhos in ramo:
+            novo = TreeObject()
+            for chave in ("/Title", "/C", "/F"):
+                if chave in item:
+                    novo[NameObject(chave)] = item[chave]
+            acao = item.node.get("/A")
+            acao = acao.get_object() if acao is not None else None
+            if destino is not None:
+                novo[NameObject("/Dest")] = ArrayObject(destino)
+            elif isinstance(acao, DictionaryObject) and acao.get("/S") in _ACOES_PARA_FORA:
+                novo[NameObject("/A")] = acao.clone(escritor, ignore_fields=("/Next",))
+            gravar(filhos, escritor.add_outline_item_dict(novo, pai, is_open=item["/%is_open%"].value))
+
+    try:
+        arvore = que_ficam(leitor.outline)
+    except Exception:   # seguir sem eles seria perdê-los calado; o editor abre este PDF e põe outros no lugar
+        raise ErroPdf("pdf_ilegivel", "Não foi possível ler os marcadores deste PDF. Troque-os por novos em “Editar marcadores” e organize as páginas "
+                                      "de novo.") from None
+    gravar(arvore, None)
+
+
+def _copiar_anexos(leitor: PdfReader, escritor: PdfWriter) -> None:
+    """Os arquivos guardados no documento, e a marca de portfólio. Os presos a uma página (clipe) já vêm com ela."""
+    raiz = leitor.root_object
+    nomes = raiz.get("/Names")
+    nomes = nomes.get_object() if nomes is not None else None
+    if isinstance(nomes, DictionaryObject) and "/EmbeddedFiles" in nomes:
+        lista = nomes.raw_get("/EmbeddedFiles").clone(escritor)
+        escritor.root_object[NameObject("/Names")] = escritor._add_object(DictionaryObject({NameObject("/EmbeddedFiles"): lista}))
+    for chave in ("/AF", "/Collection"):
+        if chave in raiz:
+            escritor.root_object[NameObject(chave)] = raiz.raw_get(chave).clone(escritor)
+
+
+def sem_paginas_retiradas(dados: bytes) -> bytes:
+    """O resultado de uma ferramenta que tira páginas, sem o que restou delas dentro do arquivo (ver sobras.py). Sem restos, os mesmos bytes."""
+    leitor = _leitor(dados)
+    try:
+        if not sobras.ha(leitor):
+            return dados
+        escritor = PdfWriter(clone_from=leitor)
+        sobras.tirar(escritor)
+        saida = io.BytesIO()
+        escritor.write(saida)
+    except Exception:   # entregar assim mesmo seria dizer que a página saiu sem saber
+        raise ErroPdf("pdf_ilegivel", "Não foi possível conferir se as páginas retiradas saíram mesmo do arquivo. O resultado foi descartado.") from None
+    return saida.getvalue()
+
+
 def organizar(dados: bytes, plano: list[dict]) -> bytes:
-    """Nova ordem, rotação por página e exclusão (páginas fora do plano). Implementação própria com pypdf."""
+    """Nova ordem, rotação por página e exclusão (páginas fora do plano), com os marcadores e os anexos. Implementação própria com pypdf."""
     leitor = _leitor(dados)
     n = len(leitor.pages)
     for item in plano:
         if item["pagina"] > n:
             raise ErroPdf("pagina_inexistente", f"A página {item['pagina']} não existe: o PDF tem {n} página(s).")
     escritor = PdfWriter()
+    novas: dict[int, IndirectObject] = {}
     try:
         for item in plano:
             pagina = escritor.add_page(leitor.pages[item["pagina"] - 1])
+            novas.setdefault(item["pagina"] - 1, pagina.indirect_reference)
             if item["rotacao"]:
                 pagina.rotate(item["rotacao"])
+        _copiar_marcadores(leitor, escritor, novas)
+        _copiar_anexos(leitor, escritor)
+        sobras.tirar(escritor)
         try:
             if leitor.metadata:
                 escritor.add_metadata({k: str(v) for k, v in leitor.metadata.items() if isinstance(k, str)})

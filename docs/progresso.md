@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-23 (600 MB validados e versão no endereço dos arquivos da tela, seção 3.28).
+Última atualização: 2026-12-23 (notificações por e-mail, explicação das ferramentas, pastas e PDF assinado na automação, seção 3.29).
 
 ## 1. Revisões fixadas
 
@@ -29,6 +29,7 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 
 ## 3. Última verificação
 
+- **Notificações por e-mail, explicação das ferramentas e pastas da automação** (seção 3.29): suíte completa **2.315 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-24 02:43–02:54 UTC, com o núcleo local (`pytest-20261224T024338Z-*`).
 - **Versão no endereço dos arquivos da tela, e DOC-10 validado** (seção 3.28): suíte completa **2.079 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 19:10–19:22 UTC, com o núcleo local (`pytest-20261223T191051Z-*`).
 - **Teto do Office em 500 MB e mensagem certa** (seção 3.28): suíte completa **2.065 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 18:10–18:19 UTC, com o núcleo local (`pytest-20261223T181025Z-*`).
 - **Correções do ensaio de 600 MB em todas as operações** (seção 3.28): suíte completa **2.059 passed, 1 failed, 18 skipped, 1 xfailed**, em 2026-12-23 09:37–09:50 UTC, com o núcleo local (`pytest-20261223T093736Z-*`). O que falhou mede tempo na tela de entrada, que não mudou: deu 0,343 s para um mínimo de 0,35, com a máquina cheia, e o arquivo dele passou inteiro em três repetições.
@@ -174,6 +175,37 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado no Docker:** no SVG, o núcleo desenha as letras como traços. O texto aparece, mas a busca e a tarja por termo não o encontram até passar pelo OCR. Agora a tela avisa, e o verificador confere pelo OCR ([`verificacao-funcoes-20261220T184328Z.json`](../relatorios/testes/verificacao-funcoes-20261220T184328Z.json), antes do ajuste).
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
+
+### 3.29 Notificações por e-mail, explicação das ferramentas, pastas e PDF assinado na automação (2026-12-23)
+
+Seis pedidos de quem usa.
+
+**1. Notificações por e-mail** (ADR 89, [`instalacao.md`](instalacao.md), seção 4.8.2). Desligadas até a administração informar um servidor SMTP.
+
+- **O que avisa:** vez de assinar, prazo de assinatura em menos de um dia, pedido concluído ou recusado, arquivo compartilhado, comentário, automação de pasta que não rodou ou falhou, trabalho de mais de 2 minutos e certificado a vencer (30 e 7 dias).
+- O e-mail não traz nome de arquivo, de pasta nem de outra pessoa. Os avisos de alguns minutos vão juntos, e cada pessoa escolhe o que recebe em Conta › Notificações.
+- Em Admin › Configurações, a administração vê a fila e a última falha e manda um teste para si. A linha “Envio externo”, que dizia sempre “desativado”, passa a listar o que está ligado.
+- Testes em `test_z_notificacoes.py`, contra um servidor SMTP simulado com TLS e login: quem recebe, o que a mensagem não pode dizer, agrupamento, falhas, dois servidores ao mesmo tempo e configuração perigosa recusada. O Compose com a sobreposição foi conferido com `docker compose config`; os contêineres não foram compilados de novo.
+- **Falta:** um envio por um servidor de e-mail real (pendência 22). Por isso NOT-01 entra na matriz como **parcial**: 107 itens, 95 validados, 11 parciais e 1 bloqueado.
+
+**2. Explicação das ferramentas** (ADR 88). A dúvida que motivou o pedido: “Anexar arquivos” anexa, mas não aparece no PDF. É o esperado: o arquivo fica guardado dentro do PDF e não vira página. Agora a tela diz isso antes e depois de executar, e as 97 operações têm o que acontece, quando usar e as parecidas. O texto abre sozinho na primeira visita a cada ferramenta; os cuidados ficam sempre à vista.
+
+**3. Defeito na automação: nenhuma pasta para escolher** (ADR 87). Reproduzido: uma pasta criada e ainda vazia sumia ao recarregar a página, e a caixa ficava vazia. As pastas passam a ser guardadas, e a tela da automação também cria uma. O “negado” era a proteção para PDF com assinatura digital, que a alteração invalidaria: o histórico agora diz “Não executada”, com o motivo, e o aviso vai por e-mail.
+
+**4. PDF assinado em pasta monitorada, com aceite** (ADR 90). A automação ganhou a opção “Processar também PDFs com assinatura digital”, desligada por padrão. Para ligar, a pessoa lê os riscos e aceita, na tela; uma chave de API não consegue. O original fica como está e o resultado sai em arquivo novo, sem assinatura válida. O aceite vale para aquela pasta e cai se a pasta mudar, se a opção for desligada ou se o texto dos riscos mudar. Testes em `test_z_automacao_assinados.py`.
+
+**5. Excluir, renomear e criar subpasta** (ADR 87). A exclusão só aparecia com a pasta vazia aberta, e ninguém a achava. Cada pasta tem agora um menu “⋯” com “Nova pasta aqui dentro”, “Renomear” e “Excluir pasta”. Renomear leva junto os arquivos, as pastas de dentro, a automação que monitora a pasta e os envios em andamento. Testes em `test_z_pastas.py`.
+
+**6. “Organizar páginas” guarda os marcadores e os anexos** (defeito achado ao escrever as explicações do item 2). O editor de miniaturas perdia os dois. Os marcadores passam a apontar para a posição nova das páginas; o de uma página excluída sai, mas os filhos dele que ficaram continuam. Testes em `test_z_organizar_paginas.py`.
+
+**7. Página retirada que continuava dentro do arquivo** (ADR 91, defeito de sigilo achado ao corrigir o item 6). “Remover páginas”, “Extrair ou reordenar”, “Organizar páginas” e as divisões tiravam a página da lista, mas, se outra página tivesse um link, um marcador ou um campo ligado a ela, o conteúdo continuava no PDF, sem aparecer, e podia ser recuperado. Valia também para as imagens de um PDF feito pelo LibreOffice. Os resultados passam agora por uma limpeza. Medido: 3.000 páginas de texto em 0,5 s; um digitalizado de 100 MB em 0,5 s, com 2 vezes o arquivo a mais na memória. Testes em `test_z_paginas_retiradas.py`. **Os arquivos feitos antes desta versão não mudam:** para enviar a terceiros um PDF de que se tirou página, refaça a operação a partir do original.
+
+**Conferido no navegador**, com dados sintéticos, no claro, no escuro e em 390 px (os itens 4 e 5, só no claro e na largura de mesa): criar a pasta pela automação, recarregar, editar e encontrar a pasta escolhida; enviar um PDF comum (rodou) e um assinado (não rodou, com o motivo no histórico e no e-mail simulado); excluir pasta vazia; as páginas novas; a explicação antes e depois de anexar; recusar e dar o aceite de PDF assinado, com o original intacto depois de processar; e renomear a pasta que contém a monitorada, com a automação e o aceite mantidos.
+
+- **Suíte completa:** **2.315 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-24 02:43–02:54 UTC, com o núcleo local (`pytest-20261224T024338Z-*`).
+- **Depois da suíte** mudaram só o aviso das camadas na explicação de “Organizar páginas” e o roteiro `verificar_funcoes.py`; os testes de cada um foram repetidos.
+- **Roteiro do servidor:** `verificar_funcoes.py` ganhou 9 etapas (pastas, PDF assinado em pasta monitorada, páginas retiradas, explicações e notificações) e a opção `--testar-email`, que manda uma mensagem só para a conta de administração. No servidor de desenvolvimento, 80 de 84 passaram; as 4 que faltam pedem Ghostscript ou Tesseract, que este PC não tem e as imagens Linux têm. **Falta rodar no servidor.**
+- **Limitação conhecida:** “Organizar páginas” não guarda a configuração das camadas do PDF. Uma camada desligada no original pode aparecer no resultado; a explicação da ferramenta avisa.
 
 ### 3.28 Ensaio de 600 MB em todas as operações e o que ele mostrou (2026-12-23)
 
@@ -699,9 +731,11 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 |---|---|
 | [`analise.md`](analise.md) | Completo para união, OCR, conversão, tarja, assinatura, modo assíncrono e PdfCraft |
 | [`arquitetura.md`](arquitetura.md) | ADRs 1–71 (lacunas declaradas, auditoria de segurança, token A3 no servidor, vários servidores, S3, login único e SCIM, observabilidade, organizações, residência dos dados e instalação sem internet entre as últimas; inclui organizar páginas, tarja por área, comparação, Nextcloud, exportações, certificados, senha provisória, backup, assinatura visual, automações, comentários, painel de uso, métricas, lista em páginas, divisões, conversões, cabeçalho e rodapé, retenção, imagem e cor, inspeção, revisão de OCR, Google Drive e Microsoft, assistente de IA, informação oculta, acessibilidade, limites, carimbo de tempo, papéis, pedidos de assinatura, envio pelo celular, políticas obrigatórias, substituir texto e anotar) |
-| [`paridade.csv`](paridade.csv) | 106 itens: 95 validados, 10 parciais, 1 bloqueado, nenhum pendente |
+| [`paridade.csv`](paridade.csv) | 107 itens: 95 validados, 11 parciais, 1 bloqueado, nenhum pendente |
 | [`lacunas.md`](lacunas.md) | O que o Stirling e o PdfCraft têm e falta aqui, com o motivo |
 | [`instalacao.md`](instalacao.md), [`../README.md`](../README.md) | Backup/restauração, token A3 no servidor (4.3.6), Nextcloud (com a instância de teste), Google Drive e Microsoft, assistente de IA, certificados, pedidos de assinatura, carimbo de tempo, papéis, envio pelo celular, políticas obrigatórias, limites, retenção, primeiro acesso, S3, vários servidores, observabilidade (4.12), organizações e residência dos dados (4.13) e instalação sem internet (seção 2) documentados |
+
+**No servidor**, em `f50b8ba`, informado pela sessão dele: implantação 20/20, funções 79/79, isolamento 13/13 e o ensaio de 520 MB com 12/12. A página inicial sai com `no-cache`, e os arquivos da tela vêm de uma pasta só, a da versão. Não foram conferidas ali a tela do celular nem as telas depois do login.
 
 ## 4. Pendências, em ordem (o primeiro teste pendente é o 2)
 
@@ -742,6 +776,8 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
     Depois, com o token ligado, assinar um PDF desse tamanho pela tela (só o titular).
 21. **Conferência ICP-Brasil com material real** (com ela, SIG-07 passa a validado): numa instância de teste, instalar as raízes do ITI ([`instalacao.md`](instalacao.md), seção 4.3.8; o pacote já foi conferido, seção 3.27), subir `compose.icp-brasil.yaml`, ligar a busca e comparar com o VALIDAR documentos de teste, sem dado de cliente, assinados com A1, A3, gov.br, certificado vencido e revogado.
 
+22. **Notificações por e-mail com um servidor real** (com ela, NOT-01 passa a validado): seguir [`instalacao.md`](instalacao.md), seção 4.8.2, mandar o teste em Admin › Configurações e conferir que a mensagem chega, fora do spam, com o link certo.
+
 ## 5. Próximas etapas (ordem definida pelo usuário)
 
 1. Ferramentas restantes (dividir, converter, comparar, tarja manual), navegação e marcadores, revisão de OCR, tarjas, administração, **Nextcloud**, metadados, proteção, **backup**.
@@ -756,7 +792,7 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
   cd plataforma && ../.venv/Scripts/python -m pytest testes -q -p no:cacheprovider -W ignore::DeprecationWarning
   ```
   Para a revisão de OCR fora do Docker, exporte antes `AUTOSPDF_TESSERACT` e `TESSDATA_PREFIX` ([`instalacao.md`](instalacao.md), seção 6).
-  Para ver os conectores na tela sem contas reais: `./.venv/Scripts/python scripts/dev_local.py --nuvem-simulada`; para o assistente de IA: `--ia-simulada local` (ou `externo`); para a página da web: `--pagina-simulada` (abra `http://site.teste/`); para o carimbo de tempo: `--tsa-simulada` (pare o dev_local antes da suíte: a autoridade simulada usa a porta 18318).
+  Para ver os conectores na tela sem contas reais: `./.venv/Scripts/python scripts/dev_local.py --nuvem-simulada`; para o assistente de IA: `--ia-simulada local` (ou `externo`); para a página da web: `--pagina-simulada` (abra `http://site.teste/`); para as notificações por e-mail: `--email-simulado` (as mensagens ficam em `build/dev/emails`); para o carimbo de tempo: `--tsa-simulada` (pare o dev_local antes da suíte: a autoridade simulada usa a porta 18318).
   Para o S3: `./.venv/Scripts/python scripts/minio_teste.py subir` (MinIO com TLS, baldes e a conta de política mínima); com ele no ar, `test_z_minio_real.py` roda na suíte e `AUTOSPDF_TESTE_S3=1` põe a suíte inteira no MinIO; na tela, `dev_local.py --novo --minio-teste`; `minio_teste.py descer` ao terminar. Na pilha Docker: `minio_teste.py conectar` e `docker compose -f compose.yaml -f build/dev/minio-teste/compose.s3.yaml ...` (seção 3, Docker com os objetos no MinIO); `minio_teste.py desconectar` para voltar.
   Para os vários servidores no Docker: `./.venv/Scripts/python scripts/ensaio_conjunto.py subir`, `... verificar` e `... descer` (dois projetos Compose, `autospdf-c1` e `autospdf-c2`, com o MinIO de teste; pare antes a pilha de desenvolvimento se a memória do Docker for curta). Os certificados de teste ficam em `build/conjunto/tls`.
   Para a observabilidade no Docker: `AUTOSPDF_PORTA_GRAFANA=13000 ./.venv/Scripts/python scripts/observabilidade_teste.py subir`, `... verificar` e `... descer` (com os parâmetros da pendência 1 e `--ca build/caddy-raiz.crt`).

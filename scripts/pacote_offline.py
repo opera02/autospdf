@@ -36,7 +36,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[1]
 FORMATO = "autospdf-pacote-offline/1"
 # O que vai para projeto/: só o necessário para instalar, operar e conferir. Nada de segredos/, .env, build/ ou dados.
-PROJETO = ["compose.yaml", "compose.observabilidade.yaml", "compose.s3-externo.yaml", "compose.token.yaml", "compose.pagina-web.yaml", "compose.icp-brasil.yaml",
+PROJETO = ["compose.yaml", "compose.observabilidade.yaml", "compose.s3-externo.yaml", "compose.token.yaml", "compose.pagina-web.yaml", "compose.icp-brasil.yaml", "compose.email.yaml",
            "compose.servidores.yaml", "compose.servidor-adicional.yaml", ".env.example", "README.md", "implantacao", "scripts/gerar-segredos.sh",
            "scripts/verificar_implantacao.py", "docs/instalacao.md", "docs/licencas"]
 PROIBIDOS = re.compile(r"(^|/)(segredos|build|dados|relatorios|\.venv|__pycache__)(/|$)|(^|/)\.env$|\.(pem|key|p12|pfx|jks)$|chaves\.json$")

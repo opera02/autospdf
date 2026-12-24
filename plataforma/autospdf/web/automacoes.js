@@ -3,7 +3,7 @@
 // catálogo de operações e execução nos arquivos selecionados (1 arquivo = um trabalho; 2+ = lote).
 // Parâmetros sigilosos salvos voltam do servidor como "••••": nunca são exibidos nem reenviados assim.
 
-import { $, abrirMenu, api, app, avisar, botao, confirmarExplicito, el, esqueleto, estado, executarLote, executarOperacao, MAX_LOTE,
+import { $, abrirMenu, api, app, avisar, botao, comAceiteDeRiscos, confirmarExplicito, el, esqueleto, estado, executarLote, executarOperacao, MAX_LOTE,
   nomeDocumento, nomeOperacao, operacao, plural, resumoLote, SITUACAO, revelarFase } from "./base.js";
 import { icone, iconeOperacao } from "./icones.js";
 
@@ -145,6 +145,8 @@ function cartaoAutomacao(a) {
   const meta = el("div", { class: "meta-automacao" },
     a.pasta_monitorada ? el("span", { class: "selo selo-pasta", title: "Pasta monitorada: cada PDF enviado a ela passa por esta automação." },
       icone("pasta", 12), el("span", { texto: a.pasta_monitorada })) : null,
+    a.processar_assinados ? el("span", { class: "selo", title: "Processa também os PDFs com assinatura digital. O resultado sai em arquivo novo, sem assinatura válida." },
+      icone("assinatura", 12), el("span", { texto: "inclui assinados" })) : null,
     el("span", { class: "sutil", texto: plural(a.execucoes || 0, "execução", "execuções") }),
     el("span", { class: "sutil", texto: a.destino === "novo_documento" ? "gera arquivo novo" : "gera nova versão" }));
   const mais = botao(`Ações da automação “${a.nome}”`, { icone: "mais-opcoes", soIcone: true, classe: "fantasma mini", "aria-haspopup": "menu", "aria-expanded": "false",
@@ -278,6 +280,7 @@ function abrirEditor(a, { copia = false } = {}) {
     // Uma pasta só pode ter uma automação: a cópia não herda a pasta monitorada.
     pasta: a && !copia ? a.pasta_monitorada || null : null,
     destino: (a && a.destino) || "nova_versao",
+    assinados: !!(a && !copia && a.processar_assinados),
     // Automação nova ou cópia: os passos são enviados (e os valores sigilosos precisam ser digitados de novo).
     alterouPassos: !a || copia,
   };
@@ -413,9 +416,10 @@ function desenharEditor(painel) {
   // ---- pasta monitorada
   const monitorar = el("input", { type: "checkbox", role: "switch", id: "auto-monitorar" });
   monitorar.checked = !!ed.pasta;
-  const selPasta = el("select", { id: "auto-pasta" }, el("option", { value: "", texto: "Escolha uma pasta…" }));
   const pastas = new Set((app.listarPastas ? app.listarPastas() : []).filter((c) => c !== "/"));
   if (ed.pasta) pastas.add(ed.pasta);
+  const selPasta = el("select", { id: "auto-pasta", disabled: !pastas.size },
+    el("option", { value: "", texto: pastas.size ? "Escolha uma pasta…" : "Você ainda não tem pastas" }));
   for (const c of [...pastas].sort((x, y) => x.localeCompare(y, "pt-BR"))) {
     const outra = estado.pastasMonitoradas && estado.pastasMonitoradas.get(c);
     const deOutra = outra && outra.id !== ed.id;
@@ -424,13 +428,20 @@ function desenharEditor(painel) {
   if (ed.pasta) selPasta.value = ed.pasta;
   const novaPasta = el("input", { type: "text", id: "auto-pasta-nova", autocomplete: "off", spellcheck: "false", placeholder: "ex.: /Entrada/Protocolo" });
   const erroPasta = el("span", { class: "erro erro-campo", id: "auto-pasta-erro", role: "alert" });
+  const assinados = el("input", { type: "checkbox", role: "switch", id: "auto-assinados", "aria-describedby": "auto-assinados-ajuda" });
+  assinados.checked = ed.assinados;
   const blocoPasta = el("div", { class: "bloco-pasta-monitorada" },
     el("label", { class: "campo", for: selPasta.id }, el("span", { class: "rotulo", texto: "Pasta" }), selPasta),
-    el("label", { class: "campo", for: novaPasta.id }, el("span", { class: "rotulo", texto: "Ou digite o caminho de outra pasta" }), novaPasta),
+    el("label", { class: "campo", for: novaPasta.id }, el("span", { class: "rotulo", texto: pastas.size ? "Ou crie uma pasta nova" : "Crie uma pasta" }), novaPasta),
     erroPasta,
-    el("p", { class: "ajuda", texto: "Cada PDF enviado a essa pasta passa automaticamente por esta automação. Uma pasta só pode ter uma automação." }));
+    el("p", { class: "ajuda", texto: "São as pastas de Meus arquivos, aqui no AutosPDF, e não as do Nextcloud ou das nuvens. Uma pasta nova é criada ao salvar." }),
+    el("p", { class: "ajuda", texto: "Cada PDF enviado a essa pasta passa por esta automação. Uma pasta só pode ter uma automação." }),
+    el("div", { class: "campo campo-interruptor" }, el("label", { class: "interruptor", for: assinados.id }, assinados,
+      el("span", { class: "interruptor-trilho", "aria-hidden": "true" }), el("span", { class: "rotulo", texto: "Processar também PDFs com assinatura digital" }))),
+    el("p", { class: "ajuda", id: "auto-assinados-ajuda", texto: "Desligado, o PDF assinado entra na pasta sem mudanças, e você pode executar a automação nele à mão. "
+      + "Ligado, o resultado sai em um arquivo novo, sem assinatura válida, e o original não muda. Você lê e aceita os riscos ao salvar." }));
   blocoPasta.hidden = !monitorar.checked;
-  monitorar.addEventListener("change", () => { blocoPasta.hidden = !monitorar.checked; erroPasta.textContent = ""; if (monitorar.checked) selPasta.focus(); });
+  monitorar.addEventListener("change", () => { blocoPasta.hidden = !monitorar.checked; erroPasta.textContent = ""; if (monitorar.checked) (selPasta.disabled ? novaPasta : selPasta).focus(); });
   const lerPasta = () => {
     if (!monitorar.checked) return null;
     const t = novaPasta.value.trim();
@@ -459,6 +470,7 @@ function desenharEditor(painel) {
 
   const erroGeral = el("p", { class: "erro", role: "alert", id: "erro-automacao" });
   form.append(erroGeral);
+  const mostrarErro = (texto) => { erroGeral.textContent = texto; erroGeral.scrollIntoView({ block: "nearest" }); };   // o formulário rola, e o aviso fica no fim
   const salvar = botao(ed.id ? "Salvar alterações" : "Salvar automação", { icone: "check", classe: "primario", tipo: "submit", form: "form-automacao" });
 
   form.addEventListener("submit", async (ev) => {
@@ -469,28 +481,34 @@ function desenharEditor(painel) {
     if (!n) { erroNome.textContent = "Dê um nome à automação."; nome.setAttribute("aria-invalid", "true"); nome.focus(); return; }
     const corpoPedido = { nome: n, destino: ed.destino };
     let pasta;
-    try { pasta = lerPasta(); } catch (e) { erroPasta.textContent = e.message; (novaPasta.value ? novaPasta : selPasta).focus(); return; }
+    try { pasta = lerPasta(); } catch (e) { erroPasta.textContent = e.message; (novaPasta.value || selPasta.disabled ? novaPasta : selPasta).focus(); return; }
     if (!ed.id) { if (pasta) corpoPedido.pasta_monitorada = pasta; }
     else if (pasta !== (ed.original.pasta_monitorada || null)) corpoPedido.pasta_monitorada = pasta; // null = deixa de monitorar
     if (!ed.id || ed.alterouPassos) {
-      if (!ed.passos.length) { erroGeral.textContent = "Acrescente ao menos um passo."; seletor.focus(); return; }
-      if (ed.passos.length > MAX_PASSOS) { erroGeral.textContent = `Use no máximo ${MAX_PASSOS} passos.`; return; }
+      if (!ed.passos.length) { mostrarErro("Acrescente ao menos um passo."); return; }
+      if (ed.passos.length > MAX_PASSOS) { mostrarErro(`Use no máximo ${MAX_PASSOS} passos.`); return; }
       const iDiv = ed.passos.findIndex(geraVarios);
       if (iDiv >= 0 && iDiv !== ed.passos.length - 1) { erroGeral.textContent = `“${nomeOperacao(ed.passos[iDiv].operacao)}” só pode ser o último passo.`; ed.passos[iDiv].descer.focus(); return; }
       try { corpoPedido.passos = ed.passos.map((ps, i) => ({ operacao: ps.operacao, parametros: lerPasso(ps, i) })); }
-      catch (e) { erroGeral.textContent = e.message; return; }
+      catch (e) { mostrarErro(e.message); return; }
     }
+    corpoPedido.processar_assinados = !!pasta && assinados.checked;
     salvar.disabled = true;
     try {
-      if (ed.id) await api("PATCH", `/api/v1/automacoes/${ed.id}`, corpoPedido);
-      else await api("POST", "/api/v1/automacoes", corpoPedido);
+      // Processar PDF assinado: o servidor recusa o primeiro pedido com o texto dos riscos e só salva com o aceite da pessoa (ADR 90).
+      const pedir = (aceite) => api(ed.id ? "PATCH" : "POST", "/api/v1/automacoes" + (ed.id ? `/${ed.id}` : ""), aceite ? { ...corpoPedido, aceite_riscos: aceite } : corpoPedido);
+      if (!await comAceiteDeRiscos(n, pedir, `Leia antes de ligar esta opção em “${n}”:`)) {
+        mostrarErro("Nada foi salvo. Para salvar sem aceitar os riscos, desligue “Processar também PDFs com assinatura digital”.");
+        salvar.disabled = false;
+        return;
+      }
       avisar(`Automação “${n}” salva.`, "ok");
-      await carregarAutomacoes(true);
+      await Promise.all([carregarAutomacoes(true), app.carregarArquivos()]); // a pasta digitada acabou de ser criada
       fecharEditor();
       return;
     } catch (e) {
       if (e.codigo === "pasta_ja_monitorada") { erroPasta.textContent = e.message; selPasta.focus(); }
-      else erroGeral.textContent = e.indisponivel ? "Automações ainda não estão disponíveis neste servidor." : e.message;
+      else mostrarErro(e.indisponivel ? "Automações ainda não estão disponíveis neste servidor." : e.message);
     }
     salvar.disabled = false;
   });

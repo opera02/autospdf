@@ -85,6 +85,7 @@ class Operacao:
     observacao: str = ""
     verificar_apos: bool = False  # roda a verificação de tarjas (PdfCraft) sobre cada resultado
     fixar_paginas: bool = False  # o núcleo redesenha as páginas: rotação, recorte e anotações entram no conteúdo antes
+    retira_paginas: bool = False  # o resultado passa por ferramentas_pdf.sem_paginas_retiradas
     gera_varios: str = ""  # "sempre", ou o nome do parâmetro que faz a operação devolver vários arquivos
     risco: str = ""  # id em riscos.RISCOS: recusada por padrão, só roda com a declaração de aceite de quem pede
     canais: tuple[str, ...] = ("web", "api", "mcp")  # canais que podem pedir a operação (assinatura: nunca pelo MCP/IA)
@@ -144,7 +145,7 @@ _op(Operacao(
 _op(Operacao(
     "remover_paginas", "Remover páginas", "Remove as páginas indicadas (ex.: 1,3-5).", "nucleo-stirling", "/api/v1/general/remove-pages", 1, 1,
     (Param("paginas", "Páginas a remover", "paginas", "pageNumbers", obrigatorio=True), P_DESTINO, P_CONFIRMA_ASSINATURA),
-    sufixo=" (páginas removidas)",
+    sufixo=" (páginas removidas)", retira_paginas=True,
 ))
 _op(Operacao(
     "reorganizar_paginas", "Extrair ou reordenar páginas", "Mantém só as páginas indicadas, na ordem indicada, ou aplica um modo pronto.",
@@ -154,7 +155,7 @@ _op(Operacao(
            (("CUSTOM", "Usar a lista de páginas"), ("REVERSE_ORDER", "Inverter a ordem"), ("ODD_EVEN_SPLIT", "Ímpares e depois pares"),
             ("REMOVE_FIRST", "Remover a primeira"), ("REMOVE_LAST", "Remover a última"), ("DUPLICATE", "Duplicar"))),
      P_DESTINO, P_CONFIRMA_ASSINATURA),
-    sufixo=" (reorganizado)",
+    sufixo=" (reorganizado)", retira_paginas=True,
 ))
 _op(Operacao(
     "numerar_paginas", "Numerar páginas", "Acrescenta números de página (inclui numeração tipo Bates com zeros à esquerda).",
@@ -240,7 +241,7 @@ _op(Operacao(
     (Param("limiar", "Limiar de pixel (0 a 255)", "inteiro", "threshold", 10, minimo=0, maximo=255),
      Param("percentual_branco", "Percentual de branco para considerar vazia", "numero", "whitePercent", 99.9, minimo=50, maximo=100),
      P_DESTINO, P_CONFIRMA_ASSINATURA),
-    sufixo=" (sem páginas em branco)", grupo="Organizar", descartar_no_zip=("_blankPages.pdf",),
+    sufixo=" (sem páginas em branco)", grupo="Organizar", descartar_no_zip=("_blankPages.pdf",), retira_paginas=True,
 ))
 _op(Operacao(
     "metadados", "Editar metadados", "Altera título, autor, assunto e palavras-chave, ou remove todos os metadados.", "nucleo-stirling", "/api/v1/misc/update-metadata", 1, 1,
@@ -285,7 +286,7 @@ _op(Operacao(
     observacao="A camada de texto fica invisível, atrás da imagem: a aparência das páginas não muda.",
 ))
 _op(Operacao(
-    "tarjar_texto", "Tarjar texto", "Remove os termos indicados (um por linha) e cobre a área com tarja. Verifique o resultado com “Verificar tarjas”.",
+    "tarjar_texto", "Tarjar texto", "Remove os termos indicados (um por linha) e cobre a área com tarja. Só encontra texto pesquisável: em página digitalizada, use o OCR antes.",
     "nucleo-stirling", "/api/v1/security/auto-redact", 1, 1,
     (Param("termos", "Termos a tarjar (um por linha)", "texto_longo", "listOfText", obrigatorio=True, sigiloso=True, maximo=20_000),
      Param("regex", "Interpretar como expressão regular", "booleano", "useRegex", False,
@@ -303,7 +304,7 @@ _op(Operacao(
     (Param("paginas", "Cortar depois das páginas (ex.: 2,5)", "paginas", "pageNumbers", obrigatorio=True,
            ajuda="Com 2,5 num PDF de 8 páginas: partes 1–2, 3–5 e 6–8."),
      P_CONFIRMA_ASSINATURA),
-    grupo="Organizar", gera_varios="sempre",
+    grupo="Organizar", gera_varios="sempre", retira_paginas=True,
 ))
 _op(Operacao(
     "dividir_tamanho", "Dividir por tamanho ou quantidade", "Corta o PDF em partes que cabem no limite de um sistema, ou em um número certo de páginas ou de partes.",
@@ -372,7 +373,7 @@ _FOLHAS = (("A4", "A4"), ("A3", "A3"), ("A5", "A5"), ("Letter", "Carta"), ("Lega
 _OBS_REDESENHO = ("As páginas são redesenhadas: campos preenchidos e carimbos são fixados no conteúdo, e os links deixam de funcionar. "
                   "O original é preservado.")
 _op(Operacao(
-    "recortar", "Recortar", "Mantém só a área desenhada na página. A mesma área vale para todas as páginas escolhidas.",
+    "recortar", "Recortar", "Mostra só a área desenhada na página. A mesma área vale para todas as páginas escolhidas.",
     "plataforma", None, 1, 1,
     (Param("area", "Área a manter (desenhe na página)", "regioes", obrigatorio=True, maximo=1),
      Param("paginas", "Páginas (ex.: 1,3-5; all = todas)", "paginas", padrao="all"),
@@ -383,7 +384,7 @@ _op(Operacao(
                "Para trechos sigilosos, use “Tarjar áreas”.",
 ))
 _op(Operacao(
-    "remover_margens", "Remover margens em branco", "Recorta cada página até o conteúdo.", "nucleo-stirling", "/api/v1/general/crop", 1, 1,
+    "remover_margens", "Remover margens em branco", "Ajusta o quadro de cada página ao conteúdo. O que fica fora é escondido, não apagado.", "nucleo-stirling", "/api/v1/general/crop", 1, 1,
     (Param("folga", "Margem a manter (mm)", "numero", padrao=5, minimo=0, maximo=100),
      Param("paginas", "Páginas (ex.: 1,3-5; all = todas)", "paginas", padrao="all"), P_DESTINO, P_CONFIRMA_ASSINATURA),
     fixos=(("autoCrop", "true"),), sufixo=" (sem margens)", grupo=_LAYOUT,
@@ -438,7 +439,7 @@ _op(Operacao(
     sufixo=" (pôster)", grupo=_LAYOUT, observacao=_OBS_REDESENHO, fixar_paginas=True,
 ))
 _op(Operacao(
-    "sobrepor", "Sobrepor PDF", "Aplica o segundo arquivo (papel timbrado, carimbo, modelo) sobre as páginas do primeiro, em um novo arquivo.",
+    "sobrepor", "Sobrepor PDF", "Junta o segundo arquivo (papel timbrado, carimbo, modelo) às páginas do primeiro, atrás ou na frente do conteúdo, em um novo arquivo.",
     "nucleo-stirling", "/api/v1/general/overlay-pdfs", 2, 2,
     (Param("camada", "Posição", "opcao", padrao="fundo", opcoes=(("fundo", "Atrás do conteúdo"), ("frente", "Na frente do conteúdo"))),
      Param("repetir", "Repetir em todas as páginas", "booleano", padrao=True), P_CONFIRMA_ASSINATURA),
@@ -481,7 +482,7 @@ _op(Operacao(
 # ---- anexos e portfólio
 _ANEXOS = "Anexos"
 _op(Operacao(
-    "adicionar_anexos", "Anexar arquivos", "Guarda arquivos de qualquer tipo dentro do PDF, sem alterar as páginas.", "nucleo-stirling",
+    "adicionar_anexos", "Anexar arquivos", "Guarda arquivos de qualquer tipo dentro do PDF, como os anexos de um e-mail. Eles não viram páginas.", "nucleo-stirling",
     "/api/v1/misc/add-attachments", 1, 1,
     (Param("arquivos", "Arquivos a anexar", "arquivos", obrigatorio=True, sigiloso=True, ajuda="Até 20 arquivos, somando 15 MB."),
      P_DESTINO, P_CONFIRMA_ASSINATURA), sufixo=" (com anexos)", grupo=_ANEXOS, automatizavel=False,
@@ -846,7 +847,8 @@ _op(Operacao(
     "pdf_para_excel", "PDF para Excel", "Leva as tabelas do PDF para uma planilha, uma aba por tabela.",
     "nucleo-stirling", "/api/v1/convert/pdf/csv", 1, 1, _TABELAS,
     saida="arquivo", altera_conteudo=False, grupo="Converter", timeout_s=600,
-    observacao="Valores como 1.234,56 e R$ 10,00 viram números. Códigos, CPF e números de processo ficam como texto.",
+    observacao="Valores como 1.234,56 e R$ 10,00 viram números. CPF e números de processo ficam como texto. "
+                "Um código só de algarismos, com até 9 dígitos, vira número, e dd/mm/aaaa vira data.",
 ))
 _op(Operacao(
     "pdf_para_csv", "PDF para CSV", "Leva as tabelas do PDF para arquivos CSV separados por ponto e vírgula.",

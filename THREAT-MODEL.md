@@ -88,6 +88,8 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - invariants:
   - I6 Parâmetros passam pelo catálogo antes de chegar à fila, e os sigilosos são selados. Enforced: `plataforma/autospdf/catalogo.py`.
   - I7 O original nunca é alterado; cada transformação cria uma versão nova. Enforced: `plataforma/autospdf/servicos.py` `nova_versao`.
+  - I44 A pasta monitorada só processa PDF assinado com o aceite do dono, dado na tela para aquela pasta, e o resultado sai em arquivo novo. Enforced: `plataforma/autospdf/automacoes.py` `_aceite_assinados`, `plataforma/autospdf/chegada.py` `disparar_pasta`.
+  - I45 O conteúdo de uma página retirada não fica dentro do resultado. Enforced: `plataforma/autospdf/sobras.py` `tirar`, `plataforma/autospdf/ferramentas_pdf.py` `sem_paginas_retiradas`.
 
 ### S3 Identidade externa
 - paths: `plataforma/autospdf/sso.py`, `plataforma/autospdf/scim.py`, `plataforma/autospdf/adaptadores/oidc.py`, `plataforma/autospdf/adaptadores/saml.py`
@@ -177,6 +179,16 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
   - I37 O endereço indicado num certificado só é aberto depois de a cadeia fechar numa raiz aceita, se estiver na lista liberada e for público, conferido a cada redirecionamento e com a conexão presa ao IP. Enforced: `plataforma/autospdf/icp_brasil.py`, `plataforma/autospdf/icp_rede.py` `BuscadorICP`.
   - I38 O serviço de busca não tem banco, volumes nem segredos de outros serviços, e nada do documento chega a ele. Enforced: `compose.icp-brasil.yaml`, `plataforma/autospdf/icp_rede.py` `ClienteICP`.
   - I39 Resposta OCSP só vale se quem a assinou for a própria autoridade, ou um respondente dela que valha hoje e não esteja revogado; as datas da resposta não servem de prova. Enforced: `plataforma/autospdf/icp_brasil.py` `_delegado`.
+
+### S13 Notificações por e-mail (opcional)
+- paths: `plataforma/autospdf/notificacoes.py`, `plataforma/autospdf/notificacoes_rotas.py`, `compose.email.yaml`
+- reached by: P3, P4, P8, P9
+- input: nome e e-mail da conta, respostas do servidor SMTP
+- invariants:
+  - I40 O e-mail não leva nome de arquivo, de pasta, de cliente nem de outra pessoa, e o registro do servidor não guarda o endereço de quem recebe. Enforced: `plataforma/autospdf/notificacoes.py` `_mensagem`, `ErroEmail`.
+  - I41 A senha do e-mail só sai por conexão cifrada com o certificado conferido, sem recuo para texto claro. Enforced: `plataforma/autospdf/notificacoes.py` `_entregar`, `plataforma/autospdf/config.py` `_smtp`.
+  - I42 Só a plataforma recebe a senha, e o teste da administração vai só para o e-mail de quem o pediu. Enforced: `compose.email.yaml`, `plataforma/autospdf/notificacoes_rotas.py` `email_teste`.
+  - I43 Só é avisado de um comentário quem ainda pode ler o arquivo. Enforced: `plataforma/autospdf/notificacoes.py` `do_comentario`.
 
 ## Global invariants
 - G1 Nenhuma consulta SQL é montada com texto de quem usa. Enforced: `plataforma/autospdf/db.py` e parâmetros `%s` em todas as consultas.
