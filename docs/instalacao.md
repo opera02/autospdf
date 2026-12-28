@@ -668,21 +668,43 @@ Desligada por padrão. Quem acessa a internet é um contêiner separado, o `cons
 | Senado Federal, dados abertos | `legis.senado.leg.br` | Se a lei federal existe, a data, a ementa e se foi revogada |
 | Normas.leg.br, Congresso Nacional | `normas.leg.br` | O texto do artigo citado |
 | STJ, dados abertos | `dadosabertos.web.stj.jus.br` | Temas repetitivos e acórdãos com espelho publicado (os anteriores a maio de 2022 vêm num arquivo único) |
+| STF, pesquisa de jurisprudência | `jurisprudencia.stf.jus.br` | Acórdãos e decisões do STF, por classe e número: relator, órgão, datas e ementa. Só com a opção dos números de processo, salvo nas ações de controle concentrado e nos paradigmas de tema |
+| CNJ, atos normativos | `atos.cnj.jus.br` | Resoluções, provimentos, portarias e recomendações do CNJ, e se foram revogados |
+| Banco Central | `www.bcb.gov.br` | Resoluções do CMN e do Banco Central, circulares e instruções normativas, e se foram revogadas |
+| LexML, do Senado | `www.lexml.gov.br` | Leis, leis complementares e decretos dos estados e instruções normativas da Receita. Não tem todos: o que falta sai como “não conferida” |
 | CNJ, Banco Nacional de Precedentes (Pangea) | `pangeabnp.pdpj.jus.br` | Súmulas e temas do STF, temas do TST e da TNU, IRDR, IAC e súmulas que cada tribunal mandou ao banco, e as ações de controle concentrado do STF que estão nele |
 | TJDFT | `jurisdf.tjdft.jus.br` | Processo, pelo número |
 | TJPR | `portal.tjpr.jus.br` | Processo, pelo número |
-| TJSP: sentenças do 1º grau e o eproc, este com decisões também do 2º grau | `esaj.tjsp.jus.br`, `eproc1g.tjsp.jus.br` | Processo, pelo número |
+| TJSP: sentenças do 1º grau e o eproc, este com decisões dos dois graus | `esaj.tjsp.jus.br`, `eproc1g.tjsp.jus.br` | Processo, pelo número |
+| Falcão: TST, CSJT e os 24 TRTs | `jurisprudencia.jt.jus.br` | Acórdãos do processo, pelo número. Umas 20 consultas por dia |
+| TNU (perguntada junto com cada TRF) | `eproctnu.cjf.jus.br` | Processo, pelo número |
+| TRF2, TRF3, TRF4, TRF5 e TRF6 | `eproc.trf2.jus.br`, `web.trf3.jus.br`, `jurisprudencia.trf4.jus.br`, `juliapesquisa.trf5.jus.br`, `eproc2g.trf6.jus.br` | Processo, pelo número |
+| TJSC: eproc e a pesquisa antiga | `eprocwebcon.tjsc.jus.br`, `busca.tjsc.jus.br` | Processo, pelo número |
+| TJMS: acórdãos e sentenças | `esaj.tjms.jus.br` | Processo, pelo número |
+| TJAC, TJAM | `esaj.tjac.jus.br`, `consultasaj.tjam.jus.br` | Processo, pelo número |
+| TJBA, TJES, TJPA | `jurisprudenciaws.tjba.jus.br`, `sistemas.tjes.jus.br`, `jurisprudencia.tjpa.jus.br` | Processo, pelo número |
+| TJRJ: só o eproc | `eproc2g.tjrj.jus.br` | Processo, pelo número |
+| TJRN, TJRR, TJTO | `jurisprudencia.tjrn.jus.br`, `jurisprudencia.tjrr.jus.br`, `jurisprudencia.tjto.jus.br` | Processo, pelo número |
 | CNJ, Diário de Justiça Eletrônico Nacional | `comunicaapi.pje.jus.br` | Processo, pelo número |
 | CNJ, DataJud (só com chave) | `api-publica.datajud.cnj.jus.br` | Processo, pelo número |
 
 O que saber antes de ligar:
 
-- **O que sai:** o número da lei, do artigo, da súmula, do tema ou do acórdão. O documento, os nomes e os trechos não saem. Cada site vê o endereço IP do servidor.
-- **Número de processo só sai quando a pessoa marca essa opção no pedido**, porque diz em que causas o escritório trabalha. O serviço não guarda esse número nem o registra.
+- **O que sai:** o número da lei, do artigo, do ato, da súmula, do tema ou do acórdão. As ações de controle concentrado e os paradigmas de tema são públicos, e o número deles vai ao STF. O documento, os nomes e os trechos não saem. Cada site vê o endereço IP do servidor.
+- **Número de processo só sai quando a pessoa marca essa opção no pedido**, porque diz em que causas o escritório trabalha. Vale também para o julgado do STF citado pela classe, como um habeas corpus ou uma reclamação. O serviço não guarda esse número nem o registra.
 - **O programa se identifica como programa**, com um nome genérico que não diz qual sistema ou escritório pergunta, e respeita as regras de cada site. O STJ pede 10 segundos entre um pedido e outro: um documento com muitos acórdãos demora.
 - **Uma fonte pode recusar o seu servidor.** Há sites que bloqueiam faixas inteiras de endereços IP, e a saída por VPN costuma estar entre elas. O programa não insiste: deixa a fonte em repouso por pelo menos 15 minutos, confere com o que tem e diz no relatório quem não respondeu.
 - **Tempo:** as consultas de um documento somam no máximo 10 minutos. O relatório diz quantas ficaram para depois. Verificar de novo continua de onde parou nas leis, nos temas e nos acórdãos; os processos são perguntados outra vez, porque o número deles não fica guardado.
-- **Ficam de fora:** os sites do STF (recusam o programa, e a pesquisa pede uma prova contra robôs), a pesquisa do STJ e a do 2º grau do TJSP no e-SAJ (pedem a mesma prova), TST e TJRS (não permitem robôs) e os demais tribunais. Do STF, o Banco Nacional de Precedentes supre as súmulas, os temas e o processo em que cada tema foi julgado. Nas citações de tribunais, o relatório traz o endereço da pesquisa ou da página do tribunal, para a pessoa conferir.
+- **O Falcão tem cota:** a Justiça do Trabalho aceita umas 20 consultas por dia de cada endereço de internet, somando o programa e quem usa o site no escritório. Passada a cota, ela diz quanto falta (costuma ser até a meia-noite), o programa espera esse tempo, e os processos seguintes são procurados só no diário do CNJ. O botão **Testar** gasta uma.
+- **O TJTO aceita poucas consultas seguidas:** depois delas pede um desafio contra robôs, e a fonte entra em repouso.
+- **Ficam de fora**, porque pedem prova de que há uma pessoa, recusam o programa que se identifica ou proíbem robôs. O processo desses tribunais ainda é procurado no diário do CNJ, e o relatório traz o endereço da pesquisa, para a pessoa conferir:
+
+  | Por quê | Tribunais e fontes (conferido em 28/12/2026) |
+  |---|---|
+  | Pede captcha a cada busca | TSE e TREs (hCaptcha); 2º grau do TJSP no e-SAJ, TJAL e TJRJ fora do eproc (reCAPTCHA); TJGO, TJMA e TJSE (Turnstile); TJMG (números na imagem); TJAP, TJMMG e TJMRS |
+  | O robots.txt proíbe programas | STM, STJ (a pesquisa; os dados abertos são usados), TST (o Falcão o substitui), TJPE, TJRS, ANS, e a API da pesquisa unificada do CJF, onde está o TRF1 |
+  | Recusa o programa que se identifica | TJCE (e ainda tem captcha), TJRO, TJMSP, TJPB (desafio da Cloudflare) e o Diário Oficial da União |
+  | Não funciona | TJMT (em manutenção) e TJPI (dá erro quando o número existe) |
 - **O Banco Nacional de Precedentes tem o que cada tribunal mandou**, e nem todos mandam tudo ou mantêm em dia. Quando a lista de um tribunal está incompleta, o relatório diz “não conferida”, e não “não encontrada”.
 - **DataJud** é opcional. A chave é pública, mas os termos de uso do CNJ têm condições. Leia-os e, se o seu uso couber neles, preencha `AUTOSPDF_DATAJUD_CHAVE` no `.env`.
 - O volume `consultas_dados` guarda o que já foi baixado das fontes, só dado público. Não entra no backup e pode ser apagado sem perda.
