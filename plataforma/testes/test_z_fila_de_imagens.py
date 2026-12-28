@@ -102,6 +102,21 @@ assert.deepEqual(roladas, [[2, "smooth"], [5, "smooth"], [799, "instant"], [800,
 process.exit(0);
 """
 
+IMPRESSA = PREPARO + r"""
+const { app } = base;
+await import(new URL("visualizador.js", web));
+globalThis.Image = class { decode() { return Promise.resolve(); } };
+paginas = { paginas: 2, tamanhos: null };
+assert.equal(await app.imagemDaPagina("sem-medida", 1, 1200), null);
+assert.deepEqual(pedidas, [], "a imagem que não vai ser usada não é pedida");
+paginas = { paginas: 2, tamanhos: [[842, 1191], [595, 842]] };
+const vem = app.imagemDaPagina("a3", 1, 1200);
+await esperar(); await responder(1);
+const r = await vem;
+assert.deepEqual([r.largura, r.altura], [842, 1191]);
+process.exit(0);
+"""
+
 
 def _node(roteiro: str) -> None:
     node = shutil.which("node")
@@ -117,3 +132,8 @@ def test_imagem_que_saiu_da_tela_sai_da_fila():
 
 def test_salto_longo_nao_passa_pelas_paginas_do_meio():
     _node(SALTO)
+
+
+def test_pagina_sem_medida_nao_vai_para_o_relatorio_impresso():
+    """Com o tamanho estimado, o contorno sairia no lugar errado, e o trecho de uma folha A3 seria dado como fora dela."""
+    _node(IMPRESSA)

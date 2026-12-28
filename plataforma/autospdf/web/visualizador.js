@@ -2,7 +2,7 @@
 // e editor de páginas (reordenar, girar, excluir e aplicar como nova versão).
 
 import { $, abrirMenu, api, app, avisar, botao, confirmarExplicito, dialogo, el, estado, executarOperacao, imagemPreguicosa, operacao, paginaPedida, plural, SITUACAO,
-  trocarCaminho, vazio } from "./base.js";
+  trocarCaminho, urlImagem, vazio } from "./base.js";
 import { icone } from "./icones.js";
 import { imprimirPdf, saidasDoArquivo } from "./imprimir.js";
 import { criarProcura } from "./procura.js";
@@ -162,6 +162,18 @@ app.paginaComDestaque = (versaoId, pagina, retangulos, descricao) => {
     if (caixa.dataset.estimado) area.append(el("span", { class: "sutil bloco", texto: "Posição aproximada." }));
   });
   return area;
+};
+
+/** A imagem de uma página, com `px` de largura, e o tamanho dela em pontos, para desenhar fora daqui. Null se este servidor não mostra a página
+    ou não disse o tamanho dela: estimado, ele poria o contorno no lugar errado. */
+app.imagemDaPagina = async (versaoId, pagina, px) => {
+  const info = await infoPaginas({ id: versaoId, paginas: null });
+  const tam = tamanhoPagina(info, pagina);
+  if (!estado.recursos.paginas || info.fechado || !tam) return null;
+  const imagem = new Image();
+  imagem.src = await urlImagem(`/api/v1/versoes/${versaoId}/paginas/${pagina}/miniatura?largura=${px}`);
+  await imagem.decode();
+  return { imagem, largura: tam[0], altura: tam[1] };
 };
 
 // ------------------------------------------------------------------ escolha do arquivo ativo

@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-28 (as opções de cada ferramenta, imprimir e compartilhar, seção 3.31; verificação de prompts, jurisprudência e leis, seção 3.30).
+Última atualização: 2026-12-28 (relatório da verificação em PDF e em `.md`, seção 3.32; as opções de cada ferramenta, imprimir e compartilhar, seção 3.31; verificação de prompts, jurisprudência e leis, seção 3.30).
 
 ## 1. Revisões fixadas
 
@@ -29,6 +29,7 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 
 ## 3. Última verificação
 
+- **Relatório da verificação em PDF e em `.md`** (seção 3.32): suíte completa **7.920 passed, 1 failed, 18 skipped, 1 xfailed**, em 2026-12-28, das 18h27 às 18h53 UTC, com o núcleo local (`pytest-20261228T182700Z-*`). O que falhou foi o teste da impressão da conferência de assinaturas: faltava `removeEventListener` no navegador simulado (`tela_simulada.py`), e o código do programa não mudou. Com o simulador completo, os 15 arquivos que o usam passaram inteiros, **1.173 passed** (`-repeticao*de3`).
 - **Opções das ferramentas, imprimir e compartilhar, e verificação de prompts e jurisprudência** (seções 3.31 e 3.30): suíte completa **7.893 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-28, das 04h13 às 04h41 UTC, com o núcleo local (`pytest-20261228T041329Z-*`).
 - **Notificações por e-mail, explicação das ferramentas e pastas da automação** (seção 3.29): suíte completa **2.315 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-24 02:43–02:54 UTC, com o núcleo local (`pytest-20261224T024338Z-*`).
 - **Versão no endereço dos arquivos da tela, e DOC-10 validado** (seção 3.28): suíte completa **2.079 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 19:10–19:22 UTC, com o núcleo local (`pytest-20261223T191051Z-*`).
@@ -176,6 +177,16 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado no Docker:** no SVG, o núcleo desenha as letras como traços. O texto aparece, mas a busca e a tarja por termo não o encontram até passar pelo OCR. Agora a tela avisa, e o verificador confere pelo OCR ([`verificacao-funcoes-20261220T184328Z.json`](../relatorios/testes/verificacao-funcoes-20261220T184328Z.json), antes do ajuste).
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
+
+### 3.32 O relatório da verificação em PDF e em `.md` (2026-12-28)
+
+O usuário pediu um visual melhor para o relatório em PDF de “Verificar prompts, jurisprudência e leis”, com todos os campos que na tela ficam recolhidos, e depois um arquivo `.md` do mesmo relatório, para enviar a uma IA (ADR 109).
+
+- **A falha, reproduzida:** com um documento fictício de 4 páginas, o PDF trazia as citações e o que a fonte diz, mas não o texto escondido inteiro nem a imagem da página de cada trecho. Essas duas partes só existem na tela depois de um clique.
+- **PDF:** a folha agora é feita para o papel. Traz a identificação do documento, um quadro com as respostas, cada achado com o texto inteiro e a página com o lugar contornado, cada citação com o que a fonte diz, a revisão, o que ficou de fora e o que foi lido. O título da impressão não leva o nome do documento.
+- **`.md`:** botão “Baixar em .md para IA”, no relatório. Tem o mesmo conteúdo, menos as imagens. O relatório transcreve ordens para IA, e por isso todo texto que veio do documento vai marcado como dado.
+- **Conferido no navegador** (Chrome e Firefox, sem janela): temas claro e escuro, documento sem achados, texto colado, servidor sem as imagens, e um relatório de 300 achados, 5.000 citações e 500.000 letras escondidas, que deu 1.418 páginas e ficou pronto para imprimir em 13 segundos. Captura: [`69-relatorio-da-verificacao-em-pdf.jpg`](../relatorios/interface/69-relatorio-da-verificacao-em-pdf.jpg).
+- **Revisão independente do código:** oito falhas, corrigidas com teste. No `.md`, o nome da citação e a observação do programa podem repetir palavras do documento e estavam fora da parte marcada como dado; um trecho com mais de cem mil crases impedia o arquivo, sem aviso; alguns caracteres invisíveis passavam sem marca; e faltava dizer quantos trechos não couberam na lista. No papel, letra miúda demais era dada como fora da folha, e uma página sem medida conhecida podia receber o contorno no lugar errado. Nos dois, faltava a leitura do trecho escrito com letras de outro alfabeto. Uma segunda revisão montou oito documentos hostis (texto, Markdown, HTML, JSON, Word e PDF) e quarenta aleatórios: nada escrito neles saiu da parte marcada. Ela achou só que o texto da fonte oficial ficava fora, e uma ementa pode transcrever uma ordem dessas; agora ele vai dentro.
 
 ### 3.31 As opções de cada ferramenta, imprimir e compartilhar (2026-12-27)
 

@@ -56,7 +56,7 @@ const avisos = new No("div"), corpo = new No("body");
 globalThis.document = { createElement: (t) => new No(t), createElementNS: (_, t) => new No(t), querySelector: (s) => (s === "#avisos" ? avisos : null), querySelectorAll: () => [],
   getElementById: (id) => corpo.todos().find((x) => x.id === id) || null,
   documentElement: new No("html"), body: corpo, cookie: "", addEventListener() {} };
-globalThis.window = { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }), devicePixelRatio: 1 };
+globalThis.window = { addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }), devicePixelRatio: 1 };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 let copiado = "";
 Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async (t) => { copiado = t; } } }, configurable: true });
