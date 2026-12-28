@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import ssl
 from pathlib import Path
 
 import pytest
@@ -14,12 +15,12 @@ import pytest
 from autospdf.consultas import atos, pesquisas, servico, stf, tribunais
 from autospdf.consultas.guarda import Guarda
 from autospdf.consultas.leitura import do_primeiro_grau, grau, sem_titulo, so_a_ementa, texto_do_html
-from autospdf.consultas.rede import ErroConsulta, Rede, Resposta
+from autospdf.consultas.rede import AGENTE, NAVEGADOR, ErroConsulta, Rede, Resposta
 from autospdf.consultas_rotas import TESTES
 from autospdf.verificacao.citacoes import reconhecer
 from autospdf.verificacao.conferencia import conferir
 from autospdf.verificacao.modelo import Leitura, Trecho
-from consultas_simuladas import Internet, Pronta
+from consultas_simuladas import TJPE_INICIO, Internet, Pronta, tjpe_escolha
 
 NADA_NO_DJEN = {"comunicacao?": b'{"status":"success","count":0,"items":[]}'}
 NOMES = re.compile("Autora Fict|Advogad[oa] Fict", re.I)
@@ -51,6 +52,9 @@ class RedeFalsa:
         r = next((v for k, v in self.respostas.items() if k in f"{metodo} {url}"), None)
         if r is None or isinstance(r, Exception):
             raise r or ErroConsulta("indisponivel", "a fonte não respondeu")
+        if isinstance(r, Resposta):
+            assert r.status in aceitar
+            return r
         r = r if isinstance(r, bytes) else r.encode() if isinstance(r, str) else __import__("json").dumps(r, ensure_ascii=False).encode()
         return Resposta(200, "", r, {})
 
@@ -151,17 +155,66 @@ def do_tjes(n: str, total: int = 1) -> dict:
                       "acordao": CABECALHO, "dt_juntada": "2025-12-20T10:00:00Z"}] if total else [], "total": total}
 
 
+def do_tst(n: str, *mais: dict) -> dict:
+    """O serviço manda junto o CPF de quem assinou."""
+    x = {"numero": digitos(n), "tipo": {"codigoTipoJurisprudencia": "ACORDAO"}, "numFormatado": f"Ag-AIRR - {n}", "nomRelatorSemTratamento": "Beltrana Inventada",
+         "orgaoJudicante": {"descricao": "9ª Turma"}, "dtaJulgamento": "2025-12-18", "dtaPublicacao": "2025-12-19T07:00:00", "ementa": f"<p>{EMENTA}</p>", "codCPFSignatario": "00000000191",
+         "txtInteiroTeor": CABECALHO, "indicadores": []}
+    return {"totalRegistros": 1 + len(mais), "registros": [{"registro": x | m} for m in ({}, *mais)]}
+
+
+def pagina_do_stm(n: str) -> str:
+    return (f'<div class="panel panel-default"><span class="label-processo">{n}</span><h4 class="title">APELAÇÃO CRIMINAL N.º {n}</h4><dl><dt>Relator(a):</dt><dd>BELTRANA INVENTADA</dd>'
+            '<dt>Revisor(a):</dt><dd>OUTRO INVENTADO</dd><dt>Data de Julgamento:</dt><dd>18/12/2025</dd><dt>Data de Publicação:</dt><dd>19/12/2025</dd></dl>'
+            f'<blockquote>EMENTA: {EMENTA}</blockquote></div>')
+
+
+def do_cjf(n: str, **mais) -> dict:
+    x = {"TRIBUNAL": "TRF1", "PROCESSO": digitos(n), "CLASSE": "AC - APELAÇÃO CIVEL", "RELATOR": "DESEMBARGADORA FEDERAL BELTRANA INVENTADA", "ORGAO_JULGADOR": "NONA TURMA",
+         "DATA_DECISAO": "2025-12-18T03:00:00.000Z", "DATA_PUBLICACAO_PESQ": "2025-12-19T03:00:00.000Z", "TIPO_DOCUMENTO": "ACÓRDÃO", "EMENTA": EMENTA, "INTEIRO_TEOR": CABECALHO} | mais
+    return {"results": {"total": {"value": 1}, "hits": [{"_source": x}]}}
+
+
+def do_tjpb(n: str) -> dict:
+    return {"total": 1, "hits": [{"numero_processo": n, "dt_ementa": "19/12/2025", "ementa": f"PROCESSO Nº: {n} CLASSE: APELAÇÃO CÍVEL (198) ASSUNTOS: [Exemplo] {CABECALHO}"}]}
+
+
+def pagina_do_tjpe(n: str, aviso: str = "") -> str:
+    return '<table class="tableDocumento">' + "".join(f"<tr><td>{a}</td></tr><tr><td>{b}</td></tr>" for a, b in (
+        ("Processo", f"Apelação Cível 123456-7 {n} {aviso}"), ("Classe CNJ", "Apelação Cível"), ("Assunto CNJ", "Exemplo"), ("Relator(a)", "BELTRANA INVENTADA"), ("Órgão Julgador", "9ª Câmara Cível"),
+        ("Data de Julgamento", "18/12/2025"), ("Data da Publicação/Fonte", "19/12/2025"), ("Ementa", EMENTA))) + "</table>"
+
+
+def do_tjro(n: str, **mais) -> dict:
+    x = {"nr_processo": digitos(n), "tipo": "EMENTA", "ds_classe_judicial": "APELAÇÃO CÍVEL", "ds_orgao_julgador_colegiado": "9ª Câmara Cível", "ds_nome": "BELTRANA INVENTADA",
+         "dtjulgamento": "2025-12-18", "dtpublicacao": "2025-12-19T10:00:00", "nivel_sigilo_processo": 0, "ds_modelo_documento": f"<p>Ementa: {EMENTA}</p>"} | mais
+    return {"hits": {"total": {"value": 1}, "hits": [{"_source": x}]}}
+
+
+def do_tjrs(n: str, **mais) -> dict:
+    x = {"numero_processo": digitos(n), "tipo_documento": "Acordao", "tipo_processo": "Apelação Cível", "orgao_julgador": "Nona Câmara Cível", "nome_relator": "Beltrana Inventada",
+         "data_julgamento": "2025-12-18T03:00:00Z", "data_publicacao": "2025-12-19T03:00:00Z", "ementa_completa": [EMENTA], "documento_text": CABECALHO, "ind_segredo_justica": "N"} | mais
+    return {"response": {"numFound": 1, "docs": [x]}}
+
+
+NADA_NO_TST, NADA_NO_FALCAO = {"totalRegistros": 0, "registros": []}, {"documentos": [], "quantidadeTotal": 0}
+NADA_NO_CJF = {"results": {"total": {"value": 0}, "hits": []}}
+STM_SEM_NADA = Resposta(302, "text/html", b"", {"location": "index.php?search_filter_option=jurisprudencia&search_filter=numero"})
 SEM_EPROC = '<input id="hdnTotalResultado" value=""><div id="headerResultados">0 documentos encontrados</div>'
 PAGINA = "<html><body>início</body></html>"
 # por tribunal: (J.TR, respostas com o processo, respostas de quem não tem nada, o que muda no item esperado)
 CASOS = {
+    "TST": ("5.03", {"pesquisa-textual": do_tst, "nacional-backend": NADA_NO_FALCAO}, {"pesquisa-textual": NADA_NO_TST, "nacional-backend": NADA_NO_FALCAO},
+            {"orgao": "9ª Turma", "classe": "Ag-AIRR", "grau": ""}),
+    "STM": ("7.00", {"stm.jus.br": pagina_do_stm}, {"stm.jus.br": STM_SEM_NADA}, {"orgao": "", "classe": "APELAÇÃO CRIMINAL", "grau": ""}),
+    "TRF1": ("4.01", {"jurisprudencia.cjf": do_cjf, "eproctnu": SEM_EPROC}, {"jurisprudencia.cjf": NADA_NO_CJF, "eproctnu": SEM_EPROC}, {"orgao": "NONA TURMA", "classe": "APELAÇÃO CIVEL"}),
     "TRF2": ("4.02", {"eproc.trf2": lambda n: cartao_do_eproc(n, "TRF2"), "eproctnu": SEM_EPROC}, {"eproc.trf2": SEM_EPROC, "eproctnu": SEM_EPROC}, {}),
     "TRF3": ("4.03", {"web.trf3": pagina_do_trf3, "eproctnu": SEM_EPROC}, {"web.trf3": "<p>Nenhum Resultado Encontrado</p>", "eproctnu": SEM_EPROC}, {"orgao": "9ª Turma", "classe": "APELAÇÃO CÍVEL"}),
     "TRF4": ("4.04", {"trf4": lambda n: cartao_do_eproc(n, "TRF4"), "eproctnu": SEM_EPROC}, {"trf4": SEM_EPROC, "eproctnu": SEM_EPROC}, {}),
     "TRF5": ("4.05", {"documento:dt/G2": do_trf5, "eproctnu": SEM_EPROC}, {"documento:dt": {"recordsTotal": 0, "data": []}, "eproctnu": SEM_EPROC},
              {"orgao": "9ª TURMA", "classe": "APELAÇÃO CÍVEL", "publicado_em": ""}),
     "TRF6": ("4.06", {"trf6": lambda n: cartao_do_eproc(n, "TRF6"), "eproctnu": SEM_EPROC}, {"trf6": SEM_EPROC, "eproctnu": SEM_EPROC}, {}),
-    "TRT2": ("5.02", {"nacional-backend": lambda n: {"documentos": [do_falcao(n)], "quantidadeTotal": 1}}, {"nacional-backend": {"documentos": [], "quantidadeTotal": 0}},
+    "TRT2": ("5.02", {"nacional-backend": lambda n: {"documentos": [do_falcao(n)], "quantidadeTotal": 1}, "pesquisa-textual": NADA_NO_TST}, {"nacional-backend": NADA_NO_FALCAO, "pesquisa-textual": NADA_NO_TST},
              {"orgao": "9ª Turma", "classe": "Recurso Ordinário Trabalhista", "publicado_em": ""}),
     "TJAC": ("8.01", {"tjac": pagina_do_esaj}, {"tjac": pagina_do_esaj("", 0)}, {"orgao": "9ª Câmara Cível"}),
     "TJAM": ("8.04", {"tjam": pagina_do_esaj}, {"tjam": pagina_do_esaj("", 0)}, {"orgao": "9ª Câmara Cível"}),
@@ -169,8 +222,14 @@ CASOS = {
     "TJES": ("8.08", {"core=pje2g&": do_tjes, "tjes": do_tjes("", 0)}, {"tjes": do_tjes("", 0)}, {"orgao": "9ª Câmara Cível", "classe": "APELAÇÃO CÍVEL", "julgado_em": "", "publicado_em": ""}),
     "TJMS": ("8.12", {"tjms.jus.br/cjsg": pagina_do_esaj, "cjpg": "<p>nenhum resultado</p>"}, {"cjsg": pagina_do_esaj("", 0), "cjpg": "<p>nenhum resultado</p>"}, {"orgao": "9ª Câmara Cível"}),
     "TJPA": ("8.14", {"tjpa": do_tjpa}, {"tjpa": do_tjpa("", 0)}, {"orgao": "9ª Turma de Direito Privado", "classe": "APELAÇÃO CÍVEL"}),
+    "TJPB": ("8.15", {"GET https://pje-jurisprudencia.tjpb": '<meta name="_token" content="x">', "tjpb": do_tjpb}, {"GET https://pje-jurisprudencia.tjpb": '<meta name="_token" content="x">', "tjpb": {"total": 0, "hits": []}},
+             {"orgao": "", "classe": "APELAÇÃO CÍVEL", "relator": "", "julgado_em": "", "publicado_em": "", "ementa": "", "grau": ""}),
+    "TJPE": ("8.17", {"GET https://www.tjpe": TJPE_INICIO, "consulta.xhtml": tjpe_escolha(1), "escolhaResultado": pagina_do_tjpe}, {"GET https://www.tjpe": TJPE_INICIO, "consulta.xhtml": tjpe_escolha()},
+             {"orgao": "9ª Câmara Cível"}),
     "TJRJ": ("8.19", {"tjrj": lambda n: cartao_do_eproc(n, "TJRJ")}, {"tjrj": SEM_EPROC}, {}),
     "TJRN": ("8.20", {"tjrn": do_tjrn}, {"tjrn": do_tjrn("", 0)}, {"orgao": "Nona Câmara Cível", "classe": "APELAÇÃO CÍVEL", "julgado_em": "", "publicado_em": ""}),
+    "TJRO": ("8.22", {"tjro": do_tjro}, {"tjro": {"hits": {"total": {"value": 0}, "hits": []}}}, {"orgao": "9ª Câmara Cível", "classe": "APELAÇÃO CÍVEL"}),
+    "TJRS": ("8.21", {"tjrs": do_tjrs}, {"tjrs": {"response": {"numFound": 0, "docs": []}}}, {"orgao": "Nona Câmara Cível"}),
     "TJRR": ("8.23", {"GET https://jurisprudencia.tjrr": FORMULARIO_DO_TJRR, "tjrr": pagina_do_tjrr}, {"GET https://jurisprudencia.tjrr": FORMULARIO_DO_TJRR, "tjrr": pagina_do_tjrr("", 0)},
              {"orgao": "Câmara Cível"}),
     "TJSC": ("8.24", {"eprocwebcon": SEM_EPROC, "busca.tjsc": pagina_do_tjsc}, {"eprocwebcon": SEM_EPROC, "busca.tjsc": "<p>Considerando que o sistema não encontrou resultados, analise:</p>"},
@@ -200,7 +259,7 @@ def test_acha_o_processo_e_nao_leva_nome_de_parte_nem_de_advogado(guarda, tribun
     esperado = {"numero": n, "tribunal": tribunal, "classe": "Apelação Cível", "orgao": "9ª Câmara Inventada", "relator": "BELTRANA INVENTADA", "julgado_em": "2025-12-18",
                 "publicado_em": "2025-12-19", "ementa": EMENTA, "grau": "2º grau"} | muda
     assert r["situacao"] == "encontrado" and {k: i[k] if k != "relator" else i[k].upper() for k in esperado} == esperado and i["link"].startswith("https://")
-    assert not NOMES.search(json.dumps(r, ensure_ascii=False)) and "IA, que não é" not in json.dumps(r, ensure_ascii=False)
+    assert not re.search(f"{NOMES.pattern}|IA, que não é|00000000191", json.dumps(r, ensure_ascii=False), re.I)
     assert not any("comunicaapi" in p["url"] for p in rede.pedidos), "achado no tribunal, o diário não é perguntado"
 
 
@@ -243,7 +302,7 @@ def test_os_testes_da_administracao_sao_pedidos_validos_e_cobrem_cada_pesquisa()
         for consulta in testes.values():
             fontes[fonte].validar(consulta)
     testadas = {c["numero"][16:20] for c in TESTES["processo"].values()}
-    assert {b for c, (_, _, b) in pesquisas.PROPRIAS.items() if c in testadas} == {b for c, (_, _, b) in pesquisas.PROPRIAS.items() if c != "4.01"}
+    assert {b for c, (_, _, b) in pesquisas.PROPRIAS.items() if c in testadas} == {b for _, _, b in pesquisas.PROPRIAS.values()}
 
 
 def test_testar_um_tribunal_nao_gasta_o_limite_do_diario(guarda):
@@ -325,14 +384,76 @@ def test_o_nome_do_botao_do_tjrr_e_lido_da_pagina(guarda):
 def test_no_falcao_o_acordao_do_regional_e_o_do_tst_saem_juntos_e_o_repetido_uma_vez(guarda):
     n = numero("5.02")
     outro = do_falcao(numero("5.02", 99))
-    r, rede = perguntar(guarda, n, {"nacional-backend": {"documentos": [do_falcao(n), do_falcao(n), do_falcao(n, "TST", turma="6ª Turma"), outro], "quantidadeTotal": 4}})
+    r, rede = perguntar(guarda, n, {"pesquisa-textual": NADA_NO_TST, "nacional-backend": {
+        "documentos": [do_falcao(n), do_falcao(n), do_falcao(n, "TST", turma="6ª Turma"), outro], "quantidadeTotal": 4}})
     assert [(i["tribunal"], i["grau"]) for i in r["itens"]] == [("TRT2", "2º grau"), ("TST", "")]
-    assert f"texto=%22{n}%22" in rede.pedidos[0]["url"] and "size=10" in rede.pedidos[0]["url"], "o serviço recusa página de outro tamanho"
+    assert f"texto=%22{n}%22" in rede.pedidos[1]["url"] and "size=10" in rede.pedidos[1]["url"], "o serviço recusa página de outro tamanho"
 
 
 def test_acordao_que_so_cita_o_processo_nao_e_o_processo(guarda):
     citante = do_falcao(numero("5.02", 99), ementa=f"<p>Ver o processo {numero('5.02')}.</p>")
-    assert perguntar(guarda, numero("5.02"), {"nacional-backend": {"documentos": [citante], "quantidadeTotal": 1}})[0]["situacao"] == "nao_encontrado"
+    assert perguntar(guarda, numero("5.02"), {"pesquisa-textual": NADA_NO_TST, "nacional-backend": {"documentos": [citante], "quantidadeTotal": 1}})[0]["situacao"] == "nao_encontrado"
+
+
+def test_muitos_julgados_do_tst_nao_deixam_o_do_regional_de_fora(guarda):
+    n = numero("5.02")
+    muitos = do_tst(n, *({"dtaJulgamento": f"2024-01-{d:02d}"} for d in range(1, 13)))
+    r, _ = perguntar(guarda, n, {"pesquisa-textual": muitos, "nacional-backend": {"documentos": [do_falcao(n)], "quantidadeTotal": 1}})
+    assert [i["tribunal"] for i in r["itens"][:3]] == ["TST", "TRT2", "TST"] and len(r["itens"]) == 10 and r["parcial"] is False
+
+
+def test_o_tst_responde_quando_o_falcao_esta_na_cota_e_a_divergencia_nao_vira_alerta(guarda):
+    """O acórdão citado, do tribunal regional, pode ser um dos que o Falcão não mostrou."""
+    n, f = numero("5.02"), tribunais.FONTES["processo"]
+    for falcao, situacao in ((ErroConsulta("bloqueado", "a fonte recusou a consulta deste servidor"), "nao_conferida"), (NADA_NO_FALCAO, "atencao")):
+        rede = RedeFalsa({"pesquisa-textual": do_tst(n), "nacional-backend": falcao} | NADA_NO_DJEN)
+        r = f.consultar(rede, guarda, f.validar({"numero": n}))
+        assert r["situacao"] == "encontrado" and r["parcial"] is (situacao == "nao_conferida") and ("Sem resposta completa" in r["procurado"]) is r["parcial"]
+        texto = f"Processo nº {n}, Rel. Des. Sicrano de Outro Lugar, 3ª Turma, julgado em 05/03/2020."
+        c, = reconhecer(Leitura("texto", [Trecho(texto)]))
+        conferir([c], lambda _, consulta, f=f, rede=rede: f.consultar(rede, guarda, f.validar(consulta)), processos=True)
+        vistas = {o["codigo"]: o["situacao"] for o in c.observacoes}
+        assert vistas and set(vistas.values()) == {situacao} and ("fonte_parcial" in vistas) is r["parcial"], vistas
+
+
+def test_no_tst_a_decisao_de_um_so_ministro_sai_sem_o_texto(guarda):
+    n = numero("5.03")
+    r, rede = perguntar(guarda, n, {"nacional-backend": NADA_NO_FALCAO, "pesquisa-textual": do_tst(n, {"tipo": {"codigoTipoJurisprudencia": "DESPACHO"}, "dtaJulgamento": None, "ementa": CABECALHO})})
+    assert [(i["ementa"], i["julgado_em"]) for i in r["itens"]] == [(EMENTA, "2025-12-18"), ("", "")]
+    assert "".join(rede.pedidos[0]["json"]["numeracaoUnica"].values()) == digitos(n)
+
+
+def test_o_stm_que_volta_para_outra_pagina_nao_diz_que_nao_achou(guarda):
+    with pytest.raises(ErroConsulta) as e:
+        perguntar(guarda, numero("7.00"), {"stm.jus.br": Resposta(302, "text/html", b"", {"location": "manutencao.php"})})
+    assert e.value.codigo == "formato"
+
+
+def test_processo_do_trf1_mostra_tambem_a_decisao_da_tnu(guarda):
+    n = numero("4.01")
+    r = perguntar(guarda, n, {"jurisprudencia.cjf": do_cjf(n, TRIBUNAL="jef1", ORGAO_JULGADOR="9ª Turma Recursal - DF"), "eproctnu": cartao_do_eproc(n, "TNU", "")})[0]
+    assert [(i["tribunal"], i["grau"]) for i in r["itens"]] == [("TRF1", ""), ("TNU", "")]
+
+
+def test_no_tjpe_os_nomes_dos_campos_sao_lidos_da_pagina_e_a_decisao_de_um_so_relator_sai_sem_ementa(guarda):
+    n = numero("8.17")
+    r, rede = perguntar(guarda, n, {"GET https://www.tjpe": TJPE_INICIO, "consulta.xhtml": tjpe_escolha(0, 1), "escolhaResultado": pagina_do_tjpe(n)})
+    i, = r["itens"]
+    pedido, abrir = (p["formulario"] for p in rede.pedidos[1:])
+    assert i["ementa"] == "" and i["relator"] == "BELTRANA INVENTADA"
+    assert pedido["formPesquisaJurisprudencia:j_id71"] == n and "formPesquisaJurisprudencia:j_id72" in pedido and pedido["formPesquisaJurisprudencia:livre"] == ""
+    assert pedido["acordaos"] == "on" and "desmarcada" not in pedido and pedido["javax.faces.ViewState"] == "estado"
+    assert abrir["resultadoForm:j_id82"] and abrir["javax.faces.ViewState"] == "estado2"
+
+
+@pytest.mark.parametrize("jtr, respostas", [
+    ("8.21", lambda n: {"tjrs": do_tjrs(n, ind_segredo_justica="S")}), ("8.21", lambda n: {"tjrs": do_tjrs(n, ind_segredo_justica=None)}), ("8.22", lambda n: {"tjro": do_tjro(n, nivel_sigilo_processo=1)}),
+    ("8.17", lambda n: {"GET https://www.tjpe": TJPE_INICIO, "consulta.xhtml": tjpe_escolha(1), "escolhaResultado": pagina_do_tjpe(n, "Segredo de justiça")}),
+    ("4.01", lambda n: {"jurisprudencia.cjf": do_cjf(n, EMENTA=f"PROCESSO EM SEGREDO DE JUSTIÇA. {EMENTA}"), "eproctnu": SEM_EPROC})])
+def test_nos_tribunais_que_marcam_o_segredo_nao_saem_a_ementa_nem_o_orgao(guarda, jtr, respostas):
+    n = numero(jtr)
+    i, = perguntar(guarda, n, respostas(n))[0]["itens"]
+    assert i["ementa"] == i["orgao"] == "" and i["classe"]
 
 
 def test_trf5_pergunta_a_turma_recursal_do_estado_do_processo(guarda):
@@ -385,6 +506,29 @@ def test_a_cota_do_falcao_e_o_desafio_do_waf_deixam_a_fonte_em_repouso(cabecalho
         assert len(internet.pedidos) == 1, "o programa não insiste"
     finally:
         internet.fechar()
+
+
+def test_cada_site_recebe_o_nome_da_regra_dele_e_a_pagina_bloqueada_do_tjro_e_recusa():
+    internet = Internet()
+    try:
+        bloqueio = "<html><head><title>STIC - Página Bloqueada</title></head><body>Acesso negado</body></html>"
+        internet.rota("POST", "juris-back.tjro.jus.br", "/search/varios_parametros/", bloqueio)
+        internet.rota("POST", "www.tjrs.jus.br", "/buscas/jurisprudencia/ajax.php", {})
+        rede = internet.rede(pesquisas.ENDERECOS)
+        rede.pedir("POST", "https://www.tjrs.jus.br/buscas/jurisprudencia/ajax.php", formulario={})
+        with pytest.raises(ErroConsulta) as e:
+            rede.pedir("POST", "https://juris-back.tjro.jus.br/search/varios_parametros/", json={})
+        assert e.value.codigo == "bloqueado" and [p.cabecalhos["User-Agent"] for p in internet.pedidos] == [AGENTE, NAVEGADOR]
+        assert {h for h, r in servico.todas_as_fontes()[1].items() if r.agente} == {"juris-back.tjro.jus.br"}
+    finally:
+        internet.fechar()
+
+
+def test_as_duas_formas_de_abrir_a_conexao_conferem_o_certificado():
+    estado = Rede(pesquisas.ENDERECOS)._estado
+    for c in (estado.tls(), estado.tls(True)):
+        assert c.verify_mode == ssl.CERT_REQUIRED and c.check_hostname
+    assert estado.tls(True) is estado.tls(True) is not estado.tls() and {h for h, r in pesquisas.ENDERECOS.items() if r.tls_comum} == {"pje-jurisprudencia.tjpb.jus.br"}
 
 
 # ------------------------------------------------------------------ STF

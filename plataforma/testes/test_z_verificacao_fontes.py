@@ -24,7 +24,7 @@ from autospdf.verificacao import tabelas
 from consultas_simuladas import PROCESSOS, Internet, Pronta, oficiais
 
 DADOS = Path(__file__).parent / "dados" / "verificacao" / "fontes"
-PR, SP, EPROC, DF, RS = ("0001234-22.2025.8.16.0001", "1009999-14.2024.8.26.0100", "4000777-97.2026.8.26.0100", "0700777-64.2026.8.07.0000", "0800123-97.2023.8.21.0001")
+PR, SP, EPROC, DF, MG = ("0001234-22.2025.8.16.0001", "1009999-14.2024.8.26.0100", "4000777-97.2026.8.26.0100", "0700777-64.2026.8.07.0000", "0800123-22.2023.8.13.0001")
 ler = lambda nome: (DADOS / nome).read_bytes()  # noqa: E731
 
 
@@ -440,12 +440,12 @@ def test_tjsp_junta_eproc_e_sentencas_sem_nome_de_parte(guarda):
 
 def test_do_djen_so_saem_tribunal_classe_orgao_e_datas(guarda):
     rede = RedeFalsa({"comunicacao?": ler("djen.json")})
-    r = consultar("processo", rede, guarda, numero=RS)
+    r = consultar("processo", rede, guarda, numero=MG)
     assert [(i["tribunal"], i["classe"], i["orgao"], i["comunicado_em"]) for i in r["itens"]] == [
-        ("TJRS", "APELAÇÃO CÍVEL", "99ª Câmara Cível", "2026-11-26"), ("TJRS", "APELAÇÃO CÍVEL", "9ª Vara Cível", "2025-02-03")]
+        ("TJMG", "APELAÇÃO CÍVEL", "99ª Câmara Cível", "2026-11-26"), ("TJMG", "APELAÇÃO CÍVEL", "9ª Vara Cível", "2025-02-03")]
     assert all(set(i) == CAMPOS | {"comunicado_em"} and i["publicado_em"] == i["relator"] == i["ementa"] == "" for i in r["itens"])
     assert "Fict" not in json.dumps(r, ensure_ascii=False) and "exemplo.invalid" not in json.dumps(r)
-    assert f"numeroProcesso={re.sub('[^0-9]', '', RS)}&" in rede.pedidos[0]["url"]
+    assert f"numeroProcesso={re.sub('[^0-9]', '', MG)}&" in rede.pedidos[0]["url"]
 
 
 def test_tribunal_mudo_nao_vira_nao_encontrado(guarda):
@@ -456,7 +456,7 @@ def test_tribunal_mudo_nao_vira_nao_encontrado(guarda):
 
 
 def test_tribunal_mudo_com_achado_no_djen_responde_e_avisa(guarda):
-    djen = ler("djen.json").replace(re.sub(r"\D", "", RS).encode(), re.sub(r"\D", "", PR).encode())
+    djen = ler("djen.json").replace(re.sub(r"\D", "", MG).encode(), re.sub(r"\D", "", PR).encode())
     r = consultar("processo", RedeFalsa({"comunicacao?": djen}), guarda, numero=PR)
     assert r["situacao"] == "encontrado" and "Sem resposta completa" in r["procurado"] and "TJPR" in r["procurado"]
 
@@ -467,7 +467,7 @@ def test_tribunal_mudo_com_achado_no_djen_responde_e_avisa(guarda):
     (PR, "portal.tjpr", ler("tjpr.html").replace(PR.encode(), b"X")),
     (SP, "cjpg", b"<html><body>Bem-vindo</body></html>"), (SP, "cjpg", ler("cjpg.html").replace(b"fonteNegrito", b"outra")),
     (EPROC, "eproc1g", b"<html><body>Bem-vindo</body></html>"), (EPROC, "eproc1g", ler("eproc.html").replace(b"resLabel", b"outra")),
-    (RS, "comunicacao?", b"{}"), (RS, "comunicacao?", b'{"count": 2, "items": []}'), (RS, "comunicacao?", b"null")])
+    (MG, "comunicacao?", b"{}"), (MG, "comunicacao?", b'{"count": 2, "items": []}'), (MG, "comunicacao?", b"null")])
 def test_resposta_que_mudou_de_formato_e_erro_e_nunca_nao_encontrado(guarda, numero, host, corpo):
     outros = {"eproc1g": b'<input id="hdnTotalResultado" value="0">', "cjpg": b"<p>nenhum resultado</p>"}
     with pytest.raises(ErroConsulta) as e:
@@ -489,16 +489,16 @@ def test_eproc_sem_resultado_diz_zero_documentos_e_deixa_o_total_em_branco(guard
 
 
 def test_datajud_so_com_chave_e_so_quando_o_resto_nao_achou(guarda, monkeypatch):
-    achado = {"hits": {"hits": [{"_source": {"numeroProcesso": re.sub(r"\D", "", RS), "tribunal": "TJRS", "grau": "G1", "nivelSigilo": 0,
+    achado = {"hits": {"hits": [{"_source": {"numeroProcesso": re.sub(r"\D", "", MG), "tribunal": "TJMG", "grau": "G1", "nivelSigilo": 0,
                                              "classe": {"nome": "Procedimento Comum Cível"}, "orgaoJulgador": {"nome": "9ª Vara Cível"}}}]}}
     rede = RedeFalsa({"api-publica": json.dumps(achado).encode()} | NADA_NO_DJEN)
-    assert consultar("processo", rede, guarda, numero=RS)["situacao"] == "nao_encontrado"
+    assert consultar("processo", rede, guarda, numero=MG)["situacao"] == "nao_encontrado"
     monkeypatch.setenv("AUTOSPDF_DATAJUD_CHAVE", "chave-de-teste")
-    i, = consultar("processo", rede, guarda, numero=RS)["itens"]
+    i, = consultar("processo", rede, guarda, numero=MG)["itens"]
     assert (i["classe"], i["orgao"], i["grau"]) == ("Procedimento Comum Cível", "9ª Vara Cível", "1º grau")
-    assert rede.pedidos[-1]["url"].endswith("/api_publica_tjrs/_search") and rede.pedidos[-1]["autorizacao"] == "APIKey chave-de-teste"
+    assert rede.pedidos[-1]["url"].endswith("/api_publica_tjmg/_search") and rede.pedidos[-1]["autorizacao"] == "APIKey chave-de-teste"
     achado["hits"]["hits"][0]["_source"]["nivelSigilo"] = 1
-    i, = consultar("processo", RedeFalsa({"api-publica": json.dumps(achado).encode()} | NADA_NO_DJEN), guarda, numero=RS)["itens"]
+    i, = consultar("processo", RedeFalsa({"api-publica": json.dumps(achado).encode()} | NADA_NO_DJEN), guarda, numero=MG)["itens"]
     assert i["orgao"] == ""
 
 
@@ -506,7 +506,7 @@ def test_so_o_datajud_mudo_e_insuficiente_e_diz_o_que_faltou(guarda, monkeypatch
     monkeypatch.setenv("AUTOSPDF_DATAJUD_CHAVE", "chave-vencida")
     recusa = ErroConsulta("bloqueado", "a fonte recusou a consulta deste servidor")
     tjpr = {"portal.tjpr": "<html><body>0 registro(s) encontrado(s)</body></html>".encode()}
-    for numero, outros in ((PR, tjpr), (RS, {})):
+    for numero, outros in ((PR, tjpr), (MG, {})):
         r = consultar("processo", RedeFalsa({"api-publica": recusa} | outros | NADA_NO_DJEN), guarda, numero=numero)
         assert r["situacao"] == "insuficiente" and r["itens"] == [] and "DJEN" in r["procurado"] and "O DataJud não respondeu." in r["procurado"]
     for outros in ({"portal.tjpr": recusa} | NADA_NO_DJEN, tjpr):        # o tribunal ou o DJEN também mudo: continua a ser falha
@@ -530,13 +530,13 @@ def test_numero_de_processo_malfeito_ou_com_digito_errado_nao_sai(consulta):
 
 def test_numero_de_processo_nao_fica_guardado(tmp_path):
     g = Guarda(tmp_path)
-    consultar("processo", RedeFalsa({"comunicacao?": ler("djen.json")}), g, numero=RS)
+    consultar("processo", RedeFalsa({"comunicacao?": ler("djen.json")}), g, numero=MG)
     consultar("processo", RedeFalsa({"jurisdf": ler("tjdft.json")}), g, numero=DF)
     with g.conexao() as c:
         tudo = "\n".join(c.iterdump())
     g.fechar()
     arquivos = b"".join(a.read_bytes() for a in tmp_path.iterdir())
-    assert not any(n in tudo or n.encode() in arquivos for n in (RS, DF, re.sub(r"\D", "", RS), re.sub(r"\D", "", DF)))
+    assert not any(n in tudo or n.encode() in arquivos for n in (MG, DF, re.sub(r"\D", "", MG), re.sub(r"\D", "", DF)))
 
 
 # ------------------------------------------------------------------ leis: o que se tira do texto oficial
@@ -903,7 +903,7 @@ def test_a_demonstracao_local_responde_por_todas_as_fontes(guarda, internet):
     rede = internet.rede(stj.ENDERECOS | tribunais.ENDERECOS, dormir=lambda s: None)
     for numero in PROCESSOS.values():
         assert consultar("processo", rede, guarda, numero=numero)["situacao"] == "encontrado", numero
-    for fim in ("8.07.0001", "8.16.0001", "8.26.0100", "8.21.0001", "8.19.0001", "5.02.0001", "4.03.6100"):
+    for fim in ("8.07.0001", "8.16.0001", "8.26.0100", "8.13.0001", "8.15.0001", "8.17.0001", "8.19.0001", "8.21.0001", "8.22.0001", "5.02.0001", "4.01.3400", "4.03.6100", "7.00.0000"):
         numero = f"9999999-00.2023.{fim}"
         numero = numero.replace("-00.", f"-{tabelas.digito_cnj(numero)}.")
         assert consultar("processo", rede, guarda, numero=numero)["situacao"] == "nao_encontrado", numero

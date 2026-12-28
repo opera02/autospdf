@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+from itertools import zip_longest
 
 from . import pesquisas
 from .guarda import Guarda
@@ -108,6 +109,7 @@ _DATAJUD_ETAPA: pesquisas.Etapa = ("DataJud, do CNJ", "https://www.cnj.jus.br/si
 
 
 def _consultar(rede: Rede, guarda: Guarda, consulta: dict) -> dict:
+    """`parcial` diz que alguma das fontes não respondeu: o julgado citado pode estar nela, e o que diverge do achado não prova erro."""
     numero = consulta["numero"]
     propria = pesquisas.PROPRIAS.get(numero[16:20])
     etapas = [e for e in (propria, None if propria and consulta.get("so_tribunal") else _DJEN_ETAPA) if e]
@@ -116,16 +118,17 @@ def _consultar(rede: Rede, guarda: Guarda, consulta: dict) -> dict:
     falhas: list[ErroConsulta] = []
     procurados, sem_resposta = [], []
     for nome, link, buscas in etapas:
-        itens, antes = [], len(falhas)
+        achados, antes = [], len(falhas)
         for buscar in buscas:
             try:
-                itens += buscar(rede, numero)
+                achados.append(buscar(rede, numero))
             except ErroConsulta as e:
                 falhas.append(e)
         (sem_resposta if len(falhas) > antes else procurados).append(nome)
+        itens = [x for um_de_cada in zip_longest(*achados) for x in um_de_cada if x]        # a pesquisa que tem muitos não deixa os da outra de fora
         if itens:
             aviso = f" Sem resposta completa: {'; '.join(sem_resposta)}." if sem_resposta else ""
-            return resposta("encontrado", itens[:MAX_ITENS], f"Número do processo: {'; '.join(dict.fromkeys([*procurados, nome]))}.{aviso}", nome, link)
+            return resposta("encontrado", itens[:MAX_ITENS], f"Número do processo: {'; '.join(dict.fromkeys([*procurados, nome]))}.{aviso}", nome, link) | {"parcial": bool(sem_resposta)}
     if sem_resposta == [_DATAJUD_ETAPA[0]]:
         # O DataJud só completa os outros: mudo sozinho, não vira fonte fora do ar, e não se diz que o processo não foi encontrado.
         return resposta("insuficiente", [], f"Número do processo: {'; '.join(procurados)}. O DataJud não respondeu.", *_DJEN_ETAPA[:2])

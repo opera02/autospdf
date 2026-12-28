@@ -788,11 +788,15 @@ class _Conferencia:
         self.sem_resposta(c, r, "As fontes na internet não foram consultadas. Confira na página do tribunal.")
 
     def _julgado(self, c: Citacao, r: dict, itens: list[dict], outros: list[str] = []) -> None:  # noqa: B006
-        """Compara com o julgado da fonte que menos diverge: o mesmo processo costuma ter vários. `outros` são textos oficiais além das ementas."""
+        """Compara com o julgado da fonte que menos diverge: o mesmo processo costuma ter vários. `outros` são textos oficiais além das ementas. Quando
+        parte das fontes não respondeu, a divergência não vira alerta: o julgado citado pode estar na que ficou muda."""
         divergencias, item = min(((_divergencias(c.dados, x), x) for x in itens), key=lambda par: len(par[0]))
         self.da_fonte(c, r, item)
+        parcial = r.get("parcial") is True
         for codigo, texto in divergencias:
-            c.observar(codigo, texto, "atencao")
+            c.observar(codigo, texto, "nao_conferida" if parcial else "atencao")
+        if divergencias and parcial:
+            c.observar("fonte_parcial", "Uma das pesquisas deste tribunal não respondeu, e o julgado citado pode estar nela. Confira na página do tribunal.", "nao_conferida")
         self.texto(c, [*(_texto(x, "ementa") for x in itens), *outros], "da ementa")
 
 

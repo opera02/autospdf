@@ -24,7 +24,7 @@ SENADO, NORMAS = "legis.senado.leg.br", "normas.leg.br"
 AMOSTRAS = Path(__file__).parent / "dados" / "verificacao" / "fontes"
 # Os processos inventados das amostras, pelo tribunal que os conhece.
 PROCESSOS = {"tjdft": "0700777-64.2026.8.07.0000", "tjpr": "0001234-22.2025.8.16.0001", "eproc": "4000777-97.2026.8.26.0100",
-             "cjpg": "1009999-14.2024.8.26.0100", "djen": "0800123-97.2023.8.21.0001"}
+             "cjpg": "1009999-14.2024.8.26.0100", "djen": "0800123-22.2023.8.13.0001"}
 
 
 @dataclass(frozen=True)
@@ -268,6 +268,21 @@ def oficiais(internet: Internet) -> None:
     stf_e_atos(internet)
 
 
+# O formulário do TJPE, com os nomes que o site inventa a cada versão: os dos campos e o do botão são lidos da página.
+TJPE_INICIO = ('<form id="formPesquisaJurisprudencia"><input type="hidden" name="formPesquisaJurisprudencia" value="formPesquisaJurisprudencia">'
+               '<input type="text" name="formPesquisaJurisprudencia:livre"><input type="text" name="formPesquisaJurisprudencia:j_id71"><input type="checkbox" checked name="acordaos">'
+               '<input type="checkbox" name="desmarcada"><select name="classe"><option value="">Todas</option></select><input type="hidden" name="javax.faces.ViewState" value="estado">'
+               "<a onclick=\"jsfcljs(document.getElementById('formPesquisaJurisprudencia'),{'formPesquisaJurisprudencia:j_id72':'x'},'');\">Pesquisar</a></form>")
+
+
+def tjpe_escolha(acordaos: int = 0, decisoes: int = 0) -> str:
+    """A página em que o TJPE conta o que achou, antes de mostrar."""
+    def linha(nome: str, quantos: int, i: int) -> str:
+        ligacao = f"<a onclick=\"jsfcljs(document.getElementById('resultadoForm'),{{'resultadoForm:j_id{i}':'resultadoForm:j_id{i}'}},'');\">{quantos} documento encontrado</a>"
+        return f"<tr><td>{nome}</td><td>{ligacao if quantos else 'Nenhum documento encontrado'}</td></tr>"
+    return ('<form id="resultadoForm"><table>' + linha("Acórdãos", acordaos, 81) + linha("Decisões Monocráticas", decisoes, 82)
+            + '</table><input type="hidden" name="javax.faces.ViewState" value="estado2"></form>')
+
 
 def outros_tribunais(internet: Internet) -> None:
     """As pesquisas que não têm amostra: todas dizem, cada uma do seu jeito, que não acharam o processo."""
@@ -283,6 +298,14 @@ def outros_tribunais(internet: Internet) -> None:
     for metodo, host, caminho, resposta in (
             ("GET", "esaj.tjms.jus.br", "/cjpg/", inicio), ("GET", "esaj.tjms.jus.br", "/cjpg/pesquisar.do", nada),
             ("GET", "jurisprudencia.jt.jus.br", "/jurisprudencia-nacional-backend/api/no-auth/pesquisa", {"documentos": [], "quantidadeTotal": 0}),
+            ("POST", "jurisprudencia-backend.tst.jus.br", "/rest/pesquisa-textual/1/10", {"totalRegistros": 0, "registros": []}),
+            ("POST", "jurisprudencia.cjf.jus.br", "/api/jurisprudencia/pesquisar", {"results": {"total": {"value": 0}, "hits": []}}),
+            ("GET", "jurisprudencia.stm.jus.br", "/consulta.php", Pronta(b"", "text/html", 302, (("Location", "index.php?search_filter_option=jurisprudencia&search_filter=numero"),))),
+            ("GET", "pje-jurisprudencia.tjpb.jus.br", "/", "<meta name='_token' content='x'>"), ("POST", "pje-jurisprudencia.tjpb.jus.br", "/api/jurisprudencia/pesquisar", {"total": 0, "hits": []}),
+            ("GET", "www.tjpe.jus.br", "/consultajurisprudenciaweb/xhtml/consulta/consulta.xhtml", TJPE_INICIO),
+            ("POST", "www.tjpe.jus.br", "/consultajurisprudenciaweb/xhtml/consulta/consulta.xhtml", tjpe_escolha()),
+            ("POST", "juris-back.tjro.jus.br", "/search/varios_parametros/", {"hits": {"total": {"value": 0}, "hits": []}}),
+            ("POST", "www.tjrs.jus.br", "/buscas/jurisprudencia/ajax.php", {"response": {"numFound": 0, "docs": []}}),
             ("GET", "web.trf3.jus.br", "/jurisprudencia/", inicio), ("POST", "web.trf3.jus.br", "/jurisprudencia/Home/ResultadoTotais", inicio),
             ("GET", "web.trf3.jus.br", "/jurisprudencia/Home/ListaResumida/1", "<p>Nenhum Resultado Encontrado</p>"),
             ("GET", "juliapesquisa.trf5.jus.br", "/julia-pesquisa/api/v1/documento:dt/G2", {"recordsTotal": 0, "data": []}),

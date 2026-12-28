@@ -6,17 +6,17 @@
   {
    "id": 1,
    "data_disponibilizacao": "2026-11-20",
-   "siglaTribunal": "TJRS",
+   "siglaTribunal": "TJMG",
    "tipoComunicacao": "Intimação",
    "nomeOrgao": "99ª Câmara Cível",
    "idOrgao": 1,
    "texto": "Intimação de Autora Fictícia da Silva.",
-   "numero_processo": "08001239720238210001",
+   "numero_processo": "08001232220238130001",
    "meio": "D",
    "link": "https://exemplo.invalid/",
    "nomeClasse": "APELAçãO CíVEL",
    "codigoClasse": "198",
-   "numeroprocessocommascara": "0800123-97.2023.8.21.0001",
+   "numeroprocessocommascara": "0800123-22.2023.8.13.0001",
    "destinatarios": [
     {
      "comunicacao_id": 1,
@@ -39,17 +39,17 @@
   {
    "id": 2,
    "data_disponibilizacao": "2026-11-26",
-   "siglaTribunal": "TJRS",
+   "siglaTribunal": "TJMG",
    "tipoComunicacao": "Intimação",
    "nomeOrgao": "99ª Câmara Cível",
    "idOrgao": 1,
    "texto": "Intimação de Autora Fictícia da Silva.",
-   "numero_processo": "08001239720238210001",
+   "numero_processo": "08001232220238130001",
    "meio": "D",
    "link": "https://exemplo.invalid/",
    "nomeClasse": "APELAçãO CíVEL",
    "codigoClasse": "198",
-   "numeroprocessocommascara": "0800123-97.2023.8.21.0001",
+   "numeroprocessocommascara": "0800123-22.2023.8.13.0001",
    "destinatarios": [
     {
      "comunicacao_id": 2,
@@ -72,17 +72,17 @@
   {
    "id": 3,
    "data_disponibilizacao": "2025-02-03",
-   "siglaTribunal": "TJRS",
+   "siglaTribunal": "TJMG",
    "tipoComunicacao": "Intimação",
    "nomeOrgao": "9ª Vara Cível",
    "idOrgao": 1,
    "texto": "Intimação de Autora Fictícia da Silva.",
-   "numero_processo": "08001239720238210001",
+   "numero_processo": "08001232220238130001",
    "meio": "D",
    "link": "https://exemplo.invalid/",
    "nomeClasse": "APELAçãO CíVEL",
    "codigoClasse": "198",
-   "numeroprocessocommascara": "0800123-97.2023.8.21.0001",
+   "numeroprocessocommascara": "0800123-22.2023.8.13.0001",
    "destinatarios": [
     {
      "comunicacao_id": 3,

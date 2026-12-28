@@ -2,8 +2,8 @@
 
 Só sai pedido para endereço que uma fonte declarou: site, caminho e método, conferidos de novo em cada desvio. O nome é resolvido
 aqui e a conexão vai para o endereço IP conferido, que tem de ser público (as defesas do coletor, ADR 70). O pedido diz que vem de
-um programa e para que serve, respeita uma pausa entre pedidos ao mesmo site e, quando o site recusa ou pede prova de que há uma pessoa do outro lado,
-para e deixa o site em repouso: não insiste, não troca de identificação e não procura outro caminho.
+um programa e para que serve, salvo no site cuja regra traz outro nome (ADR 110), respeita uma pausa entre pedidos ao mesmo site e, quando o site
+recusa ou pede prova de que há uma pessoa do outro lado, para e deixa o site em repouso: não insiste e não procura outro caminho.
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from .. import coletor
 from ..coletor import ColetaRecusada
 
 AGENTE = "Mozilla/5.0 (compatible; conferencia-de-citacoes/1.0)"       # sem o nome do sistema: o tribunal não precisa saber qual o escritório usa
+NAVEGADOR = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"       # só onde a regra do site pede
 PRAZO_S = 60.0             # cada ida ao site, do nome ao último byte
 SILENCIO_S = 30.0          # sem chegar nada: há tribunal que leva 20 s para começar a responder
 FILA_S = 60.0              # o máximo que um pedido espera a vez de falar com o site
@@ -38,7 +39,7 @@ MAX_CORPO = 64 * 1024
 MAX_COOKIES = 30
 _DISFARCE = re.compile(r"%(?:2e|2f|5c|00)|//|/\.{1,2}(?:/|$)", re.I)      # caminho que o site pode ler de um jeito e a lista de outro
 _COOKIE = re.compile(r"([!#$%&'*+.^_`|~\w-]{1,100})=([!-+\--:<-\[\]-~]{0,4000})", re.A)
-_DESAFIO = re.compile(rb"<title>\s*(?:just a moment|attention required|um momento)|confirmando que este acesso", re.I)
+_DESAFIO = re.compile(rb"<title>\s*(?:just a moment|attention required|um momento)|confirmando que este acesso|<title>[^<]{0,20}p\xc3\xa1gina bloqueada", re.I)
 _CAPTCHA = re.compile(rb"g-recaptcha|recaptcha/api\.js|h-captcha|hcaptcha\.com|cf-turnstile", re.I)
 _PAGINA_CURTA = 40_000     # página de resultado pode falar de captcha; a de desafio é só isso
 
@@ -54,11 +55,14 @@ class ErroConsulta(Exception):
 @dataclass(frozen=True)
 class Regra:
     """O que se pode pedir a um site. Cada expressão tem de casar inteira com o caminho, ou com o caminho e a consulta ("/x\\?acao=y")
-    quando é a consulta que diz o que o site vai fazer."""
+    quando é a consulta que diz o que o site vai fazer. `agente` é o nome com que o programa se apresenta, quando o site recusa o de sempre;
+    `tls_comum` abre a conexão com as opções das bibliotecas mais usadas, para o site que estranha as deste programa."""
     caminhos: tuple[re.Pattern, ...]
     metodos: frozenset[str] = frozenset({"GET"})
     pausa_s: float = 1.0
     tentativas: int = 1
+    agente: str = ""
+    tls_comum: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,16 +95,21 @@ class _Estado:
     """O que todas as sessões de uma rede dividem: a vez de cada site, o repouso e o contexto TLS."""
 
     def __init__(self) -> None:
-        self._trava, self._sites, self._tls = threading.Lock(), {}, None
+        self._trava, self._sites, self._tls = threading.Lock(), {}, {}
 
     def site(self, host: str) -> _Site:
         with self._trava:
             return self._sites.setdefault(host, _Site())
 
-    def tls(self) -> ssl.SSLContext:
+    def tls(self, comum: bool = False) -> ssl.SSLContext:
         with self._trava:
-            self._tls = self._tls or ssl.create_default_context(cafile=certifi.where())
-            return self._tls
+            if comum not in self._tls:
+                self._tls[comum] = c = ssl.create_default_context(cafile=certifi.where())
+                if comum:
+                    c.set_alpn_protocols(["http/1.1"])
+                    c.options |= ssl.OP_NO_TICKET
+                    c.post_handshake_auth = True
+            return self._tls[comum]
 
 
 class Rede:
@@ -215,7 +224,9 @@ class Rede:
                 raise ErroConsulta("tempo_excedido", "a consulta demorou demais")
             if self._cookies and (meus := self._cookies.get(host)):
                 cabecalhos = cabecalhos | {"Cookie": "; ".join(f"{n}={v}" for n, v in meus.items())}
-            r = _Ida(self, min(PRAZO_S, sobra), maximo).fazer(metodo, host, caminho, corpo, cabecalhos, maximo, aceitar)
+            if regra.agente:
+                cabecalhos = cabecalhos | {"User-Agent": regra.agente}
+            r = _Ida(self, min(PRAZO_S, sobra), maximo, regra.tls_comum).fazer(metodo, host, caminho, corpo, cabecalhos, maximo, aceitar)
             if r.status in (401, 403, 429) or "cf-mitigated" in r.cabecalhos or "x-amzn-waf-action" in r.cabecalhos or _desafio(r):
                 pedido = r.cabecalhos.get("retry-after", "") or r.cabecalhos.get("x-rate-limit-retry-after-seconds", "")      # o segundo é o do Falcão
                 repouso = min(MAX_REPOUSO_S, max(REPOUSO_S, float(pedido) if re.fullmatch(r"\d{1,9}", pedido, re.A) else 0.0))
@@ -244,11 +255,11 @@ class Rede:
 class _Ida(coletor.Buscador):
     """Uma ida ao site com as defesas do coletor: nome resolvido aqui, só endereço público, prazo total e tamanho já descompactado."""
 
-    def __init__(self, rede: Rede, prazo_s: float, maximo: int) -> None:
+    def __init__(self, rede: Rede, prazo_s: float, maximo: int, tls_comum: bool = False) -> None:
         super().__init__(resolver=rede.resolver, conectar=rede.conectar, prazo_s=prazo_s)
         self.rede, self.sobra = rede, maximo
         if rede.so_https:
-            self._tls = rede._estado.tls()
+            self._tls = rede._estado.tls(tls_comum)
 
     def fazer(self, metodo: str, host: str, caminho: str, corpo: bytes | None, cabecalhos: dict[str, str], maximo: int,
               aceitar: tuple[int, ...]) -> Resposta:

@@ -4,8 +4,7 @@ Cada função pergunta a um site e devolve os itens do processo pedido, já sem 
 o e-SAJ (`cjsg`, os acórdãos; `cjpg`, as sentenças) e o Falcão, da Justiça do Trabalho. Os outros têm um programa próprio.
 
 Site que muda de cara gera erro de formato, nunca "não encontrado": quem lê o relatório não tem como saber a diferença. Só está aqui a pesquisa que
-responde a um programa que se identifica, sem captcha, e que o robots.txt não proíbe. A lista das que ficaram de fora, com o motivo, está em
-docs/instalacao.md.
+responde sem captcha. A lista das que ficaram de fora, com o motivo, e a das que o robots.txt pede que programas não usem estão em docs/instalacao.md.
 """
 from __future__ import annotations
 
@@ -13,10 +12,11 @@ import re
 import secrets
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import quote, urlencode
 
-from .leitura import (campo, da_classe, data, dia_em_brasilia, distintos, do_primeiro_grau, em_segredo, fala_de_segredo, grau, ler_objeto, ler_pagina, montar_item,
-                      sem_titulo, so_a_ementa, so_algarismos, texto_do_html)
-from .rede import Rede, Regra
+from .leitura import (NUMERO, campo, da_classe, data, dia_em_brasilia, distintos, do_primeiro_grau, em_segredo, fala_de_segredo, grau, ler_objeto, ler_pagina, montar_item,
+                      passada, sem_titulo, so_a_ementa, so_algarismos, texto_do_html)
+from .rede import NAVEGADOR, Rede, Regra
 from .stj import MAX_ITENS, data_iso, formato, limpo, sem_acento
 
 Busca = Callable[[Rede, str], list[dict]]
@@ -33,13 +33,20 @@ _EPROC = {"TJSP": "https://eproc1g.tjsp.jus.br/eproc/", "TJRJ": "https://eproc2g
           "TNU": "https://eproctnu.cjf.jus.br/eproc/"}
 _SAJ = {"TJAC": "https://esaj.tjac.jus.br/", "TJAM": "https://consultasaj.tjam.jus.br/", "TJMS": "https://esaj.tjms.jus.br/", "TJSP": "https://esaj.tjsp.jus.br/"}
 _FALCAO = "https://jurisprudencia.jt.jus.br/jurisprudencia-nacional"
+_TST, _TST_API = "https://jurisprudencia.tst.jus.br/", "https://jurisprudencia-backend.tst.jus.br/rest/pesquisa-textual/1/10"
+_CJF = "https://jurisprudencia.cjf.jus.br/"
+_STM = "https://jurisprudencia.stm.jus.br/"
 _TRF3 = "https://web.trf3.jus.br/jurisprudencia/"
 _TRF5 = "https://juliapesquisa.trf5.jus.br/julia-pesquisa/"
 _TJBA, _TJBA_API = "https://jurisprudencia.tjba.jus.br/", "https://jurisprudenciaws.tjba.jus.br/graphql"
 _TJES = "https://sistemas.tjes.jus.br/consulta-jurisprudencia/"
 _TJPA = "https://jurisprudencia.tjpa.jus.br/"
+_TJPB = "https://pje-jurisprudencia.tjpb.jus.br/"
+_TJPE = "https://www.tjpe.jus.br/consultajurisprudenciaweb/xhtml/consulta/"
 _TJRN = "https://jurisprudencia.tjrn.jus.br/"
+_TJRO, _TJRO_API = "https://juris.tjro.jus.br/", "https://juris-back.tjro.jus.br/search/varios_parametros/"
 _TJRR = "https://jurisprudencia.tjrr.jus.br/"
+_TJRS = "https://www.tjrs.jus.br/buscas/jurisprudencia/"
 _TJSC = "https://busca.tjsc.jus.br/jurisprudencia/"
 _TJTO = "https://jurisprudencia.tjto.jus.br/"
 
@@ -60,10 +67,16 @@ ENDERECOS = {base.split("/")[2]: _regra_do_eproc(base) for base in _EPROC.values
     **{_SAJ[t].split("/")[2]: _regra(r"/cjsg/(?:consultaCompleta|resultadoCompleta|trocaDePagina)\.do", *([r"/cjpg/(?:pesquisar\.do)?"] if t == "TJMS" else []),
                                      metodos=_AMBOS, tentativas=3) for t in ("TJAC", "TJAM", "TJMS")},
     "jurisprudencia.jt.jus.br": _regra(r"/jurisprudencia-nacional-backend/api/no-auth/pesquisa", pausa_s=5.0),
+    "jurisprudencia-backend.tst.jus.br": _regra(r"/rest/pesquisa-textual/1/10", metodos=_POST), "jurisprudencia.cjf.jus.br": _regra(r"/api/jurisprudencia/pesquisar", metodos=_POST, pausa_s=2.0),
+    "jurisprudencia.stm.jus.br": _regra(r"/consulta\.php"),
     "web.trf3.jus.br": _regra(r"/jurisprudencia/", r"/jurisprudencia/Home/ResultadoTotais", r"/jurisprudencia/Home/ListaResumida/1\?np=0", metodos=_AMBOS),
     "juliapesquisa.trf5.jus.br": _regra(r"/julia-pesquisa/api/v1/documento:dt/(?:G2|TRU|TR_[A-Z]{2})"),
     "jurisprudenciaws.tjba.jus.br": _regra(r"/graphql", metodos=_POST), "sistemas.tjes.jus.br": _regra(r"/consulta-jurisprudencia/api/search"),
     "jurisprudencia.tjpa.jus.br": _regra(r"/bff/api/decisoes/buscar-por-numero-processo", metodos=_POST),
+    "pje-jurisprudencia.tjpb.jus.br": _regra(r"/", r"/api/jurisprudencia/pesquisar", metodos=_AMBOS, pausa_s=2.0, tls_comum=True),        # fora disso, a Cloudflare estranha
+    "www.tjpe.jus.br": _regra(r"/consultajurisprudenciaweb/xhtml/consulta/(?:consulta|escolhaResultado)\.xhtml", metodos=_AMBOS),
+    "juris-back.tjro.jus.br": _regra(r"/search/varios_parametros/", metodos=_POST, pausa_s=5.0, agente=NAVEGADOR),        # recusa o nome de programa
+    "www.tjrs.jus.br": _regra(r"/buscas/jurisprudencia/ajax\.php", metodos=_POST),
     "jurisprudencia.tjrn.jus.br": _regra(r"/api/pesquisar", metodos=_POST), "jurisprudencia.tjrr.jus.br": _regra(r"/(?:index\.xhtml)?", metodos=_AMBOS),
     "busca.tjsc.jus.br": _regra(r"/jurisprudencia/buscaajax\.do"), "jurisprudencia.tjto.jus.br": _regra(r"/consulta\.php", pausa_s=5.0),
 }
@@ -218,7 +231,83 @@ def falcao(rede: Rede, numero: str) -> list[dict]:
     return distintos(itens)
 
 
+def tst(rede: Rede, numero: str) -> list[dict]:
+    """Os acórdãos e as decisões de um só ministro do TST, na pesquisa do próprio tribunal, que não tem a cota do Falcão."""
+    fonte, m = "a pesquisa do TST", NUMERO.fullmatch(numero)
+    vazios = dict.fromkeys(("ou", "e", "termoExato", "naoContem", "ementa", "dispositivo", "publicacaoInicial", "publicacaoFinal", "julgamentoInicial", "julgamentoFinal", "ordenacao"))
+    listas = {k: [] for k in ("orgaosJudicantes", "ministros", "convocados", "classesProcessuais", "codigosClassesPrecedentes", "indicadores", "assuntos")}
+    d = ler_objeto(rede.pedir("POST", _TST_API, aceita="application/json", maximo=_GRANDE, json=vazios | listas | {
+        "tipos": ["ACORDAO", "DESPACHO"], "orgao": "TST", "numeracaoUnica": dict(zip(("numero", "digito", "ano", "orgao", "tribunal", "vara"), m.groups()))}).dados, fonte)
+    registros, total = d.get("registros"), d.get("totalRegistros")
+    if not isinstance(registros, list) or type(total) is not int:
+        raise formato(fonte)
+    itens = []
+    for r in registros:
+        x = r.get("registro") if isinstance(r, dict) else None
+        if not isinstance(x, dict) or x.get("numero") != so_algarismos(numero):
+            continue
+        acordao = _de_dentro(x, "tipo", "codigoTipoJurisprudencia") == "ACORDAO"
+        i = montar_item(numero, "TST", classe=limpo(x.get("numFormatado"), 200).partition(" - ")[0], orgao=_de_dentro(x, "orgaoJudicante", "descricao"),
+                        relator=sem_titulo(limpo(x.get("nomRelatorSemTratamento"), 150)), julgado_em=data(str(x.get("dtaJulgamento") or "")[:10]),
+                        publicado_em=data(str(x.get("dtaPublicacao") or "")[:10]), ementa=limpo(texto_do_html(x.get("ementa"))) if acordao else "", link=_TST)
+        itens.append(em_segredo(i) if fala_de_segredo(f"{x.get('indicadores')} {i['ementa'][:300]}") else i)
+    _exigir(bool(itens), total == 0 and not registros, fonte)
+    return distintos(itens)
+
+
+# ------------------------------------------------------------------ Justiça Militar da União
+def stm(rede: Rede, numero: str) -> list[dict]:
+    fonte, n = "a pesquisa do STM", so_algarismos(numero)
+    procura = f"(numero_processo:*{n}*) OR (numero_processo:{n.lstrip('0')})"
+    r = rede.pedir("GET", f"{_STM}consulta.php?search_filter=busca_avancada&search_filter_option=jurisprudencia&q={quote(procura, safe='')}", aceita="text/html",
+                   maximo=_GRANDE, aceitar=(200, 302))
+    if r.status == 302:
+        if re.match(r"index\.php\?(?:.*&)?search_filter=numero(?:&|$)", r.cabecalhos.get("location", "")):        # sem resultado, o site volta para a página de busca
+            return []
+        raise formato(fonte)
+    pagina = ler_pagina(r.dados, fonte)
+    itens, achados = [], [p for p in da_classe(pagina, "panel-default") if da_classe(p, "label-processo") and not da_classe(p, "panel-default")]
+    for x in achados:
+        if not any(numero in " ".join(e.text_content().split()) for e in da_classe(x, "label-processo")):
+            continue
+        dados = {sem_acento(" ".join(t.text_content().split())).rstrip(": "): " ".join(t.getnext().text_content().split()) for t in x.xpath(".//dt[following-sibling::*[1][self::dd]]")}
+        titulo = " ".join(" ".join(t.text_content() for t in da_classe(x, "title")[:1]).split())
+        ementa = " ".join(" ".join(b.text_content() for b in x.xpath(".//blockquote")[:1]).split())
+        i = montar_item(numero, "STM", classe=limpo(re.split(r" N\.?[º°o]", titulo)[0], 200), relator=limpo(dados.get("relator(a)"), 150), julgado_em=data(dados.get("data de julgamento")),
+                        publicado_em=data(dados.get("data de publicacao")), ementa=limpo(re.sub(r"^EMENTA ?[:.]? ?", "", ementa, flags=re.I)), link=_STM)
+        itens.append(em_segredo(i) if fala_de_segredo(f"{titulo} {ementa[:300]}") else i)
+    _exigir(bool(itens), not achados and "nenhum documento encontrado" in " ".join(sem_acento(pagina.text_content()).split()), fonte)
+    return itens[:MAX_ITENS]
+
+
 # ------------------------------------------------------------------ Justiça Federal com programa próprio
+def cjf(rede: Rede, numero: str) -> list[dict]:
+    """A pesquisa unificada do Conselho da Justiça Federal, que tem o TRF1, as turmas recursais dele e a TNU. O CJF publica o mesmo acervo como dados abertos,
+    para reutilização, mas em arquivos de mais de 1 GB por semana."""
+    fonte = "a pesquisa unificada do CJF"
+    vazios = dict.fromkeys(("query", "decision_date_start", "decision_date_end", "ementa", "decisao", "inteiro_teor"))
+    d = ler_objeto(rede.pedir("POST", f"{_CJF}api/jurisprudencia/pesquisar", aceita="application/json", json=vazios | {
+        "process_number": numero, "filters": {}, "sort": [], "page_size": MAX_ITENS, "current_page": 1, "date_type": "DATA_DECISAO", "rapporteurs": [], "revisors": [],
+        "relator_convocado": "", "relator_acordaos": [], "ref_legislativa": ""}).dados, fonte)
+    r = d.get("results")
+    achados, total = (r.get("hits"), r["total"].get("value")) if isinstance(r, dict) and isinstance(r.get("total"), dict) else (None, None)
+    if not isinstance(achados, list) or type(total) is not int:
+        raise formato(fonte)
+    itens = []
+    for a in achados:
+        x = a.get("_source") if isinstance(a, dict) else None
+        if not isinstance(x, dict) or so_algarismos(str(x.get("PROCESSO"))) != so_algarismos(numero):
+            continue
+        orgao, base = limpo(x.get("ORGAO_JULGADOR"), 200), limpo(x.get("TRIBUNAL"), 20).upper()
+        i = montar_item(numero, "TRF1" if base == "JEF1" else base, classe=limpo(x.get("CLASSE"), 200).partition(" - ")[2] or limpo(x.get("CLASSE"), 200), orgao=orgao,
+                        relator=sem_titulo(limpo(x.get("RELATOR_ACORDAO") or x.get("RELATOR"), 150)), julgado_em=passada(dia_em_brasilia(x.get("DATA_DECISAO"))),
+                        publicado_em=passada(dia_em_brasilia(x.get("DATA_PUBLICACAO_PESQ"))), grau=grau(orgao) if base != "TNU" else "", link=_CJF,
+                        ementa=limpo(texto_do_html(x.get("EMENTA"))) if limpo(x.get("TIPO_DOCUMENTO"), 60).upper().startswith("AC") else "")
+        itens.append(em_segredo(i) if fala_de_segredo(i["ementa"][:300]) else i)
+    _exigir(bool(itens), total == 0 and not achados, fonte)
+    return distintos(itens)
+
+
 _CAMPOS_TRF3 = ("txtPesquisaLivre", "data_inicial", "data_final", "numclasse", "ementa", "indexacao", "tema", "legislacao", "hdnMagistrado", "hdnClasse", "hdnOrgao",
                 "hdnOrgaoJef", "hdnLegislacao")
 
@@ -399,6 +488,73 @@ def tjpa(rede: Rede, numero: str) -> list[dict]:
     return itens[:MAX_ITENS]
 
 
+def tjpb(rede: Rede, numero: str) -> list[dict]:
+    """A pesquisa só dá o começo do documento, com o nome das partes, e uma data que o site não diz de que é. Daí só sai a classe."""
+    fonte, sessao = "a pesquisa do TJPB", rede.sessao()
+    chave = ler_pagina(sessao.pedir("GET", _TJPB, aceita="text/html").dados, fonte).xpath("string(//meta[@name='_token']/@content)")
+    if not chave:
+        raise formato(fonte)
+    campos = ("ementa", "inteiro_teor", "id_classe_judicial", "id_orgao_julgador", "id_relator", "dt_inicio", "dt_fim")
+    d = ler_objeto(sessao.pedir("POST", f"{_TJPB}api/jurisprudencia/pesquisar", aceita="application/json", json={
+        "_token": chave, "page": 1, "jurisprudencia": dict.fromkeys(campos, "") | {"nr_processo": numero, "nr_rocesso": numero, "id_origem": "8,2", "decisoes": False}}).dados, fonte)
+    achados, total = d.get("hits"), d.get("total")
+    if not isinstance(achados, list) or type(total) is not int:
+        raise formato(fonte)
+    itens = []
+    for x in achados:
+        if isinstance(x, dict) and x.get("numero_processo") == numero:
+            classe = re.search(r"\bCLASSE: ?([^():\n]{3,120}?) ?\(\d", str(x.get("ementa") or ""))
+            itens.append(montar_item(numero, "TJPB", classe=limpo(classe[1], 120) if classe else "", link=_TJPB))
+    _exigir(bool(itens), total == 0, fonte)
+    return itens
+
+
+def tjpe(rede: Rede, numero: str) -> list[dict]:
+    """Três passos: a página, a busca, que só conta os acórdãos e as decisões de um só relator, e a lista de um dos dois. Os nomes dos campos são lidos da página."""
+    fonte, sessao, nome = "a pesquisa do TJPE", rede.sessao(), "formPesquisaJurisprudencia"
+    formulario = next(iter(ler_pagina(sessao.pedir("GET", f"{_TJPE}consulta.xhtml", aceita="text/html").dados, fonte).xpath(f"//form[@id='{nome}']")), None)
+    if formulario is None:
+        raise formato(fonte)
+    campos = {e.get("name"): e.get("value") or ("on" if e.get("type") == "checkbox" else "") for e in formulario.xpath(".//input[@name]") if e.get("type") not in ("button", "submit")
+              and not (e.get("type") in ("radio", "checkbox") and e.get("checked") is None)} | {s.get("name"): "" for s in formulario.xpath(".//select[@name]")}
+    caixa = next((e.get("name") for e in formulario.xpath(".//input[@type='text'][@name]") if re.fullmatch(rf"{nome}:j_id\d+", e.get("name"))), "")
+    botao = next((m[1] for a in formulario.xpath(".//a[@onclick]") if a.text_content().strip() == "Pesquisar" and (m := _ACIONADO.search(a.get("onclick")))), "")
+    if not caixa or not botao:
+        raise formato(fonte)
+    escolha = ler_pagina(sessao.pedir("POST", f"{_TJPE}consulta.xhtml", aceita="text/html", formulario=campos | {caixa: numero, botao: botao}).dados, fonte)
+    contas = {sem_acento(" ".join(r[0].text_content().split())): r[1] for r in escolha.xpath("//form[@id='resultadoForm']//tr[count(td) = 2]")}
+    if set(contas) != {"acordaos", "decisoes monocraticas"}:
+        raise formato(fonte)
+    for tipo, celula in contas.items():
+        texto = " ".join(celula.text_content().split())
+        if texto.lower().startswith("nenhum documento"):
+            continue
+        ligacao = next((m[1] for a in celula.xpath(".//a[@onclick]") if (m := _ACIONADO.search(a.get("onclick")))), "")
+        if not ligacao or not re.match(r"\d+ documentos? encontrados?", texto, re.A):
+            raise formato(fonte)
+        estado = escolha.xpath("string(//form[@id='resultadoForm']//input[@name='javax.faces.ViewState']/@value)")
+        lista = ler_pagina(sessao.pedir("POST", f"{_TJPE}escolhaResultado.xhtml", aceita="text/html", maximo=_GRANDE, formulario={
+            "resultadoForm": "resultadoForm", ligacao: ligacao, "javax.faces.ViewState": estado}).dados, fonte)
+        itens = [i for t in da_classe(lista, "tableDocumento") if (i := _do_tjpe(t, numero, tipo == "acordaos"))]
+        _exigir(bool(itens), False, fonte)
+        return itens[:MAX_ITENS]
+    return []
+
+
+_ACIONADO = re.compile(r"jsfcljs\(.{0,120}?\{'([\w:]{1,120})'")
+
+
+def _do_tjpe(tabela: Any, numero: str, acordao: bool) -> dict | None:
+    linhas = [" ".join(r.text_content().split()) for r in tabela.xpath(".//tr")]
+    dados = {sem_acento(a): b for a, b in zip(linhas[::2], linhas[1::2])}
+    if numero not in dados.get("processo", ""):
+        return None
+    orgao, ementa = limpo(dados.get("orgao julgador"), 200), dados.get("ementa", "")
+    i = montar_item(numero, "TJPE", classe=limpo(dados.get("classe cnj"), 200), orgao=orgao, relator=limpo(dados.get("relator(a)"), 150), julgado_em=data(dados.get("data de julgamento")),
+                    publicado_em=data(dados.get("data da publicacao/fonte", "")[:10]), ementa=limpo(ementa) if acordao else "", grau=grau(orgao), link=f"{_TJPE}consulta.xhtml")
+    return em_segredo(i) if fala_de_segredo(f"{dados['processo']} {ementa[:300]}") else i
+
+
 def tjrn(rede: Rede, numero: str) -> list[dict]:
     fonte = "a pesquisa do TJRN"
     d = ler_objeto(rede.pedir("POST", f"{_TJRN}api/pesquisar", aceita="application/json", maximo=_GRANDE, json={"page": 1, "usuario": {"matricula": "", "token": ""},
@@ -418,6 +574,55 @@ def tjrn(rede: Rede, numero: str) -> list[dict]:
                         relator=limpo(x.get("magistrado"), 150) if segundo else "", ementa=limpo(texto_do_html(x.get("ementa"))) if acordao else "")
         itens.append(em_segredo(i) if x.get("sigiloso") else i)
     _exigir(bool(itens), r["total"] == 0, fonte)
+    return itens[:MAX_ITENS]
+
+
+def tjro(rede: Rede, numero: str) -> list[dict]:
+    """Só as ementas. O site recusa o programa que diz que é programa e, depois de muitos pedidos seguidos, qualquer um: daí o nome de navegador e a pausa longa."""
+    fonte = "a pesquisa do TJRO"
+    d = ler_objeto(rede.pedir("POST", _TJRO_API, aceita="application/json", json={"from": 0, "size": MAX_ITENS, "sort": [{"_score": "desc"}], "fields": {
+        "nr_processo": so_algarismos(numero), "query": "", "tipo.raw": ["EMENTA"], "ds_nome.raw": [], "ds_orgao_julgador.raw": [], "ds_orgao_julgador_colegiado.raw": [],
+        "ds_classe_judicial.raw": []}}).dados, fonte)
+    r = d.get("hits")
+    if not isinstance(r, dict) or not isinstance(r.get("hits"), list) or not isinstance(r.get("total"), dict) or type(r["total"].get("value")) is not int:
+        raise formato(fonte)
+    itens = []
+    for h in r["hits"]:
+        x = h.get("_source") if isinstance(h, dict) else None
+        if not isinstance(x, dict) or so_algarismos(str(x.get("nr_processo"))) != so_algarismos(numero):
+            continue
+        orgao, ementa = limpo(x.get("ds_orgao_julgador_colegiado") or x.get("ds_orgao_julgador"), 200), texto_do_html(x.get("ds_modelo_documento"))
+        i = montar_item(numero, "TJRO", classe=limpo(x.get("ds_classe_judicial"), 200), orgao=orgao, relator=sem_titulo(limpo(x.get("nome_relator_acordao") or x.get("ds_nome"), 150)),
+                        julgado_em=data(x.get("dtjulgamento")), publicado_em=data(str(x.get("dtpublicacao") or "")[:10]), grau=grau(orgao), link=_TJRO,
+                        ementa=limpo(re.sub(r"^ementa ?[:.]? ?", "", ementa, flags=re.I)))
+        itens.append(em_segredo(i) if x.get("nivel_sigilo_processo") or fala_de_segredo(ementa[:300]) else i)
+    _exigir(bool(itens), r["total"]["value"] == 0, fonte)
+    return distintos(itens)
+
+
+def tjrs(rede: Rede, numero: str) -> list[dict]:
+    fonte = "a pesquisa do TJRS"
+    filtros = dict.fromkeys(("q_palavra_chave", "filtroComAExpressao", "filtroComQualquerPalavra", "filtroSemAsPalavras", "filtroClasseCnj", "assuntoCnj", "data_julgamento_de",
+                             "data_julgamento_ate", "data_publicacao_de", "data_publicacao_ate"), "")
+    filtros |= dict.fromkeys(("filtroTribunal", "filtroRelator", "filtroOrgaoJulgador", "filtroTipoProcesso"), "-1")
+    d = ler_objeto(rede.pedir("POST", f"{_TJRS}ajax.php", aceita="application/json", maximo=_GRANDE, formulario={
+        "action": "consultas_solr_ajax", "metodo": "buscar_resultados", "parametros": urlencode(filtros | {
+            "aba": "jurisprudencia", "realizando_pesquisa": "1", "pagina_atual": "1", "conteudo_busca": "ementa_completa", "filtroNumeroProcesso": so_algarismos(numero),
+            "facet": "on", "facet.sort": "index", "facet.limit": "index", "wt": "json", "ordem": "desc", "start": "0"})}).dados, fonte)
+    r = d.get("response")
+    if not isinstance(r, dict) or not isinstance(r.get("docs"), list) or type(r.get("numFound")) is not int:
+        raise formato(fonte)
+    itens = []
+    for x in r["docs"]:
+        if not isinstance(x, dict) or x.get("numero_processo") != so_algarismos(numero):
+            continue
+        orgao, ementa = limpo(x.get("orgao_julgador"), 200), x.get("ementa_completa")
+        ementa = " ".join(str(ementa[0] if isinstance(ementa, list) and ementa else ementa or "").split())
+        i = montar_item(numero, "TJRS", classe=limpo(x.get("tipo_processo") or x.get("nome_classe_cnj"), 200), orgao=orgao, relator=limpo(x.get("nome_relator"), 150),
+                        julgado_em=passada(dia_em_brasilia(x.get("data_julgamento"))), publicado_em=passada(dia_em_brasilia(x.get("data_publicacao"))), grau=grau(orgao),
+                        link=f"{_TJRS}?aba=jurisprudencia", ementa=limpo(ementa) if sem_acento(str(x.get("tipo_documento"))).startswith("acord") else "")
+        itens.append(em_segredo(i) if x.get("ind_segredo_justica") != "N" or fala_de_segredo(ementa[:300]) else i)
+    _exigir(bool(itens), r["numFound"] == 0, fonte)
     return itens[:MAX_ITENS]
 
 
@@ -519,18 +724,21 @@ def _do_tribunal(sigla: str, link: str, *buscas: Busca, nome: str = "") -> Etapa
     return nome or f"pesquisa de jurisprudência do {sigla}", link, buscas
 
 
-_DO_TRABALHO = ("Falcão, a pesquisa de jurisprudência da Justiça do Trabalho", f"{_FALCAO}/pesquisa", (falcao,))
+_DO_TRABALHO = ("pesquisas do TST e do Falcão, da Justiça do Trabalho", f"{_FALCAO}/pesquisa", (tst, falcao))
+_MILITAR = ("pesquisa de jurisprudência do STM", _STM, (stm,))
 PROPRIAS: dict[str, Etapa] = {
-    "4.01": ("pesquisa de jurisprudência da TNU", f"{_EPROC['TNU']}{_ACAO}pesquisar", (_TNU,)),
+    "4.01": ("pesquisas de jurisprudência do CJF, que tem o TRF1, e da TNU", _CJF, (cjf, _TNU)),
     **{f"4.0{n}": (f"pesquisas de jurisprudência do TRF{n} e da TNU", link, (busca, _TNU)) for n, link, busca in (
         (2, f"{_EPROC['TRF2']}{_ACAO}pesquisar", eproc("TRF2")), (3, _TRF3, trf3), (4, f"{_EPROC['TRF4']}{_ACAO}pesquisar", eproc("TRF4")),
         (5, f"{_TRF5}pesquisa", trf5), (6, f"{_EPROC['TRF6']}{_ACAO}pesquisar", eproc("TRF6")))},
-    **{f"5.{n:02d}": _DO_TRABALHO for n in range(25)},
+    **{f"5.{n:02d}": _DO_TRABALHO for n in range(25)}, **{f"7.{n:02d}": _MILITAR for n in range(13)},
     "8.01": _do_tribunal("TJAC", f"{_SAJ['TJAC']}cjsg/consultaCompleta.do", cjsg("TJAC")), "8.04": _do_tribunal("TJAM", f"{_SAJ['TJAM']}cjsg/consultaCompleta.do", cjsg("TJAM")),
     "8.05": _do_tribunal("TJBA", _TJBA, tjba), "8.07": _do_tribunal("TJDFT", _TJDFT, tjdft), "8.08": _do_tribunal("TJES", _TJES, tjes),
     "8.12": _do_tribunal("TJMS", f"{_SAJ['TJMS']}cjsg/consultaCompleta.do", cjsg("TJMS"), cjpg("TJMS"), nome="pesquisas do TJMS (acórdãos e sentenças)"),
-    "8.14": _do_tribunal("TJPA", _TJPA, tjpa), "8.16": _do_tribunal("TJPR", _TJPR, tjpr),
+    "8.14": _do_tribunal("TJPA", _TJPA, tjpa), "8.15": _do_tribunal("TJPB", _TJPB, tjpb), "8.16": _do_tribunal("TJPR", _TJPR, tjpr),
+    "8.17": _do_tribunal("TJPE", f"{_TJPE}consulta.xhtml", tjpe),
     "8.19": _do_tribunal("TJRJ", f"{_EPROC['TJRJ']}{_ACAO}pesquisar", eproc("TJRJ"), nome="pesquisa do eproc do TJRJ"), "8.20": _do_tribunal("TJRN", _TJRN, tjrn),
+    "8.21": _do_tribunal("TJRS", f"{_TJRS}?aba=jurisprudencia", tjrs), "8.22": _do_tribunal("TJRO", _TJRO, tjro),
     "8.23": _do_tribunal("TJRR", _TJRR, tjrr), "8.24": _do_tribunal("TJSC", _TJSC, eproc("TJSC"), tjsc, nome="pesquisas do TJSC (eproc e a antiga)"),
     "8.26": _do_tribunal("TJSP", f"{_SAJ['TJSP']}cjpg/", eproc("TJSP"), cjpg("TJSP"), nome="pesquisas do TJSP (sentenças e eproc)"), "8.27": _do_tribunal("TJTO", _TJTO, tjto),
 }
