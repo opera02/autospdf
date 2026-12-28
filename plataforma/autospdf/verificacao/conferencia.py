@@ -33,7 +33,7 @@ MAX_OFICIAL = 3000
 MAX_CANDIDATO = 700         # do texto de cada tribunal que pode ser o da citação
 _ORDEM = {"norma": 0, "ato": 0, "sumula": 0, "orientacao": 0, "enunciado": 0, "tema": 1, "precedente": 2, "processo": 3}
 _FONTES = {"lei": "Senado Federal, dados abertos", "artigo": "Normas.leg.br, Congresso Nacional", "tema_stj": "STJ, temas repetitivos",
-    "acordao_stj": "STJ, espelhos de acórdãos", "acordao_stf": stf.NOME, "ato": "Atos do CNJ e do Banco Central, e leis dos estados", "precedente": pangea.NOME,
+    "acordao_stj": "STJ, espelhos de acórdãos", "acordao_stf": stf.NOME, "ato": "Atos de órgãos federais e leis dos estados", "precedente": pangea.NOME,
            "processo": "Tribunais e CNJ, por número de processo"}
 _CAMPOS = ("nome", "tribunal", "classe", "orgao", "relator", "julgado_em", "afetado_em", "publicado_em", "data", "situacao", "nota", "processo", "questao",
     "tese", "ementa", "texto", "revogada_por", "grau")
@@ -55,7 +55,8 @@ _NEGAM = {"nao", "nem", "sem", "nunca", "jamais"}
 _DATAS = {"julgado_em": "o julgamento", "publicado_em": "a publicação"}
 _FEDERAIS = {"LEI": "As leis federais", "LCP": "As leis complementares federais", "EMC": "As emendas à Constituição Federal"}
 _LINKS_ATOS = {"CNJ": "https://atos.cnj.jus.br/", "CJF": "https://www.cjf.jus.br/", "BCB": "https://www.bcb.gov.br/estabilidadefinanceira/buscanormas",
-               "CMN": "https://www.bcb.gov.br/estabilidadefinanceira/buscanormas", "RFB": "https://normas.receita.fazenda.gov.br/"}
+               "CMN": "https://www.bcb.gov.br/estabilidadefinanceira/buscanormas", "RFB": "https://normas.receita.fazenda.gov.br/",
+               "ANS": "https://componentes-portal.ans.gov.br/link/legislacoes"}
 _UF_DO_ESTADO = {nome: uf for uf, nome in tabelas.ESTADOS.items()}
 
 
@@ -434,7 +435,7 @@ class _Conferencia:
 
     def ato(self, c: Citacao) -> None:
         d, orgao = c.dados, c.dados["orgao"]
-        c.link = _LINKS_ATOS.get(orgao, "") or tabelas.pagina_do_tribunal(orgao)
+        c.link = _LINKS_ATOS.get(orgao, "") or tabelas.pagina_do_tribunal(orgao) or ("https://www.in.gov.br/consulta/" if orgao in atos.NO_DIARIO else "")
         if _ano_futuro(c, d["ano"]):
             return
         especie, quem = _quem_editou(d["especie"], orgao)
@@ -767,14 +768,24 @@ class _Conferencia:
             return c.observar("processo_nao_procurado", "O dígito verificador está certo. O processo não foi procurado no tribunal.", "nao_conferida")
         r = self.pedir("processo", {"numero": numero})
         if r["situacao"] == "encontrado":
-            if julgados := [x for x in r["itens"] if _texto(x, "relator") or _texto(x, "ementa")]:
+            julgados = [x for x in r["itens"] if _texto(x, "relator") or _texto(x, "ementa")]
+            if julgados and r.get("diario") is not True:
                 return self._julgado(c, r, julgados)
-            # Sem relator nem ementa, a fonte só mostrou um andamento: as datas são dele, não do julgamento citado.
-            self.da_fonte(c, r, r["itens"][0])
+            # Sem relator nem ementa, a fonte só mostrou um andamento: as datas são dele, não do julgamento citado. O diário mostra a ementa do acórdão que
+            # publicou, que pode não ser o citado: só o texto é comparado.
+            self.da_fonte(c, r, self._mais_parecido(c, julgados) or r["itens"][0])
+            self.texto(c, [_texto(x, "ementa") for x in julgados], "da ementa") if julgados else None
             if d["relator"] or d["orgao"] or d["julgado_em"] or d["publicado_em"]:
                 c.observar("so_o_processo", "O processo foi achado. A fonte não mostra o julgamento, e por isso relator, órgão e datas não foram comparados.", "confere")
             return None
         self._sem_julgado(c, r)
+
+    @staticmethod
+    def _mais_parecido(c: Citacao, itens: list[dict]) -> dict | None:
+        """O julgado cuja ementa mais se parece com o texto citado, ou o primeiro, quando o documento não transcreve nada."""
+        def nota(x: dict) -> tuple[bool, float]:
+            return max(((r == "igual", n) for r, n in (comparar(t, _texto(x, "ementa")) for t in _citados(c))), default=(False, 0.0))
+        return max(itens, key=nota, default=None)
 
     def _sem_julgado(self, c: Citacao, r: dict, achado: str = "achado") -> None:
         if r["situacao"] in ("nao_encontrado", "insuficiente"):

@@ -49,7 +49,7 @@ class RedeFalsa:
         return self
 
     def pedir(self, metodo, url, *, formulario=None, json=None, aceita="*/*", maximo=5 * 1024 * 1024, faixa=None, codificacao="utf-8",
-              aceitar=(200,), autorizacao=""):
+              aceitar=(200,), autorizacao="", chave=""):
         self.lista._conferir(metodo, url)
         self.pedidos.append({"metodo": metodo, "url": url, "formulario": formulario, "json": json, "faixa": faixa, "autorizacao": autorizacao})
         r = next((v for k, v in self.respostas.items() if k in f"{metodo} {url}"), None)
@@ -903,7 +903,7 @@ def test_a_demonstracao_local_responde_por_todas_as_fontes(guarda, internet):
     rede = internet.rede(stj.ENDERECOS | tribunais.ENDERECOS, dormir=lambda s: None)
     for numero in PROCESSOS.values():
         assert consultar("processo", rede, guarda, numero=numero)["situacao"] == "encontrado", numero
-    for fim in ("8.07.0001", "8.16.0001", "8.26.0100", "8.13.0001", "8.15.0001", "8.17.0001", "8.19.0001", "8.21.0001", "8.22.0001", "5.02.0001", "4.01.3400", "4.03.6100", "7.00.0000"):
+    for fim in ("8.07.0001", "8.16.0001", "8.26.0100", "8.03.0001", "8.13.0001", "8.15.0001", "9.26.0001", "8.17.0001", "8.19.0001", "8.21.0001", "8.22.0001", "5.02.0001", "4.01.3400", "4.03.6100", "7.00.0000"):
         numero = f"9999999-00.2023.{fim}"
         numero = numero.replace("-00.", f"-{tabelas.digito_cnj(numero)}.")
         assert consultar("processo", rede, guarda, numero=numero)["situacao"] == "nao_encontrado", numero

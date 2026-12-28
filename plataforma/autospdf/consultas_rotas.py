@@ -26,7 +26,7 @@ def _de_ninguem(jtr: str) -> str:
 # O que se pergunta para testar cada fonte, sempre público: leis, temas e julgados conhecidos e, em cada tribunal com pesquisa própria, um número que
 # não é de ninguém. O nome diz qual falhou, quando a fonte tem mais de um. O número do TJMG vai ao DJEN, porque o tribunal não tem pesquisa que se use.
 _PESQUISAS = {"Justiça do Trabalho": "5.02", "STM": "7.00", "TRF1 e TNU": "4.01", "TRF2 e TNU": "4.02", "TRF3": "4.03", "TRF4": "4.04", "TRF5": "4.05", "TRF6": "4.06",
-              "TJAC": "8.01", "TJAM": "8.04", "TJBA": "8.05", "TJDFT": "8.07", "TJES": "8.08", "TJMS": "8.12", "TJPA": "8.14", "TJPB": "8.15",
+              "TJAC": "8.01", "TJAM": "8.04", "TJAP": "8.03", "TJBA": "8.05", "TJDFT": "8.07", "TJES": "8.08", "TJMS": "8.12", "TJMSP": "9.26", "TJPA": "8.14", "TJPB": "8.15",
               "TJPE": "8.17", "TJPR": "8.16", "TJRJ": "8.19", "TJRN": "8.20", "TJRO": "8.22", "TJRR": "8.23", "TJRS": "8.21", "TJSC": "8.24", "TJSP": "8.26", "TJTO": "8.27"}
 TESTES = {
     "lei": {"": {"tipo": "LEI", "numero": 8078, "ano": 1990}},
@@ -35,7 +35,8 @@ TESTES = {
     "precedente": {"": {"tribunal": "STF", "especie": "RG", "numero": 1}},
     "acordao_stf": {"": {"classe": "RE", "numero": 574706}},
     "ato": {"CNJ": {"especie": "resolucao", "orgao": "CNJ", "numero": 65, "ano": 2008}, "Banco Central": {"especie": "circular", "orgao": "BCB", "numero": 3978, "ano": 2020},
-            "LexML": {"especie": "lei", "orgao": "SP", "numero": 13296, "ano": 2008}},
+            "ANS": {"especie": "resolucao normativa", "orgao": "ANS", "numero": 465, "ano": 2021},
+            "Diário Oficial": {"especie": "portaria", "orgao": "MTE", "numero": 3665, "ano": 2023}, "LexML": {"especie": "lei", "orgao": "SP", "numero": 13296, "ano": 2008}},
     "processo": {"DJEN": {"numero": _de_ninguem("8.13")}} | {nome: {"numero": _de_ninguem(jtr), "so_tribunal": True} for nome, jtr in _PESQUISAS.items()},
 }
 

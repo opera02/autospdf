@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import unicodedata
 from typing import Any
 
 from lxml import etree
@@ -118,6 +119,21 @@ def so_a_ementa(texto: str) -> str:
     return limpo(resto[:fim.start()] if fim else resto).strip()
 
 
+def _sem_enfeite(texto: str) -> str:
+    """Minúsculas e sem acento, letra por letra: o que está na posição 10 continua na posição 10."""
+    return "".join(unicodedata.normalize("NFD", c)[0].lower()[0] for c in texto)
+
+
+def sem_nomes(texto: str, nomes: list) -> str:
+    """O texto com o nome de cada pessoa ou empresa da lista trocado por […]."""
+    baixo = _sem_enfeite(texto)
+    for nome in sorted({" ".join(_sem_enfeite(n).split()) for n in nomes if isinstance(n, str)}, key=len, reverse=True):
+        if " " in nome:
+            for m in reversed(list(re.finditer(rf"(?<!\w){re.escape(nome)}(?!\w)", baixo))):
+                texto, baixo = f"{texto[:m.start()]}[…]{texto[m.end():]}", f"{baixo[:m.start()]}[…]{baixo[m.end():]}"
+    return texto
+
+
 def da_classe(no: Any, classe: str) -> list:
     return no.xpath(".//*[contains(concat(' ', normalize-space(@class), ' '), $c)]", c=f" {classe} ")
 
@@ -136,6 +152,14 @@ def dia_em_brasilia(texto: Any) -> str:
     try:
         return dt.datetime.fromisoformat(texto).astimezone(_BRASILIA).date().isoformat()
     except (TypeError, ValueError, OverflowError):
+        return ""
+
+
+def dia_de_ms(instante: Any) -> str:
+    """O dia de Brasília de um instante em milissegundos."""
+    try:
+        return dt.datetime.fromtimestamp(instante / 1000, _BRASILIA).date().isoformat() if type(instante) is int else ""
+    except (OSError, OverflowError, ValueError):
         return ""
 
 

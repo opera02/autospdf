@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 import ssl
+import sys
 from pathlib import Path
 
 import pytest
@@ -46,7 +47,7 @@ class RedeFalsa:
     def sessao(self):
         return self
 
-    def pedir(self, metodo, url, *, formulario=None, json=None, aceita="*/*", maximo=5 * 1024 * 1024, faixa=None, codificacao="utf-8", aceitar=(200,), autorizacao=""):
+    def pedir(self, metodo, url, *, formulario=None, json=None, aceita="*/*", maximo=5 * 1024 * 1024, faixa=None, codificacao="utf-8", aceitar=(200,), autorizacao="", chave=""):
         self.lista._conferir(metodo, url)
         self.pedidos.append({"metodo": metodo, "url": url, "formulario": formulario, "json": json})
         r = next((v for k, v in self.respostas.items() if k in f"{metodo} {url}"), None)
@@ -200,6 +201,17 @@ def do_tjrs(n: str, **mais) -> dict:
 NADA_NO_TST, NADA_NO_FALCAO = {"totalRegistros": 0, "registros": []}, {"documentos": [], "quantidadeTotal": 0}
 NADA_NO_CJF = {"results": {"total": {"value": 0}, "hits": []}}
 STM_SEM_NADA = Resposta(302, "text/html", b"", {"location": "index.php?search_filter_option=jurisprudencia&search_filter=numero"})
+def do_tjap(n: str, **mais) -> dict:
+    x = {"id": 1, "numero_cnj": n, "classe": "APELAÇÃO CÍVEL", "orgao_julgador": "CIDADE EXEMPLO", "secretaria": "Câmara Única", "relator": "BELTRANA INVENTADA", "ementa": f"Ementa : {EMENTA}",
+         "data_publicacao": "2025-12-19T00:00:00.000Z", "trecho_encontrado": CABECALHO} | mais
+    return {"total": 1, "pagina": 1, "resultados": [x]}
+
+
+def do_tjmsp(n: str, **mais) -> list:
+    return [{"numeroUnico": n, "relator": "BELTRANA INVENTADA", "orgaoJulgador": "9ª Câmara", "especie": "APELACAO CRIMINAL", "dataJulgamento": 1766026800000, "decisao": CABECALHO, "sigiloso": False,
+             "ementa": "I. Caso em exame", "agrupamento": f"Ementa: {EMENTA}", "acordaoPdf": "JVBERi0="} | mais]
+
+
 SEM_EPROC = '<input id="hdnTotalResultado" value=""><div id="headerResultados">0 documentos encontrados</div>'
 PAGINA = "<html><body>início</body></html>"
 # por tribunal: (J.TR, respostas com o processo, respostas de quem não tem nada, o que muda no item esperado)
@@ -218,6 +230,8 @@ CASOS = {
              {"orgao": "9ª Turma", "classe": "Recurso Ordinário Trabalhista", "publicado_em": ""}),
     "TJAC": ("8.01", {"tjac": pagina_do_esaj}, {"tjac": pagina_do_esaj("", 0)}, {"orgao": "9ª Câmara Cível"}),
     "TJAM": ("8.04", {"tjam": pagina_do_esaj}, {"tjam": pagina_do_esaj("", 0)}, {"orgao": "9ª Câmara Cível"}),
+    "TJAP": ("8.03", {"tjap": do_tjap}, {"tjap": {"total": 0, "pagina": 1, "resultados": []}}, {"orgao": "Câmara Única", "classe": "APELAÇÃO CÍVEL", "julgado_em": ""}),
+    "TJMSP": ("9.26", {"tjmsp": do_tjmsp}, {"tjmsp": []}, {"orgao": "9ª Câmara", "classe": "APELACAO CRIMINAL", "publicado_em": ""}),
     "TJBA": ("8.05", {"tjba": do_tjba}, {"tjba": do_tjba("", 0)}, {"orgao": "NONA TURMA RECURSAL", "classe": "Recurso Inominado", "julgado_em": "", "grau": ""}),
     "TJES": ("8.08", {"core=pje2g&": do_tjes, "tjes": do_tjes("", 0)}, {"tjes": do_tjes("", 0)}, {"orgao": "9ª Câmara Cível", "classe": "APELAÇÃO CÍVEL", "julgado_em": "", "publicado_em": ""}),
     "TJMS": ("8.12", {"tjms.jus.br/cjsg": pagina_do_esaj, "cjpg": "<p>nenhum resultado</p>"}, {"cjsg": pagina_do_esaj("", 0), "cjpg": "<p>nenhum resultado</p>"}, {"orgao": "9ª Câmara Cível"}),
@@ -243,7 +257,7 @@ def montar(respostas: dict, n: str) -> dict:
 
 
 def perguntar(guarda, n: str, respostas: dict) -> tuple[dict, RedeFalsa]:
-    rede, f = RedeFalsa(respostas | NADA_NO_DJEN), tribunais.FONTES["processo"]
+    rede, f = RedeFalsa(NADA_NO_DJEN | respostas), tribunais.FONTES["processo"]
     return f.consultar(rede, guarda, f.validar({"numero": n})), rede
 
 
@@ -260,7 +274,8 @@ def test_acha_o_processo_e_nao_leva_nome_de_parte_nem_de_advogado(guarda, tribun
                 "publicado_em": "2025-12-19", "ementa": EMENTA, "grau": "2º grau"} | muda
     assert r["situacao"] == "encontrado" and {k: i[k] if k != "relator" else i[k].upper() for k in esperado} == esperado and i["link"].startswith("https://")
     assert not re.search(f"{NOMES.pattern}|IA, que não é|00000000191", json.dumps(r, ensure_ascii=False), re.I)
-    assert not any("comunicaapi" in p["url"] for p in rede.pedidos), "achado no tribunal, o diário não é perguntado"
+    achou_acordao = bool(i["relator"] or i["ementa"])
+    assert any("comunicaapi" in p["url"] for p in rede.pedidos) is not achou_acordao, "achado o acórdão no tribunal, o diário não é perguntado"
 
 
 @pytest.mark.parametrize("tribunal", CASOS)
@@ -303,6 +318,65 @@ def test_os_testes_da_administracao_sao_pedidos_validos_e_cobrem_cada_pesquisa()
             fontes[fonte].validar(consulta)
     testadas = {c["numero"][16:20] for c in TESTES["processo"].values()}
     assert {b for c, (_, _, b) in pesquisas.PROPRIAS.items() if c in testadas} == {b for _, _, b in pesquisas.PROPRIAS.values()}
+
+
+# ------------------------------------------------------------------ o acórdão no diário, para o tribunal cuja pesquisa pede captcha
+def no_diario(n: str, *publicacoes: dict) -> dict:
+    x = {"siglaTribunal": "TJMG", "numero_processo": digitos(n), "nomeClasse": "Apelação Cível", "nomeOrgao": "9ª Câmara Cível", "tipoDocumento": "Acórdão", "data_disponibilizacao": "2025-12-19",
+         "destinatarios": [{"nome": "AUTORA FICTÍCIA DA SILVA"}], "destinatarioadvogados": [{"advogado": {"nome": "Advogado Fictício"}}],
+         "texto": f"{CABECALHO} EMENTA: {EMENTA} ACÓRDÃO Vistos e relatados, acordam os desembargadores"}
+    return {"comunicacao?": {"status": "success", "count": len(publicacoes) or 1, "items": [x | p for p in publicacoes or ({},)]}}
+
+
+def test_a_ementa_do_diario_vem_na_frente_e_a_resposta_diz_que_e_dele(guarda):
+    n = numero("8.13")
+    sentenca = {"tipoDocumento": "Sentença", "nomeOrgao": "1ª Vara Cível de Cidade Exemplo", "nomeClasse": "Procedimento Comum", "texto": f"Nesse sentido: EMENTA: {EMENTA} (TJXX) ACORDAM"}
+    r, _ = perguntar(guarda, n, no_diario(n, sentenca, {}, {"tipoDocumento": "Intimação", "texto": "Fica a parte intimada."}))
+    assert [(i["orgao"], i["ementa"]) for i in r["itens"]] == [("9ª Câmara Cível", EMENTA), ("1ª Vara Cível de Cidade Exemplo", "")] and r["diario"] is True and r["parcial"] is False
+    assert not NOMES.search(json.dumps(r, ensure_ascii=False)) and r["itens"][0]["relator"] == r["itens"][0]["julgado_em"] == ""
+
+
+@pytest.mark.parametrize("mais, ementa", [
+    ({"tipoDocumento": "Intimação"}, EMENTA), ({"tipoDocumento": "Intimação", "texto": f"EMENTA: {EMENTA}"}, ""), ({"tipoDocumento": "Despacho"}, ""), ({"nomeOrgao": "1ª Vara Cível"}, ""),
+    ({"tipoDocumento": None, "texto": None, "destinatarios": None, "destinatarioadvogados": "x"}, ""),
+    ({"texto": f"EMENTA: {EMENTA} . - Advs: Advogado Fictício (OAB: 0/XX)"}, EMENTA.rstrip(".")),
+    ({"texto": "EMENTA: RECURSO DE AUTORA FICTICIA DA SILVA PROVIDO. ACORDAM"}, "RECURSO DE […] PROVIDO."),
+    ({"destinatarios": [], "texto": "APELANTE : Autora Fictícia da Silva ADVOGADO(A) : Outro EMENTA: RECURSO DE AUTORA FICTÍCIA DA SILVA PROVIDO. ACORDAM"}, "RECURSO DE […] PROVIDO.")])
+def test_do_diario_so_sai_ementa_de_acordao_e_sem_o_nome_dos_envolvidos(guarda, mais, ementa):
+    n = numero("8.13")
+    r, _ = perguntar(guarda, n, no_diario(n, mais))
+    assert r["itens"][0]["ementa"] == ementa and r["diario"] is True
+
+
+def test_segredo_no_texto_do_diario_tira_a_ementa(guarda):
+    n = numero("8.13")
+    i, = perguntar(guarda, n, no_diario(n, {"texto": f"SEGREDO DE JUSTIÇA EMENTA: {EMENTA} ACORDAM"}))[0]["itens"]
+    assert i["ementa"] == i["orgao"] == ""
+
+
+def test_achada_so_a_sentenca_o_acordao_e_procurado_no_diario(guarda):
+    n = numero("8.19")
+    sentenca = {"tjrj": cartao_do_eproc(n, "TJRJ", "1ª Vara Cível", "Sentença", "MAGISTRADO")}
+    r, _ = perguntar(guarda, n, sentenca | no_diario(n, {"siglaTribunal": "TJRJ"}))
+    assert [(i["grau"], bool(i["ementa"])) for i in r["itens"]] == [("", True), ("1º grau", False)] and r["diario"] is True and "DJEN" in r["fonte"]["nome"]
+    r, _ = perguntar(guarda, n, sentenca)
+    assert len(r["itens"]) == 1 and r["diario"] is False and "TJRJ" in r["fonte"]["nome"] and "DJEN" in r["procurado"]
+    r, _ = perguntar(guarda, n, sentenca | {"comunicacao?": ErroConsulta("tempo_excedido", "demorou")})
+    assert r["situacao"] == "encontrado" and r["parcial"] is True
+
+
+def test_do_diario_so_se_compara_o_texto_citado():
+    """O acórdão publicado no diário pode não ser o citado: órgão e datas diferentes não provam erro."""
+    n = numero("8.13")
+    itens = [{"numero": n, "tribunal": "TJMG", "orgao": "9ª Câmara Cível", "relator": "", "ementa": e} for e in ("DIREITO CIVIL. OUTRO EXEMPLO DE EMENTA QUE NÃO FOI CITADA. RECURSO PROVIDO.", EMENTA)]
+
+    def vista(texto: str) -> tuple:
+        c, = reconhecer(Leitura("texto", [Trecho(texto)]))
+        conferir([c], lambda *_: {"situacao": "encontrado", "itens": itens, "diario": True, "procurado": "x", "fonte": {"nome": "DJEN", "link": ""}}, processos=True)
+        return c.situacao, [o["codigo"] for o in c.observacoes], c.oficial["ementa"]
+    assert vista(f"Processo nº {n}, 3ª Câmara Cível, julgado em 05/03/2020.")[:2] == ("confere", ["so_o_processo"])
+    assert vista(f"Processo nº {n}: “{EMENTA}”") == ("confere", [], EMENTA)
+    assert vista(f"Processo nº {n}: “DIREITO PENAL. FURTO DE GADO EM ÁREA RURAL. INSIGNIFICÂNCIA AFASTADA PELO VALOR DO BEM.”")[0] == "nao_conferida"
 
 
 def test_testar_um_tribunal_nao_gasta_o_limite_do_diario(guarda):
@@ -358,7 +432,7 @@ def test_no_tjto_a_outra_aba_e_aberta_porque_a_conta_dela_inclui_quem_so_cita_o_
     n, outro = numero("8.27"), numero("8.27", 99)
     r, rede = perguntar(guarda, n, {"minuta_selected=2": pagina_do_tjto(outro, 0, 3, 1, 2), "minuta_selected=3": pagina_do_tjto(n, 0, 3, 1, 3), "tjto": pagina_do_tjto("", 0, 3, 1)})
     i, = r["itens"]
-    assert (i["grau"], i["relator"], i["julgado_em"], i["ementa"]) == ("1º grau", "", "", "") and len(rede.pedidos) == 3
+    assert (i["grau"], i["relator"], i["julgado_em"], i["ementa"]) == ("1º grau", "", "", "") and len([p for p in rede.pedidos if "tjto" in p["url"]]) == 3
     r, _ = perguntar(guarda, n, {"minuta_selected=2": pagina_do_tjto(outro, 0, 3, 0, 2), "tjto": pagina_do_tjto("", 0, 3, 0)})
     assert r["situacao"] == "nao_encontrado"
     with pytest.raises(ErroConsulta):
@@ -447,7 +521,7 @@ def test_no_tjpe_os_nomes_dos_campos_sao_lidos_da_pagina_e_a_decisao_de_um_so_re
 
 
 @pytest.mark.parametrize("jtr, respostas", [
-    ("8.21", lambda n: {"tjrs": do_tjrs(n, ind_segredo_justica="S")}), ("8.21", lambda n: {"tjrs": do_tjrs(n, ind_segredo_justica=None)}), ("8.22", lambda n: {"tjro": do_tjro(n, nivel_sigilo_processo=1)}),
+    ("9.26", lambda n: {"tjmsp": do_tjmsp(n, sigiloso=True)}), ("9.26", lambda n: {"tjmsp": do_tjmsp(n, sigiloso=None)}), ("8.21", lambda n: {"tjrs": do_tjrs(n, ind_segredo_justica="S")}), ("8.21", lambda n: {"tjrs": do_tjrs(n, ind_segredo_justica=None)}), ("8.22", lambda n: {"tjro": do_tjro(n, nivel_sigilo_processo=1)}),
     ("8.17", lambda n: {"GET https://www.tjpe": TJPE_INICIO, "consulta.xhtml": tjpe_escolha(1), "escolhaResultado": pagina_do_tjpe(n, "Segredo de justiça")}),
     ("4.01", lambda n: {"jurisprudencia.cjf": do_cjf(n, EMENTA=f"PROCESSO EM SEGREDO DE JUSTIÇA. {EMENTA}"), "eproctnu": SEM_EPROC})])
 def test_nos_tribunais_que_marcam_o_segredo_nao_saem_a_ementa_nem_o_orgao(guarda, jtr, respostas):
@@ -522,6 +596,53 @@ def test_cada_site_recebe_o_nome_da_regra_dele_e_a_pagina_bloqueada_do_tjro_e_re
         assert {h for h, r in servico.todas_as_fontes()[1].items() if r.agente} == {"juris-back.tjro.jus.br"}
     finally:
         internet.fechar()
+
+
+class NavegadorFalso:
+    """No lugar da biblioteca httpcloak: anota como foi chamada e devolve o que se mandar."""
+    HTTPCloakError, usos = type("HTTPCloakError", (Exception,), {}), []
+
+    def __init__(self, status: int = 200, corpo: bytes = b"[]", falha: Exception | None = None) -> None:
+        self.resposta, self.falha = (status, corpo), falha
+
+    def Session(self, **opcoes):  # noqa: N802
+        self.usos.append(opcoes)
+        return self
+
+    def request(self, metodo, url, data, headers):
+        self.usos[-1] |= {"metodo": metodo, "url": url, "corpo": data, "cabecalhos": headers}
+        if self.falha:
+            raise self.falha
+        return type("R", (), {"status_code": self.resposta[0], "content": self.resposta[1], "headers": {"Content-Type": ["application/json"], "Set-Cookie": ["a=b"]}})()
+
+    def close(self):
+        self.usos[-1]["fechada"] = True
+
+
+def ao_tjmsp(monkeypatch, falso: object, ip: str = "93.184.215.14", maximo: int = 1000) -> Resposta:
+    monkeypatch.setitem(sys.modules, "httpcloak", falso)
+    rede = Rede(pesquisas.ENDERECOS, resolver=lambda *a, **k: [(2, 1, 6, "", (ip, 443))], dormir=lambda s: None)
+    return rede.pedir("POST", "https://api-jurisprudencia.tjmsp.jus.br/v1/jurisprudencia/retornaPesquisaAberta", json={"a": 1}, maximo=maximo)
+
+
+def test_o_pedido_de_navegador_vai_ao_endereco_conferido_e_nao_segue_desvio(monkeypatch):
+    NavegadorFalso.usos.clear()
+    r = ao_tjmsp(monkeypatch, NavegadorFalso())
+    u, = NavegadorFalso.usos
+    assert r.dados == b"[]" and "set-cookie" not in r.cabecalhos and u["fechada"] and u["metodo"] == "POST" and json.loads(u["corpo"]) == {"a": 1}
+    assert u["connect_to"] == {"api-jurisprudencia.tjmsp.jus.br": "93.184.215.14"} and u["allow_redirects"] is False and u["disable_ech"] and u["without_cookie_jar"] and u.get("verify", True)
+    assert u["cabecalhos"]["Origin"] == "https://jurisprudencia.tjmsp.jus.br" and "User-Agent" not in u["cabecalhos"]
+    assert {h for h, r in servico.todas_as_fontes()[1].items() if r.navegador} == {"api-jurisprudencia.tjmsp.jus.br"}
+
+
+@pytest.mark.parametrize("falso, opcoes, codigo", [
+    (None, {}, "indisponivel"), (NavegadorFalso(403), {}, "bloqueado"), (NavegadorFalso(302), {}, "indisponivel"), (NavegadorFalso(corpo=b"x" * 2000), {}, "formato"),
+    (NavegadorFalso(falha=NavegadorFalso.HTTPCloakError("caiu")), {}, "indisponivel"), (NavegadorFalso(), {"ip": "10.0.0.5"}, "indisponivel")])
+def test_o_pedido_de_navegador_que_falha_diz_por_que(monkeypatch, falso, opcoes, codigo):
+    NavegadorFalso.usos.clear()
+    with pytest.raises(ErroConsulta) as e:
+        ao_tjmsp(monkeypatch, falso, **opcoes)
+    assert e.value.codigo == codigo and not ("ip" in opcoes and NavegadorFalso.usos), "endereço interno nem chega à biblioteca"
 
 
 def test_as_duas_formas_de_abrir_a_conexao_conferem_o_certificado():
@@ -639,7 +760,8 @@ def test_o_que_o_lexml_nao_tem_nao_prova_nada(guarda):
 
 
 @pytest.mark.parametrize("especie, orgao, corpo", [
-    ("resolucao", "CNJ", b"<html>manuten</html>"), ("resolucao", "CNJ", (CNJ % "<tr><td>Resolução</td><td>9</td></tr>").encode()), ("circular", "BCB", b"{}"), ("circular", "BCB", {"conteudo": [{"Titulo": "x"}]}),
+    ("resolucao", "CNJ", b"<html>manuten</html>"), ("portaria", "MTE", b"<html>manuten</html>"), ("portaria", "MTE", "<script id='x_BuscaDouPortlet_params'>{}</script>"),
+    ("resolucao normativa", "ANS", b"{}"), ("resolucao normativa", "ANS", b"<html>manuten</html>"), ("resolucao", "CNJ", (CNJ % "<tr><td>Resolução</td><td>9</td></tr>").encode()), ("circular", "BCB", b"{}"), ("circular", "BCB", {"conteudo": [{"Titulo": "x"}]}),
     ("lei", "SP", b"<html>manuten</html>"), ("lei", "SP", lexml("Lei nº 8, de 18/12/2025", "18/12/2025", "urn:lex:br;sao.paulo:estadual:lei:2025-12-18;8"))])
 def test_ato_em_outro_formato_ou_outra_norma_e_erro_e_nao_fica_guardado(guarda, especie, orgao, corpo):
     for _ in range(2):
@@ -648,12 +770,93 @@ def test_ato_em_outro_formato_ou_outra_norma_e_erro_e_nao_fica_guardado(guarda, 
         assert e.value.codigo == "formato"
 
 
-@pytest.mark.parametrize("consulta", [{}, {"especie": "resolucao", "orgao": "ANVISA", "numero": 1}, {"especie": "decreto", "orgao": "CNJ", "numero": 1}, {"especie": "lei", "orgao": "XX", "numero": 1},
+@pytest.mark.parametrize("consulta", [{}, {"especie": "resolucao", "orgao": "OAB", "numero": 1}, {"especie": "decreto", "orgao": "CNJ", "numero": 1}, {"especie": "lei", "orgao": "XX", "numero": 1},
                                       {"especie": "lei", "orgao": "SP", "numero": "1"}, {"especie": "lei", "orgao": "SP", "numero": 0}, {"especie": "lei", "orgao": "SP", "numero": 1, "ano": 1500}])
 def test_ato_sem_fonte_ou_malfeito_nao_sai(consulta):
     with pytest.raises(ErroConsulta) as e:
         atos.FONTES["ato"].validar(consulta)
     assert e.value.codigo == "pedido_invalido"
+
+
+TELA_DA_ANS = '{"datasource":{"entity":"Legislacao.Legislacao","scope":"x","queryId":"codigoInventado01","sort":[["DataDOU","desc"]],"arguments":{"currentObject$Legislacao_Numero":"x"}}}'
+
+
+def da_ans(*atos_: tuple[str, str]) -> dict:
+    return {"count": len(atos_), "partialObjects": [{"objectType": "Legislacao.Legislacao", "attributes": {"Titulo": {"value": t}, "Status": {"value": s}, "DataDOU": {"value": 1766113200000},
+                                                                                                           "Ementa": {"value": "<p>Dispõe sobre o exemplo.</p>"}}} for t, s in atos_]}
+
+
+class RedeDaAns(RedeFalsa):
+    """O site responde a tudo no mesmo endereço: o que muda é a ação pedida."""
+
+    def pedir(self, metodo, url, *, json=None, chave="", **k):
+        self.respostas = {"GET": TELA_DA_ANS, "POST": {"csrftoken": "chave-inventada"} if json and json["action"] == "get_session_data" else self.achados}
+        self.chaves = [*getattr(self, "chaves", []), chave]
+        return super().pedir(metodo, url, json=json, chave=chave, **k)
+
+
+def test_ato_da_ans_com_a_situacao_e_so_da_especie_pedida(guarda):
+    f, rede = atos.FONTES["ato"], RedeDaAns({})
+    rede.achados = da_ans(("Resolução Normativa - RN ANS nº 965, de 25 fevereiro 2025", "Revogada"), ("Resolução Operacional - RO ANS nº 965, de 19 junho 2007", "Vigente"),
+                          ("Resolução Normativa - RN ANS nº 1.965, de 25 fevereiro 2025", "Vigente"))
+    r = f.consultar(rede, guarda, f.validar({"especie": "resolucao normativa", "orgao": "ANS", "numero": 965, "ano": 2025}))
+    i, = r["itens"]
+    assert (r["situacao"], i["nome"], i["situacao"], i["ano"], i["ementa"]) == ("encontrado", "Resolução Normativa - RN ANS nº 965, de 25 fevereiro 2025", "Revogada", 2025, "Dispõe sobre o exemplo.")
+    assert rede.pedidos[-1]["json"]["params"]["queryId"] == "codigoInventado01" and rede.chaves == ["", "", "chave-inventada"]
+    rede.achados = da_ans()
+    assert f.consultar(rede, guarda, f.validar({"especie": "portaria", "orgao": "ANS", "numero": 9, "ano": 2025}))["situacao"] == "nao_encontrado"
+
+
+MINISTERIO = "Ministério do Trabalho e Emprego/Gabinete do Ministro"
+
+
+def no_dou(*achados: tuple, vezes: int = 1) -> str:
+    lista = [{"title": t, "hierarchyStr": o, "pubDate": d, "urlTitle": "portaria-9.665", "content": (c or [""])[0]} for t, o, d, *c in achados] * vezes
+    return f"<html><script id='_br_BuscaDouPortlet_params' type='application/json'>{json.dumps({'jsonArray': lista})}</script></html>"
+
+
+@pytest.mark.parametrize("titulo, orgao, resto, acha", [
+    ("PORTARIA MTE <span class='highlight'>Nº 9.665</span>, DE 13 DE NOVEMBRO DE 2025", MINISTERIO, (), True), ("Portaria", MINISTERIO, ("Portaria PORTARIA/MTE Nº 9.665, DE 13 DE NOVEMBRO DE 2025 Dispõe",), True),
+    ("PORTARIA Nº 9.665, DE 13 DE NOVEMBRO DE 2025", "Ministério da Defesa/Gabinete do Ministro", (), False), ("PORTARIA MTE Nº 1, DE 2 DE DEZEMBRO DE 2025", MINISTERIO, ("Revoga a Portaria Nº 9.665",), False),
+    ("PORTARIA MTE Nº 9.665, DE 13 DE NOVEMBRO DE 2024", MINISTERIO, (), False), ("PORTARIA CONJUNTA MTE Nº 9.665, DE 13 DE NOVEMBRO DE 2025", MINISTERIO, (), False),
+    ("PORTARIA MTE Nº 19.665, DE 13 DE NOVEMBRO DE 2025", MINISTERIO, (), False)])
+def test_ato_no_diario_oficial(guarda, titulo, orgao, resto, acha):
+    r, rede = ato(guarda, no_dou((titulo, orgao, "14/11/2025", *resto)), "portaria", "MTE", 9665, 2025)
+    assert r["situacao"] == ("encontrado" if acha else "insuficiente") and len(rede.pedidos) == 1 and "publishFrom=01-01-2025&publishTo=31-03-2026" in rede.pedidos[0]["url"]
+    if acha:
+        i, = r["itens"]
+        assert i["data"] == "2025-11-14" and "9.665, DE 13" in i["nome"] and "não diz se o ato foi alterado ou revogado" in i["nota"] and i["situacao"] == "" and "<" not in i["nome"]
+
+
+def test_pagina_cheia_no_diario_oficial_e_repetida_com_o_tipo_do_ato(guarda):
+    outro, este = ("ATO Nº 9.665, DE 1º DE JULHO DE 2025", "Outro", "02/07/2025"), ("PORTARIA MTE Nº 9.665, DE 13 DE NOVEMBRO DE 2025", MINISTERIO, "14/11/2025")
+    f, rede = atos.FONTES["ato"], RedeFalsa({"artType=Portaria": no_dou(este), "https://": no_dou(outro, vezes=75)})
+    r = f.consultar(rede, guarda, f.validar({"especie": "portaria", "orgao": "MTE", "numero": 9665, "ano": 2025}))
+    assert r["situacao"] == "encontrado" and len(rede.pedidos) == 2
+
+
+def test_republicado_vale_a_primeira_data_e_sem_o_ano_nao_se_procura(guarda):
+    nome = "PORTARIA MTE Nº 9.665, DE 13 DE NOVEMBRO DE 2025"
+    r, _ = ato(guarda, no_dou((nome + " (*)", MINISTERIO, "20/11/2025"), (nome, MINISTERIO, "14/11/2025")), "portaria", "MTE", 9665, 2025)
+    assert [i["data"] for i in r["itens"]] == ["2025-11-14"]
+    r, rede = ato(guarda, b"", "portaria", "MTE", 9666, None)
+    assert r["situacao"] == "insuficiente" and "só procura com o ano" in r["procurado"] and rede.pedidos == []
+
+
+def test_instrucao_da_receita_que_o_lexml_nao_tem_e_procurada_no_diario_oficial(guarda):
+    f, consulta = atos.FONTES["ato"], {"especie": "instrucao normativa", "orgao": "RFB", "numero": 9110, "ano": 2025}
+    dou = no_dou(("INSTRUÇÃO NORMATIVA RFB Nº 9.110, DE 17 DE OUTUBRO DE 2025", "Ministério da Fazenda/Secretaria Especial da Receita Federal do Brasil", "19/10/2025"))
+    r = f.consultar(RedeFalsa({"lexml": "urn não encontrada", "in.gov.br": dou}), guarda, f.validar(consulta))
+    assert r["situacao"] == "encontrado" and r["fonte"]["nome"] == "Diário Oficial da União"
+    urn = "urn:lex:br:ministerio.fazenda;secretaria.receita.federal.brasil:instrucao.normativa:2025-10-17;9111"
+    rede = RedeFalsa({"lexml": lexml("Instrução Normativa RFB nº 9.111, de 17/10/2025", "17/10/2025", urn)})
+    r = f.consultar(rede, guarda, f.validar(consulta | {"numero": 9111}))
+    assert r["situacao"] == "encontrado" and "LexML" in r["fonte"]["nome"] and len(rede.pedidos) == 1
+
+
+def test_ms_e_o_ministerio_nas_portarias_e_o_estado_nas_leis(guarda):
+    r, _ = ato(guarda, no_dou(("PORTARIA GM/MS Nº 9.905, DE 13 DE JULHO DE 2025", "Ministério da Saúde/Gabinete do Ministro", "14/07/2025")), "portaria", "MS", 9905, 2025)
+    assert r["situacao"] == "encontrado" and r["procurado"].startswith("Portaria MS 9.905")
 
 
 # ------------------------------------------------------------------ na conferência
@@ -727,7 +930,16 @@ def test_lei_estadual_citada_precisa_do_estado():
     assert conferida("Lei nº 99.001/2025 do Estado de São Paulo", ato=("encontrado", [ATO]))[2] == [("ato", {"especie": "lei", "orgao": "SP", "numero": 99001, "ano": 2025})]
     assert conferida("Lei nº 9.001/2025 do Distrito Federal", ato=("encontrado", [ATO]))[2][0][1]["orgao"] == "DF"
     assert conferida("Lei Estadual 99.001/2025", ato=("encontrado", [ATO]))[1:] == (["estado_nao_indicado"], [])
-    assert conferida("Portaria nº 615/2025 da ANVISA", ato=("encontrado", [ATO]))[1:] == (["sem_fonte"], [])
+    assert conferida("Provimento nº 615/2025 da OAB", ato=("encontrado", [ATO]))[1:] == (["sem_fonte"], [])
+
+
+@pytest.mark.parametrize("texto, especie, orgao, n", [
+    ("Portaria GM/MS nº 9.905, de 13 de julho de 2025", "portaria", "MS", 9905), ("Portaria nº 9.665/2025 do MTE", "portaria", "MTE", 9665), ("RDC nº 986/2025", "resolucao", "ANVISA", 986),
+    ("RDC nº 986/2025 da ANVISA", "resolucao", "ANVISA", 986), ("Resolução ANVISA RDC nº 986/2025", "resolucao", "ANVISA", 986), ("RN nº 965/2025 da ANS", "resolucao normativa", "ANS", 965),
+    ("Resolução da Diretoria Colegiada - RDC nº 986, de 5 de maio de 2025", "resolucao", "ANVISA", 986)])
+def test_ato_de_ministerio_ou_agencia_citado(texto, especie, orgao, n):
+    c, codigos, pedidos = conferida(texto, ato=("encontrado", [ATO | {"situacao": "", "nota": "Ele não diz se o ato foi revogado."}]))
+    assert pedidos == [("ato", {"especie": especie, "orgao": orgao, "numero": n, "ano": 2025})] and c.situacao == "confere" and "revogado" in c.oficial["nota"]
 
 
 def test_fontes_novas_estao_na_lista_e_so_abrem_o_necessario():

@@ -56,13 +56,15 @@ class ErroConsulta(Exception):
 class Regra:
     """O que se pode pedir a um site. Cada expressão tem de casar inteira com o caminho, ou com o caminho e a consulta ("/x\\?acao=y")
     quando é a consulta que diz o que o site vai fazer. `agente` é o nome com que o programa se apresenta, quando o site recusa o de sempre;
-    `tls_comum` abre a conexão com as opções das bibliotecas mais usadas, para o site que estranha as deste programa."""
+    `tls_comum` abre a conexão com as opções das bibliotecas mais usadas, para o site que estranha as deste programa; `navegador` faz o pedido como o
+    navegador que tivesse aberta a página dada, para o site que recusa todo o resto (ADR 110)."""
     caminhos: tuple[re.Pattern, ...]
     metodos: frozenset[str] = frozenset({"GET"})
     pausa_s: float = 1.0
     tentativas: int = 1
     agente: str = ""
     tls_comum: bool = False
+    navegador: str = ""
 
 
 @dataclass(frozen=True)
@@ -140,15 +142,16 @@ class Rede:
 
     def pedir(self, metodo: str, url: str, *, formulario: dict | list | None = None, json: Any = None, aceita: str = "*/*",
               maximo: int = 5 * 1024 * 1024, faixa: tuple[int, int] | None = None, codificacao: str = "utf-8",
-              aceitar: tuple[int, ...] = (200,), autorizacao: str = "") -> Resposta:
-        """`faixa` (primeiro e último byte) aceita também a resposta 206; quem chama olha o `status` para saber se o site a atendeu.
+              aceitar: tuple[int, ...] = (200,), autorizacao: str = "", chave: str = "") -> Resposta:
+        """`chave` é a que o próprio site deu à sessão, e volta para ele em X-Csrf-Token.
+        `faixa` (primeiro e último byte) aceita também a resposta 206; quem chama olha o `status` para saber se o site a atendeu.
         `autorizacao` só vai ao site do primeiro endereço."""
         corpo, cabecalhos = _corpo(metodo, formulario, json, codificacao)
         if faixa is not None:
             if not 0 <= faixa[0] <= faixa[1]:
                 raise ErroConsulta("pedido_invalido", "a parte pedida do arquivo não existe")
             cabecalhos["Range"], aceitar = f"bytes={faixa[0]}-{faixa[1]}", (*aceitar, 206)
-        cabecalhos |= {"Accept": aceita, "Accept-Encoding": "identity" if faixa else "gzip"}
+        cabecalhos |= {"Accept": aceita, "Accept-Encoding": "identity" if faixa else "gzip"} | ({"X-Csrf-Token": chave} if re.fullmatch(r"[\w.-]{8,200}", chave, re.A) else {})
         regra = self._conferir(metodo, url)[2]
         for tentativa in range(1, regra.tentativas + 1):
             try:
@@ -226,7 +229,10 @@ class Rede:
                 cabecalhos = cabecalhos | {"Cookie": "; ".join(f"{n}={v}" for n, v in meus.items())}
             if regra.agente:
                 cabecalhos = cabecalhos | {"User-Agent": regra.agente}
-            r = _Ida(self, min(PRAZO_S, sobra), maximo, regra.tls_comum).fazer(metodo, host, caminho, corpo, cabecalhos, maximo, aceitar)
+            if regra.navegador:
+                cabecalhos = cabecalhos | {"Referer": regra.navegador, "Origin": regra.navegador.rstrip("/")}
+            ida = _IdaDeNavegador if regra.navegador and self.so_https else _Ida
+            r = ida(self, min(PRAZO_S, sobra), maximo, regra.tls_comum).fazer(metodo, host, caminho, corpo, cabecalhos, maximo, aceitar)
             if r.status in (401, 403, 429) or "cf-mitigated" in r.cabecalhos or "x-amzn-waf-action" in r.cabecalhos or _desafio(r):
                 pedido = r.cabecalhos.get("retry-after", "") or r.cabecalhos.get("x-rate-limit-retry-after-seconds", "")      # o segundo é o do Falcão
                 repouso = min(MAX_REPOUSO_S, max(REPOUSO_S, float(pedido) if re.fullmatch(r"\d{1,9}", pedido, re.A) else 0.0))
@@ -311,6 +317,35 @@ class _Ida(coletor.Buscador):
 
 _RECUSAS = {"certificado_invalido": "o certificado de segurança da fonte não é válido", "endereco_nao_encontrado": "o endereço da fonte não foi encontrado",
             "endereco_recusado": "o endereço da fonte aponta para uma rede interna"}
+
+
+
+class _IdaDeNavegador(_Ida):
+    """A ida feita pela biblioteca httpcloak, que abre a conexão e ordena os cabeçalhos como o Chrome. O endereço continua a ser resolvido e conferido
+    aqui, e não segue desvio, não guarda cookie nem tenta de novo."""
+
+    def fazer(self, metodo: str, host: str, caminho: str, corpo: bytes | None, cabecalhos: dict[str, str], maximo: int, aceitar: tuple[int, ...]) -> Resposta:
+        try:
+            import httpcloak
+        except (ImportError, OSError):
+            raise ErroConsulta("indisponivel", "falta neste servidor o componente que conversa com este site (httpcloak)") from None
+        sessao = None
+        try:
+            ip = self._enderecos(host, 443)[0]
+            sessao = httpcloak.Session(preset="chrome-latest", connect_to={host: ip}, timeout=max(1, int(self.restante())), allow_redirects=False, retry=0,
+                                       disable_http3=True, disable_ech=True, without_cookie_jar=True)
+            r = sessao.request(metodo, f"https://{host}{caminho}", data=corpo, headers={k: v for k, v in cabecalhos.items() if k not in ("Accept-Encoding", "Content-Length")})
+            if len(r.content) > maximo:
+                raise ErroConsulta("formato", "a fonte respondeu com um arquivo maior que o esperado")
+            cab = {n.lower(): str(v[0] if isinstance(v, list) and v else v)[:2000] for n, v in r.headers.items() if n.lower() != "set-cookie"}
+            return Resposta(r.status_code, cab.get("content-type", "").partition(";")[0].strip().lower()[:100], r.content if r.status_code in aceitar else b"", cab)
+        except ColetaRecusada as e:
+            raise ErroConsulta("tempo_excedido" if e.codigo == "tempo_excedido" else "indisponivel", _RECUSAS.get(e.codigo, "a fonte não respondeu")) from None
+        except (httpcloak.HTTPCloakError, OSError, ValueError):
+            raise ErroConsulta("indisponivel", "a conexão com a fonte falhou no meio do caminho", passageiro=True) from None
+        finally:
+            if sessao:
+                sessao.close()
 
 
 def _corpo(metodo: str, formulario: dict | list | None, json: Any, codificacao: str) -> tuple[bytes | None, dict[str, str]]:

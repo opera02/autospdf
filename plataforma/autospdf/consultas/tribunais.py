@@ -13,9 +13,10 @@ from itertools import zip_longest
 
 from . import pesquisas
 from .guarda import Guarda
-from .leitura import NUMERO, em_segredo, fala_de_segredo, ler_objeto, montar_item, so_algarismos
+from .leitura import (NUMERO, do_primeiro_grau, em_segredo, fala_de_segredo, ler_objeto, montar_item, sem_nomes, so_a_ementa, so_algarismos,
+                      texto_do_html)
 from .rede import ErroConsulta, Fonte, Rede, Regra
-from .stj import MAX_ITENS, data_iso, formato, limpo, pedido_invalido, resposta
+from .stj import MAX_ITENS, data_iso, formato, limpo, pedido_invalido, resposta, sem_acento
 
 _UFS = ("ac", "al", "ap", "am", "ba", "ce", "dft", "es", "go", "ma", "mt", "ms", "mg", "pa", "pb", "pr", "pe", "pi", "rj", "rn", "rs", "ro", "rr", "sc",
         "se", "sp", "to")                 # na ordem dos códigos TR da Resolução CNJ 65/2008
@@ -39,9 +40,10 @@ def _validar(consulta: dict) -> dict:
 
 # ------------------------------------------------------------------ fontes do CNJ
 def _djen(rede: Rede, numero: str) -> list[dict]:
-    """Uma entrada por classe e órgão, com a data da comunicação mais recente em `comunicado_em`: ela não é a data da decisão citada."""
-    d = ler_objeto(rede.pedir("GET", f"{_DJEN}?numeroProcesso={so_algarismos(numero)}&pagina=1&itensPorPagina=5", aceita="application/json").dados,
-                "o DJEN")
+    """Uma entrada por classe, órgão e ementa, com a data da comunicação mais recente em `comunicado_em`: ela não é a data da decisão citada. As que têm
+    ementa vêm antes: é por aqui que se confere o acórdão do tribunal cuja pesquisa pede captcha."""
+    d = ler_objeto(rede.pedir("GET", f"{_DJEN}?numeroProcesso={so_algarismos(numero)}&pagina=1&itensPorPagina=100", aceita="application/json",
+                               maximo=12 * 1024 * 1024).dados, "o DJEN")
     comunicacoes, total, itens = d.get("items"), d.get("count"), {}
     if not isinstance(comunicacoes, list) or type(total) is not int:
         raise formato("o DJEN")
@@ -49,14 +51,40 @@ def _djen(rede: Rede, numero: str) -> list[dict]:
         if not isinstance(x, dict) or x.get("numero_processo") != so_algarismos(numero):
             continue
         item = montar_item(numero, limpo(x.get("siglaTribunal"), 20), classe=limpo(x.get("nomeClasse"), 200).upper(), orgao=limpo(x.get("nomeOrgao"), 200),
-                     link="https://comunica.pje.jus.br/", comunicado_em=data_iso(x.get("data_disponibilizacao")))
+                     link="https://comunica.pje.jus.br/", comunicado_em=data_iso(x.get("data_disponibilizacao")), ementa=_ementa_do_diario(x))
         if fala_de_segredo(str(x.get("texto") or "")):
             item = em_segredo(item)
-        igual = itens.setdefault((item["tribunal"], item["classe"], item["orgao"]), item)
+        igual = itens.setdefault((item["tribunal"], item["classe"], item["orgao"], item["ementa"]), item)
         igual["comunicado_em"] = max(igual["comunicado_em"], item["comunicado_em"])
     if total and not itens:
         raise formato("o DJEN")
-    return list(itens.values())
+    com_ementa = {k[:3] for k, i in itens.items() if i["ementa"]}
+    return sorted((i for k, i in itens.items() if i["ementa"] or k[:3] not in com_ementa), key=lambda i: not i["ementa"])
+
+
+_DE_ACORDAO, _DE_OUTRA_COISA = re.compile(r"acordao|ementa|relatorio e voto"), re.compile(r"sentenca|edital|\bata\b|certidao|audiencia|despacho|decisao|ordinatorio|outros")
+_ACORDAM = re.compile(r"\bA ?C ?O ?R ?D ?A ?M\b|\bacordam\b")
+_PAPEIS = (r"(?:Agravante|Agravad[oa]|Apelante|Apelad[oa]|Recorrente|Recorrid[oa]|Embargante|Embargad[oa]|Impetrante|Impetrad[oa]|Paciente|Requerente|Requerid[oa]|Exequente|"
+           r"Executad[oa]|Autor(?:a|es)?|R[ée]u|Suscitante|Suscitad[oa])s?(?:\([A-Za-z]{1,3}\)){0,2}")
+_DEPOIS_DA_EMENTA = re.compile(rf"\b(?:Advs?|Advogad[oa]s?(?:\([oa]s?\))?|Relatora?|{_PAPEIS})\.? ?:", re.I)
+_PARTE = re.compile(rf"\b(?i:{_PAPEIS}) ?: ?([^:]{{5,120}}?)(?= (?i:Advs?|Advogad[oa]s?|Procurador|Defensor|Relatora?|{_PAPEIS})(?:\([A-Za-z]{{1,3}}\))?\.? ?:| ?\(| - )")
+
+
+def _ementa_do_diario(x: dict) -> str:
+    """A ementa, quando a publicação é de um acórdão. A sentença e o despacho também trazem ementas, mas dos processos que citam. Os nomes dos envolvidos,
+    que o diário lista ao lado do texto, saem dela."""
+    tipo = sem_acento(limpo(x.get("tipoDocumento"), 200))
+    if do_primeiro_grau(limpo(x.get("nomeOrgao"), 200)) or not _DE_ACORDAO.search(tipo) and _DE_OUTRA_COISA.search(tipo):
+        return ""
+    texto = texto_do_html(x.get("texto"))
+    if not _DE_ACORDAO.search(tipo) and not _ACORDAM.search(texto):
+        return ""
+    ementa = re.sub(r"^ementa(?:/voto)? ?[:.–-]? ?", "", so_a_ementa(texto), flags=re.I)
+    if fim := _DEPOIS_DA_EMENTA.search(ementa):
+        ementa = ementa[:fim.start()].rstrip(" .–-")
+    lista = lambda k: [p for p in x[k] if isinstance(p, dict)] if isinstance(x.get(k), list) else []  # noqa: E731
+    advogados = [a["advogado"].get("nome") for a in lista("destinatarioadvogados") if isinstance(a.get("advogado"), dict)]
+    return sem_nomes(ementa, [p.get("nome") for p in lista("destinatarios")] + advogados + [m.strip(" .,-") for m in _PARTE.findall(texto[:6000])])
 
 
 def _chave_datajud() -> str:
@@ -109,14 +137,15 @@ _DATAJUD_ETAPA: pesquisas.Etapa = ("DataJud, do CNJ", "https://www.cnj.jus.br/si
 
 
 def _consultar(rede: Rede, guarda: Guarda, consulta: dict) -> dict:
-    """`parcial` diz que alguma das fontes não respondeu: o julgado citado pode estar nela, e o que diverge do achado não prova erro."""
+    """`parcial` diz que alguma das fontes não respondeu: o julgado citado pode estar nela, e o que diverge do achado não prova erro. `diario`, que a
+    resposta é do diário, que só tem o que foi publicado nele: o acórdão citado pode ser outro."""
     numero = consulta["numero"]
     propria = pesquisas.PROPRIAS.get(numero[16:20])
     etapas = [e for e in (propria, None if propria and consulta.get("so_tribunal") else _DJEN_ETAPA) if e]
     if _chave_datajud() and _indice_datajud(numero) and not consulta.get("so_tribunal"):
         etapas.append(_DATAJUD_ETAPA)
     falhas: list[ErroConsulta] = []
-    procurados, sem_resposta = [], []
+    procurados, sem_resposta, sem_acordao = [], [], ()
     for nome, link, buscas in etapas:
         achados, antes = [], len(falhas)
         for buscar in buscas:
@@ -126,9 +155,18 @@ def _consultar(rede: Rede, guarda: Guarda, consulta: dict) -> dict:
                 falhas.append(e)
         (sem_resposta if len(falhas) > antes else procurados).append(nome)
         itens = [x for um_de_cada in zip_longest(*achados) for x in um_de_cada if x]        # a pesquisa que tem muitos não deixa os da outra de fora
+        diario = nome == _DJEN_ETAPA[0]
+        if itens and not diario and nome != etapas[-1][0] and not any(i["relator"] or i["ementa"] for i in itens):
+            sem_acordao = itens, nome, link          # só a sentença, ou só a classe: o acórdão pode estar no diário, que é a etapa seguinte
+            continue
+        if sem_acordao:
+            com_ementa = [i for i in itens if i["ementa"]]
+            itens, diario = com_ementa + sem_acordao[0], bool(com_ementa)
+            nome, link = (nome, link) if diario else sem_acordao[1:]
         if itens:
             aviso = f" Sem resposta completa: {'; '.join(sem_resposta)}." if sem_resposta else ""
-            return resposta("encontrado", itens[:MAX_ITENS], f"Número do processo: {'; '.join(dict.fromkeys([*procurados, nome]))}.{aviso}", nome, link) | {"parcial": bool(sem_resposta)}
+            return resposta("encontrado", itens[:MAX_ITENS], f"Número do processo: {'; '.join(dict.fromkeys([*procurados, nome]))}.{aviso}", nome, link) | {
+                "parcial": bool(sem_resposta), "diario": diario}
     if sem_resposta == [_DATAJUD_ETAPA[0]]:
         # O DataJud só completa os outros: mudo sozinho, não vira fonte fora do ar, e não se diz que o processo não foi encontrado.
         return resposta("insuficiente", [], f"Número do processo: {'; '.join(procurados)}. O DataJud não respondeu.", *_DJEN_ETAPA[:2])

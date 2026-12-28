@@ -298,6 +298,8 @@ def outros_tribunais(internet: Internet) -> None:
     for metodo, host, caminho, resposta in (
             ("GET", "esaj.tjms.jus.br", "/cjpg/", inicio), ("GET", "esaj.tjms.jus.br", "/cjpg/pesquisar.do", nada),
             ("GET", "jurisprudencia.jt.jus.br", "/jurisprudencia-nacional-backend/api/no-auth/pesquisa", {"documentos": [], "quantidadeTotal": 0}),
+            ("POST", "jurisprudencia.tjap.jus.br", "/api/busca-elastic", {"total": 0, "resultados": []}),
+            ("POST", "api-jurisprudencia.tjmsp.jus.br", "/v1/jurisprudencia/retornaPesquisaAberta", []),
             ("POST", "jurisprudencia-backend.tst.jus.br", "/rest/pesquisa-textual/1/10", {"totalRegistros": 0, "registros": []}),
             ("POST", "jurisprudencia.cjf.jus.br", "/api/jurisprudencia/pesquisar", {"results": {"total": {"value": 0}, "hits": []}}),
             ("GET", "jurisprudencia.stm.jus.br", "/consulta.php", Pronta(b"", "text/html", 302, (("Location", "index.php?search_filter_option=jurisprudencia&search_filter=numero"),))),
@@ -321,7 +323,8 @@ def outros_tribunais(internet: Internet) -> None:
 
 
 def stf_e_atos(internet: Internet) -> None:
-    """O STF tem um habeas corpus inventado; o CNJ, uma resolução; o LexML responde a qualquer lei que se peça, e o Banco Central não tem nenhuma norma."""
+    """O STF tem um habeas corpus inventado; o CNJ, uma resolução; o LexML responde a qualquer lei que se peça; o Diário Oficial tem uma portaria; o Banco
+    Central e a ANS não têm nada."""
     p = "processo_classe_processual_unificada_"
     hc = {"base": "acordaos", "processo_numero": "900001", f"{p}classe_sigla": "HC", "relator_processo_nome": "BELTRANA INVENTADA", "orgao_julgador": "Segunda Turma",
           "julgamento_data": "2025-12-16", "publicacao_data": "2025-12-19", "ementa_texto": "HABEAS CORPUS. EXEMPLO DE EMENTA.", "procedencia_geografica_uf_sigla": "SP"}
@@ -338,6 +341,11 @@ def stf_e_atos(internet: Internet) -> None:
     internet.rota("GET", "atos.cnj.jus.br", "/atos", lambda p: "<table><tr><th>Tipo</th><th>Número</th><th>Data</th><th>Origem</th><th>Situação</th><th>Ementa</th></tr>" + (
         "<tr><td>Resolução</td><td>9001</td><td>18/12/2025</td><td>Presidência</td><td>Vigente</td><td><a href='atos/detalhar/77'>Resolução inventada.</a></td></tr>"
         if p.consulta["numero"] == ["9001"] else "") + "</table>")
+    internet.rota("GET", "www.in.gov.br", "/consulta/-/buscar/dou", lambda p: "<script id='x_BuscaDouPortlet_params'>" + json.dumps(
+        {"jsonArray": [{"title": "PORTARIA MTE Nº 3.665, DE 13 DE NOVEMBRO DE 2023", "hierarchyStr": "Ministério do Trabalho e Emprego/Gabinete do Ministro", "pubDate": "14/11/2023"}]
+         if "3.665" in p.consulta["q"][0] else []}) + "</script>")
+    internet.rota("GET", "componentes-portal.ans.gov.br", "/pages/pt_BR/Legislacao/Legislacao_Overview_Gov.page.xml", '{"entity":"Legislacao.Legislacao","queryId":"codigoInventado01"}')
+    internet.rota("POST", "componentes-portal.ans.gov.br", "/xas/", {"csrftoken": "chave-inventada", "count": 0, "partialObjects": []})
     internet.rota("GET", "www.bcb.gov.br", "/api/conteudo/app/normativos/exibenormativo", {"conteudo": []})
     internet.rota("GET", "www.lexml.gov.br", "/urn/urn:lex:br;sao.paulo:estadual:lei:2008;13296", do_lexml)
 
