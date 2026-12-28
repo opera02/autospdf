@@ -216,8 +216,8 @@ class Rede:
             if self._cookies and (meus := self._cookies.get(host)):
                 cabecalhos = cabecalhos | {"Cookie": "; ".join(f"{n}={v}" for n, v in meus.items())}
             r = _Ida(self, min(PRAZO_S, sobra), maximo).fazer(metodo, host, caminho, corpo, cabecalhos, maximo, aceitar)
-            if r.status in (401, 403, 429) or "cf-mitigated" in r.cabecalhos or _desafio(r):
-                pedido = r.cabecalhos.get("retry-after", "")
+            if r.status in (401, 403, 429) or "cf-mitigated" in r.cabecalhos or "x-amzn-waf-action" in r.cabecalhos or _desafio(r):
+                pedido = r.cabecalhos.get("retry-after", "") or r.cabecalhos.get("x-rate-limit-retry-after-seconds", "")      # o segundo é o do Falcão
                 repouso = min(MAX_REPOUSO_S, max(REPOUSO_S, float(pedido) if re.fullmatch(r"\d{1,9}", pedido, re.A) else 0.0))
                 site.repouso_ate = self.relogio() + repouso
                 raise ErroConsulta("bloqueado", "a fonte recusou a consulta deste servidor", repouso_s=repouso)

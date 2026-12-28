@@ -28,13 +28,26 @@ ESTADOS = {
 UFS = tuple(ESTADOS)               # na ordem do número do tribunal (Resolução CNJ 65/2008)
 SUPERIORES = {"1.00": "STF", "2.00": "CNJ", "3.00": "STJ", "4.90": "CJF", "5.00": "TST", "5.90": "CSJT", "6.00": "TSE", "7.00": "STM",
               "9.13": "TJMMG", "9.21": "TJMRS", "9.26": "TJMSP"}
+_eproc = lambda onde: f"https://{onde}/externo_controlador.php?acao=jurisprudencia@jurisprudencia/pesquisar"  # noqa: E731
 PESQUISA = {
     "STF": "https://jurisprudencia.stf.jus.br/", "STJ": "https://scon.stj.jus.br/SCON/", "TST": "https://jurisprudencia.tst.jus.br/",
-    "TSE": "https://www.tse.jus.br/",
+    "TSE": "https://jurisprudencia.tse.jus.br/",
     "TJSP": "https://esaj.tjsp.jus.br/cjsg/consultaCompleta.do", "TJPR": "https://portal.tjpr.jus.br/jurisprudencia/", "TJDFT": "https://jurisdf.tjdft.jus.br/",
     "TJRS": "https://www.tjrs.jus.br/buscas/jurisprudencia/?aba=jurisprudencia", "TNU": "https://www.cjf.jus.br/jurisprudencia/unificada/",
-    "TRF6": "https://portal.trf6.jus.br/", "CJF": "https://www.cjf.jus.br/", "CNJ": "https://www.cnj.jus.br/", "CSJT": "https://www.csjt.jus.br/",
-        "STM": "https://www.stm.jus.br/",
+    "CJF": "https://www.cjf.jus.br/", "CNJ": "https://www.cnj.jus.br/", "CSJT": "https://www.csjt.jus.br/", "STM": "https://jurisprudencia.stm.jus.br/",
+    "TRF1": "https://jurisprudencia.cjf.jus.br/unificada/index.xhtml", "TRF2": _eproc("eproc.trf2.jus.br/eproc"), "TRF3": "https://web.trf3.jus.br/jurisprudencia/",
+    "TRF4": _eproc("jurisprudencia.trf4.jus.br/eproc2trf4"), "TRF5": "https://juliapesquisa.trf5.jus.br/julia-pesquisa/pesquisa",
+    "TRF6": _eproc("eproc2g.trf6.jus.br/eproc"), **{f"TRT{n}": "https://jurisprudencia.jt.jus.br/jurisprudencia-nacional/pesquisa" for n in range(1, 25)},
+    "TJAC": "https://esaj.tjac.jus.br/cjsg/consultaCompleta.do", "TJAL": "https://www2.tjal.jus.br/cjsg/consultaCompleta.do",
+    "TJAM": "https://consultasaj.tjam.jus.br/cjsg/consultaCompleta.do", "TJAP": "https://tucujuris.tjap.jus.br/tucujuris/pages/consultar-jurisprudencia/consultar-jurisprudencia.html",
+    "TJBA": "https://jurisprudencia.tjba.jus.br/", "TJCE": "https://esaj.tjce.jus.br/cjsg/consultaCompleta.do", "TJES": "https://sistemas.tjes.jus.br/consulta-jurisprudencia/",
+    "TJGO": "https://projudi.tjgo.jus.br/ConsultaJurisprudencia", "TJMA": "https://jurisconsult.tjma.jus.br/", "TJMG": "https://www5.tjmg.jus.br/jurisprudencia/formEspelhoAcordao.do",
+    "TJMS": "https://esaj.tjms.jus.br/cjsg/consultaCompleta.do", "TJMT": "https://jurisprudencia.tjmt.jus.br/", "TJPA": "https://jurisprudencia.tjpa.jus.br/",
+    "TJPB": "https://pje-jurisprudencia.tjpb.jus.br/", "TJPE": "https://www.tjpe.jus.br/consultajurisprudenciaweb/xhtml/consulta/consulta.xhtml",
+    "TJPI": "https://jurisprudencia.tjpi.jus.br/", "TJRJ": "https://www3.tjrj.jus.br/ejuris/ConsultarJurisprudencia.aspx", "TJRN": "https://jurisprudencia.tjrn.jus.br/",
+    "TJRO": "https://juris.tjro.jus.br/", "TJRR": "https://jurisprudencia.tjrr.jus.br/", "TJSC": "https://busca.tjsc.jus.br/jurisprudencia/",
+    "TJSE": "https://www.tjse.jus.br/portal/consultas/jurisprudencia/judicial", "TJTO": "https://jurisprudencia.tjto.jus.br/",
+    "TJMMG": "https://jurisprudencia.tjmmg.jus.br/", "TJMRS": "https://www.tjmrs.jus.br/jurisprudencia", "TJMSP": "https://jurisprudencia-client.tjmsp.jus.br/",
 }
 PRIMEIRO_GRAU = {"TJSP": "https://esaj.tjsp.jus.br/cjpg/"}         # onde as sentenças têm pesquisa separada da dos acórdãos
 

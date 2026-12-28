@@ -31,8 +31,9 @@ _SITUACOES = ("encontrado", "nao_encontrado", "insuficiente")
 
 
 def todas_as_fontes() -> tuple[dict[str, Fonte], dict[str, Regra]]:
-    from . import leis, pangea, stj, tribunais
-    return leis.FONTES | stj.FONTES | pangea.FONTES | tribunais.FONTES, leis.ENDERECOS | stj.ENDERECOS | pangea.ENDERECOS | tribunais.ENDERECOS
+    from . import atos, leis, pangea, stf, stj, tribunais
+    modulos = (leis, stj, stf, pangea, atos, tribunais)
+    return {k: v for m in modulos for k, v in m.FONTES.items()}, {k: v for m in modulos for k, v in m.ENDERECOS.items()}
 
 
 class _Quadro:

@@ -18,7 +18,7 @@ from time import monotonic
 from typing import NamedTuple
 
 from ..cabecalhos import hoje
-from ..consultas import pangea
+from ..consultas import atos, pangea, stf
 from ..consultas.cliente import Indisponivel
 from . import tabelas
 from .citacoes import do_tribunal, mesmo_ano, nome_do_orgao
@@ -33,7 +33,7 @@ MAX_OFICIAL = 3000
 MAX_CANDIDATO = 700         # do texto de cada tribunal que pode ser o da citação
 _ORDEM = {"norma": 0, "ato": 0, "sumula": 0, "orientacao": 0, "enunciado": 0, "tema": 1, "precedente": 2, "processo": 3}
 _FONTES = {"lei": "Senado Federal, dados abertos", "artigo": "Normas.leg.br, Congresso Nacional", "tema_stj": "STJ, temas repetitivos",
-    "acordao_stj": "STJ, espelhos de acórdãos", "precedente": pangea.NOME,
+    "acordao_stj": "STJ, espelhos de acórdãos", "acordao_stf": stf.NOME, "ato": "Atos do CNJ e do Banco Central, e leis dos estados", "precedente": pangea.NOME,
            "processo": "Tribunais e CNJ, por número de processo"}
 _CAMPOS = ("nome", "tribunal", "classe", "orgao", "relator", "julgado_em", "afetado_em", "publicado_em", "data", "situacao", "nota", "processo", "questao",
     "tese", "ementa", "texto", "revogada_por", "grau")
@@ -54,7 +54,9 @@ _JULGADO = re.compile(r"julgado|publicado|nao ha repercussao")
 _NEGAM = {"nao", "nem", "sem", "nunca", "jamais"}
 _DATAS = {"julgado_em": "o julgamento", "publicado_em": "a publicação"}
 _FEDERAIS = {"LEI": "As leis federais", "LCP": "As leis complementares federais", "EMC": "As emendas à Constituição Federal"}
-_LINKS_ATOS = {"CNJ": "https://atos.cnj.jus.br/", "CJF": "https://www.cjf.jus.br/"}
+_LINKS_ATOS = {"CNJ": "https://atos.cnj.jus.br/", "CJF": "https://www.cjf.jus.br/", "BCB": "https://www.bcb.gov.br/estabilidadefinanceira/buscanormas",
+               "CMN": "https://www.bcb.gov.br/estabilidadefinanceira/buscanormas", "RFB": "https://normas.receita.fazenda.gov.br/"}
+_UF_DO_ESTADO = {nome: uf for uf, nome in tabelas.ESTADOS.items()}
 
 
 def conferir(citacoes: list[Citacao], consultar: Callable[[str, dict], dict] | None, *, processos: bool, avancar=lambda feitas, total: None,
@@ -431,12 +433,29 @@ class _Conferencia:
         c.observar("sem_fonte", "O programa não tem fonte para conferir enunciados.", "nao_conferida")
 
     def ato(self, c: Citacao) -> None:
-        orgao = c.dados["orgao"]
+        d, orgao = c.dados, c.dados["orgao"]
         c.link = _LINKS_ATOS.get(orgao, "") or tabelas.pagina_do_tribunal(orgao)
-        if _ano_futuro(c, c.dados["ano"]):
+        if _ano_futuro(c, d["ano"]):
             return
-        c.observar("sem_fonte", "O programa não tem fonte para conferir atos de tribunais, conselhos e agências, nem leis de estados e municípios.",
-            "nao_conferida")
+        especie, quem = _quem_editou(d["especie"], orgao)
+        if quem is None:
+            return c.observar("estado_nao_indicado", "O documento não diz de que estado é esta norma.", "nao_conferida")
+        if not d["numero"] or not atos.tem(especie, quem):
+            return c.observar("sem_fonte", "O programa não tem fonte para conferir os atos deste órgão, nem leis de municípios.", "nao_conferida")
+        r = self.pedir("ato", {"especie": especie, "orgao": quem, "numero": d["numero"], "ano": d["ano"]})
+        if r["situacao"] != "encontrado":
+            return self._sem_julgado(c, r) if r["situacao"] in ("nao_encontrado", "insuficiente") else self.sem_resposta(
+                c, r, "As fontes na internet não foram consultadas. Confira na página do órgão.")
+        x = r["itens"][0]
+        self.da_fonte(c, r, x)
+        if len(r["itens"]) > 1:
+            nomes = "; ".join(_texto(i, "nome") for i in r["itens"])
+            return c.observar("varios_atos", f"A fonte tem mais de um ato com este número e este ano. Veja qual é: {nomes}.", "nao_conferida")
+        if tabelas.sem_acento(_texto(x, "situacao")).startswith(("revogad", "cancelad")):
+            c.observar("revogado", "A fonte diz que este ato foi revogado.", "atencao")
+        if d["dispositivos"]:
+            c.observar("so_o_ato", "O ato foi achado. A fonte não mostra os artigos, e o dispositivo citado não foi conferido.", "nao_conferida")
+        self.texto(c, [], "")
 
     def tema(self, c: Citacao) -> None:
         d, tribunal = c.dados, c.dados["tribunal"]
@@ -649,7 +668,7 @@ class _Conferencia:
         c.link = tabelas.pagina_do_tribunal(d["tribunal"])
         if not d["tribunal"]:
             return c.observar("tribunal_nao_indicado", "O documento não diz de que tribunal é o julgado.", "nao_conferida")
-        if d["tribunal"] == "STF" and self._do_stf(c):
+        if d["tribunal"] == "STF" and self._acordao_do_stf(c):
             return None
         if d["tribunal"] != "STJ":
             return c.observar("sem_fonte", f"O programa não tem fonte para conferir julgados {do_tribunal(d['tribunal'])} por este número. "
@@ -659,6 +678,37 @@ class _Conferencia:
         if r["situacao"] == "encontrado":
             return self._julgado(c, r, r["itens"])
         self._sem_julgado(c, r)
+
+    def _acordao_do_stf(self, c: Citacao) -> bool:
+        """O julgado na pesquisa do STF e, se ela não responde ou não o tem, no banco do CNJ. Falso se nenhum dos dois serve para esta citação. O número de um
+        habeas corpus ou de uma reclamação pode ser o do próprio cliente: só sai com a opção marcada, como o dos processos. O das ações de controle
+        concentrado e o dos paradigmas de tema são públicos."""
+        d = c.dados
+        if d["classe"].upper() not in stf.CLASSES or d["numero"] > stf.MAXIMO:
+            return self._do_stf(c)
+        if self.consultar and not (self.com_processos or d["classe"] in pangea.ACOES or tabelas.tema_do_processo(d["classe"], d["numero"])):
+            c.observar("processo_nao_procurado", "O julgado não foi procurado no STF, porque o número pode ser o de uma causa do escritório. Para procurar, marque a "
+                       "consulta dos números de processo.", "nao_conferida")
+            return True
+        r = self.pedir("acordao_stf", {"classe": d["classe"], "numero": d["numero"], "julgado_em": d["julgado_em"], "publicado_em": d["publicado_em"]})
+        if r["situacao"] != "encontrado":
+            if not self._do_stf(c):
+                self._sem_julgado(c, r)
+            return True
+        pedidos = {s.upper() for s in d["sufixos"]}
+        itens = [x for x in r["itens"] if pedidos <= set(re.findall(r"[A-Z]+", _texto(x, "incidente").upper()))]
+        if not itens:
+            self.da_fonte(c, r, r["itens"][0])
+            c.observar("so_o_principal", "O processo foi achado, mas a fonte não mostra o incidente citado (embargos, agravo, cautelar ou questão de ordem).", "nao_conferida")
+            return True
+        tema = tabelas.tema_do_processo(d["classe"], d["numero"]) if not pedidos else None
+        do_tema = (self.do_banco("STF", "RG", tema)["itens"] or [{}])[0] if tema else {}
+        self._julgado(c, r, itens, [_texto(do_tema, "tese"), _texto(do_tema, "questao")])
+        if tema:
+            c.oficial["nota"] = f"É o processo paradigma do Tema {_milhar(tema)} da repercussão geral."
+            if aviso := _AVISOS_TEMA.get(_texto(do_tema, "efeito")):
+                c.observar(aviso[0], aviso[1].format("tema"), "atencao")
+        return True
 
     def _do_stf(self, c: Citacao) -> bool:
         """Do STF, o banco do CNJ tem o recurso em que cada tema foi julgado e as ações do controle concentrado. Falso se a citação é de outra classe."""
@@ -737,13 +787,21 @@ class _Conferencia:
                               "nao_conferida" if achou else "nao_encontrada")
         self.sem_resposta(c, r, "As fontes na internet não foram consultadas. Confira na página do tribunal.")
 
-    def _julgado(self, c: Citacao, r: dict, itens: list[dict]) -> None:
-        """Compara com o julgado da fonte que menos diverge: o mesmo processo costuma ter vários."""
+    def _julgado(self, c: Citacao, r: dict, itens: list[dict], outros: list[str] = []) -> None:  # noqa: B006
+        """Compara com o julgado da fonte que menos diverge: o mesmo processo costuma ter vários. `outros` são textos oficiais além das ementas."""
         divergencias, item = min(((_divergencias(c.dados, x), x) for x in itens), key=lambda par: len(par[0]))
         self.da_fonte(c, r, item)
         for codigo, texto in divergencias:
             c.observar(codigo, texto, "atencao")
-        self.texto(c, [_texto(x, "ementa") for x in itens], "da ementa")
+        self.texto(c, [*(_texto(x, "ementa") for x in itens), *outros], "da ementa")
+
+
+def _quem_editou(especie: str, orgao: str) -> tuple[str, str | None]:
+    """A espécie e o órgão como a fonte de atos os conhece: "lei estadual", "São Paulo" → "lei", "SP". O estado é None quando o documento não o diz."""
+    base = especie.removesuffix(" estadual").removesuffix(" distrital")
+    if base == especie:
+        return especie, orgao
+    return base, "DF" if especie.endswith(" distrital") else _UF_DO_ESTADO.get(tabelas.sem_acento(orgao))
 
 
 def _nega_igual(citado: str, oficial: tuple[_Linha, ...]) -> bool:
@@ -828,7 +886,8 @@ def _divergencias(d: dict, item: dict) -> list[tuple[str, str]]:
     if relator and relatores and not any(_mesma_pessoa(x, relator) for x in relatores):
         saida.append(("relator_diverge", f"O documento diz que o relator é {relatores[0]}. Na fonte é {relator}."))
     orgao = nome_do_orgao(tabelas.sem_acento(_texto(item, "orgao")))
-    if orgao and d["orgao"] and not orgao.startswith(d["orgao"]) and not d["orgao"].startswith(orgao):
+    pleno = {orgao, d["orgao"]} <= {"Plenário", "Tribunal Pleno", "Pleno"}          # o STF escreve de um jeito, e as petições, de outro
+    if orgao and d["orgao"] and not pleno and not orgao.startswith(d["orgao"]) and not d["orgao"].startswith(orgao):
         saida.append(("orgao_diverge", f"O documento diz que o órgão é {d['orgao']}. Na fonte é {orgao}."))
     for campo, nome, folga in (("julgado_em", "julgamento", 0), ("publicado_em", "publicação", FOLGA_PUBLICACAO)):
         if (oficial := _texto(item, campo)) and d[campo] and _dias(oficial, d[campo]) > folga:

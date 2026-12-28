@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 import consultas_simuladas as sim
 from autospdf import sinteticos
 from autospdf.app import criar_app
-from autospdf.consultas import servico as servico_consultas
+from autospdf.consultas import pesquisas, servico as servico_consultas
 from autospdf.consultas.guarda import Guarda
 from autospdf.verificacao import comandos, guarda_ia, modelo as m, relatorio, tabelas
 from conftest import SENHA_ADMIN, Usuario
@@ -597,7 +597,7 @@ def test_so_a_administracao_liga_e_fica_na_auditoria(ana, adm, e):
     assert [x["detalhe"]["internet"] for x in a] == [False, True] and [x["detalhe"]["internet_antes"] for x in a] == [True, False]
 
 
-@pytest.mark.parametrize("fonte", ["lei", "artigo", "tema_stj", "precedente", "processo"])
+@pytest.mark.parametrize("fonte", ["lei", "artigo", "tema_stj", "acordao_stf", "ato", "precedente", "processo"])
 def test_o_teste_de_cada_fonte_faz_um_pedido_que_ela_aceita(adm, ligada, fonte):
     r = adm.post("/api/v1/admin/consultas/testar", json={"fonte": fonte}).json()
     assert r["respondeu"] is True and r["segundos"] >= 0 and ligada.pedidos
@@ -605,13 +605,13 @@ def test_o_teste_de_cada_fonte_faz_um_pedido_que_ela_aceita(adm, ligada, fonte):
 
 def test_testar_com_a_fonte_fora_do_ar_diz_que_ela_nao_respondeu(adm, ligada):
     """Depois de um teste bom a resposta fica guardada; o segundo teste não pode responder por ela."""
-    fontes = ("lei", "artigo", "tema_stj", "precedente", "processo")
+    fontes = ("lei", "artigo", "tema_stj", "acordao_stf", "ato", "precedente", "processo")
     testar = lambda f: adm.post("/api/v1/admin/consultas/testar", json={"fonte": f}).json()  # noqa: E731
     assert all(testar(f)["respondeu"] for f in fontes)
     guardadas = dict(ligada.rotas)
     ligada.rotas.clear()
     try:
-        assert [testar(f)["respondeu"] for f in fontes] == [False] * 5
+        assert [testar(f)["respondeu"] for f in fontes] == [False] * 7
         assert {f["situacao"] for f in adm.get("/api/v1/admin/consultas").json()["fontes"] if f["id"] in fontes} == {"indisponivel"}
     finally:
         ligada.rotas.update(guardadas)
@@ -619,7 +619,8 @@ def test_testar_com_a_fonte_fora_do_ar_diz_que_ela_nao_respondeu(adm, ligada):
 
 def test_o_teste_dos_tribunais_passa_por_todos_os_que_tem_pesquisa(adm, ligada):
     adm.post("/api/v1/admin/consultas/testar", json={"fonte": "processo"})
-    assert {"jurisdf.tjdft.jus.br", "portal.tjpr.jus.br", "esaj.tjsp.jus.br", "eproc1g.tjsp.jus.br", "comunicaapi.pje.jus.br"} == {p.host for p in ligada.pedidos}
+    assert {*pesquisas.ENDERECOS, "comunicaapi.pje.jus.br"} == {p.host for p in ligada.pedidos}
+    assert sum(p.host == "comunicaapi.pje.jus.br" for p in ligada.pedidos) == 1, "testar os tribunais não gasta o limite do diário"
     quebrada = ligada.rotas.pop(("POST", "portal.tjpr.jus.br", "/jurisprudencia/publico/pesquisa.do"))
     try:
         r = adm.post("/api/v1/admin/consultas/testar", json={"fonte": "processo"}).json()
