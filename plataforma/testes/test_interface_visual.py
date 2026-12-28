@@ -209,3 +209,10 @@ def test_grupos_da_lista_abrem_e_fecham_com_estado_anunciado():
     texto = (WEB / "ferramentas.js").read_text(encoding="utf-8")
     assert "aria-expanded" in texto[texto.index("function preencherLista"):texto.index("function itemFerramenta")]
     assert 'api("PATCH", "/api/v1/eu/preferencias", { favoritas' in texto
+
+
+def test_relatorio_curto_nao_imprime_uma_folha_em_branco():
+    """O corpo da página tem a altura da janela como mínimo. No papel, ela passava da folha quando o relatório era curto ou a janela, alta."""
+    css = (WEB / "estilo.css").read_text(encoding="utf-8")
+    regra = re.search(r"@media print \{\s*(?:body:has\(> \.folha-impressao\) > [^}]*\}\s*)body:has\(> \.folha-impressao\) \{([^}]*)\}", css)
+    assert regra and "min-height: 0" in regra[1]

@@ -503,8 +503,9 @@ def test_o_que_nao_saiu_do_zip_aparece_no_dialogo_de_conversao():
     executar(TELA + r"""
       const fim = app.enviarArquivos([zip(JSON.parse(process.argv[2]))]);
       await aberto("x.zip"); await enviarForm();
-      const d = await aberto("Converter 2 imagens em PDF");
-      assert.ok(d.textContent.includes("“2.png”") && !d.textContent.includes("nota.pdf"), d.textContent);   // só as que seriam páginas deste PDF""", arquivo)
+      const d = (await aberto("Converter 2 imagens em PDF")).querySelector(".dialogo-corpo");
+      assert.ok(d.textContent.includes("“2.png”") && !d.textContent.includes("nota.pdf"), d.textContent);   // só as que seriam páginas deste PDF
+      assert.ok(avisos.textContent.includes("nota.pdf"), avisos.textContent);                              // o outro sai no aviso, que fica na frente da janela""", arquivo)
 
 
 def test_o_limite_do_pedido_vale_para_cada_pdf_e_nao_para_a_soma_das_pastas():

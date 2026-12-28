@@ -30,7 +30,7 @@ function casa(no, partes) {
 class No {
   constructor(tag, texto) { Object.assign(this, { tag, t: texto, filhos: [], atributos: {}, dataset: {}, style: {}, ouvintes: {}, className: "", value: "" });
     this.classList = { add() {}, remove() {}, toggle() {} }; }
-  append(...xs) { for (const x of xs) { const n = typeof x === "string" ? new No("#texto", x) : x; n.pai = this; this.filhos.push(n); } }
+  append(...xs) { for (const x of xs) { const n = typeof x === "string" ? new No("#texto", x) : x; n.remove(); n.pai = this; this.filhos.push(n); } }
   prepend(...xs) { const antes = this.filhos; this.filhos = []; this.append(...xs); this.filhos.push(...antes); }
   replaceChildren(...xs) { this.filhos = []; this.append(...xs); }
   set textContent(v) { this.replaceChildren(String(v)); }
@@ -48,12 +48,12 @@ class No {
   querySelectorAll(s) { return this.todos().filter((x) => x.tag !== "#texto" && s.split(",").some((um) => casa(x, um.trim().split(/\s+/)))); }
   contains(x) { return x === this || this.todos().includes(x); }
   remove() { if (this.pai) this.pai.filhos = this.pai.filhos.filter((x) => x !== this); }
-  showModal() {}
+  showModal() { this.open = true; }
   focus() { document.activeElement = this; }
-  close() { this.disparar("close"); }
+  close() { this.open = false; this.disparar("close"); }
 }
 const avisos = new No("div"), corpo = new No("body");
-globalThis.document = { createElement: (t) => new No(t), createElementNS: (_, t) => new No(t), querySelector: (s) => (s === "#avisos" ? avisos : null), querySelectorAll: () => [],
+globalThis.document = { createElement: (t) => new No(t), createElementNS: (_, t) => new No(t), querySelector: (s) => (s === "#avisos" ? avisos : null), querySelectorAll: (s) => (s === "dialog[open]" ? corpo.todos("dialog").filter((d) => d.open) : []),
   getElementById: (id) => corpo.todos().find((x) => x.id === id) || null,
   documentElement: new No("html"), body: corpo, cookie: "", addEventListener() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }), devicePixelRatio: 1 };

@@ -1,0 +1,71 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.2.0, pluggy-1.7.0 -- <projeto>\.venv\Scripts\python.exe
+armazenamento dos objetos: disco local
+rootdir: <projeto>\plataforma
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.16.0
+collecting ... collected 54 items
+
+testes/test_z_opcoes_entrada.py::test_os_nomes_vem_certos_de_utf8_cp850_e_do_campo_unicode PASSED [  1%]
+testes/test_z_opcoes_entrada.py::test_a_tabela_de_acentos_sem_marca_e_a_cp850_inteira PASSED [  3%]
+testes/test_z_opcoes_entrada.py::test_o_zip_feito_no_mac_tem_utf8_sem_marca PASSED [  5%]
+testes/test_z_opcoes_entrada.py::test_arquivos_do_sistema_e_pastas_nao_contam PASSED [  7%]
+testes/test_z_opcoes_entrada.py::test_o_que_sai_e_igual_ao_que_entrou_compactado_ou_nao PASSED [  9%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada0-sair da pasta] PASSED [ 11%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada1-sair da pasta] PASSED [ 12%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada2-barra invertida] PASSED [ 14%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada3-caractere de controle] PASSED [ 16%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada4-caractere de controle] PASSED [ 18%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada5-caminho absoluto] PASSED [ 20%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada6-caminho absoluto] PASSED [ 22%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada7-senha] PASSED [ 24%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada8-senha] PASSED [ 25%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada9-compactado de um jeito] PASSED [ 27%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada10-ZIP dentro de ZIP] PASSED [ 29%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada11-est\xe1 vazio] PASSED [ 31%]
+testes/test_z_opcoes_entrada.py::test_entrada_hostil_fica_de_fora_com_o_motivo_e_as_outras_entram[entrada12-ZIP64] PASSED [ 33%]
+testes/test_z_opcoes_entrada.py::test_o_zip_do_powershell_separa_as_pastas_com_barra_invertida PASSED [ 35%]
+testes/test_z_opcoes_entrada.py::test_zip_que_nao_da_para_abrir_e_recusado_inteiro[arquivo0-incompleto|n\xe3o \xe9 um ZIP] PASSED [ 37%]
+testes/test_z_opcoes_entrada.py::test_zip_que_nao_da_para_abrir_e_recusado_inteiro[arquivo1-n\xe3o \xe9 um ZIP] PASSED [ 38%]
+testes/test_z_opcoes_entrada.py::test_zip_que_nao_da_para_abrir_e_recusado_inteiro[-n\xe3o \xe9 um ZIP] PASSED [ 40%]
+testes/test_z_opcoes_entrada.py::test_zip_que_nao_da_para_abrir_e_recusado_inteiro[arquivo3-ZIP64] PASSED [ 42%]
+testes/test_z_opcoes_entrada.py::test_zip_que_nao_da_para_abrir_e_recusado_inteiro[arquivo4-dividido] PASSED [ 44%]
+testes/test_z_opcoes_entrada.py::test_zip_que_nao_da_para_abrir_e_recusado_inteiro[arquivo5-sobrepostos] PASSED [ 46%]
+testes/test_z_opcoes_entrada.py::test_zip_que_nao_da_para_abrir_e_recusado_inteiro[arquivo6-sobrepostos] PASSED [ 48%]
+testes/test_z_opcoes_entrada.py::test_zip_que_nao_da_para_abrir_e_recusado_inteiro[arquivo7-sobrepostos|danificado] PASSED [ 50%]
+testes/test_z_opcoes_entrada.py::test_zip_que_nao_da_para_abrir_e_recusado_inteiro[UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==-est\xe1 vazio] PASSED [ 51%]
+testes/test_z_opcoes_entrada.py::test_o_diretorio_que_aponta_para_fora_e_recusado PASSED [ 53%]
+testes/test_z_opcoes_entrada.py::test_o_comentario_no_fim_nao_atrapalha PASSED [ 55%]
+testes/test_z_opcoes_entrada.py::test_limites_de_quantidade_de_tamanho_de_total_e_de_expansao PASSED [ 57%]
+testes/test_z_opcoes_entrada.py::test_o_tamanho_declarado_nao_vale_conta_o_que_sai PASSED [ 59%]
+testes/test_z_opcoes_entrada.py::test_o_cabecalho_local_trocado_so_derruba_aquele_arquivo PASSED [ 61%]
+testes/test_z_opcoes_entrada.py::test_navegador_antigo_abre_o_que_nao_precisa_descompactar_e_diz_o_resto PASSED [ 62%]
+testes/test_z_opcoes_entrada.py::test_o_dialogo_diz_o_que_vai_e_o_que_fica_e_por_padrao_junta_tudo_na_pasta_aberta PASSED [ 64%]
+testes/test_z_opcoes_entrada.py::test_manter_as_pastas_poe_cada_arquivo_na_subpasta_dele PASSED [ 66%]
+testes/test_z_opcoes_entrada.py::test_imagens_de_varias_pastas_viram_um_pdf_por_pasta PASSED [ 68%]
+testes/test_z_opcoes_entrada.py::test_cancelar_nao_manda_nada_e_o_que_veio_junto_segue PASSED [ 70%]
+testes/test_z_opcoes_entrada.py::test_o_que_falha_ao_sair_do_zip_e_dito_pelo_nome_e_o_resto_vai PASSED [ 72%]
+testes/test_z_opcoes_entrada.py::test_zip_estragado_e_zip_sem_nada_aproveitavel PASSED [ 74%]
+testes/test_z_opcoes_entrada.py::test_o_limite_da_plataforma_e_o_de_imagens_aparecem_antes_de_enviar PASSED [ 75%]
+testes/test_z_opcoes_entrada.py::test_o_cabecalho_diz_o_tamanho_a_transparencia_e_a_animacao PASSED [ 77%]
+testes/test_z_opcoes_entrada.py::test_so_o_webp_sem_transparencia_vira_jpeg_o_resto_png PASSED [ 79%]
+testes/test_z_opcoes_entrada.py::test_o_limite_de_pontos_vale_antes_de_decodificar PASSED [ 81%]
+testes/test_z_opcoes_entrada.py::test_webp_gif_e_bmp_seguem_para_converter_imagens_na_ordem_escolhida PASSED [ 83%]
+testes/test_z_opcoes_entrada.py::test_imagem_dentro_do_zip_tambem_e_convertida_e_vai_para_a_pasta_dela PASSED [ 85%]
+testes/test_z_opcoes_entrada.py::test_o_que_a_tela_diz_que_aceita PASSED [ 87%]
+testes/test_z_opcoes_entrada.py::test_o_dialogo_de_conversao_diz_qual_imagem_ficou_de_fora PASSED [ 88%]
+testes/test_z_opcoes_entrada.py::test_o_que_nao_saiu_do_zip_aparece_no_dialogo_de_conversao PASSED [ 90%]
+testes/test_z_opcoes_entrada.py::test_o_limite_do_pedido_vale_para_cada_pdf_e_nao_para_a_soma_das_pastas PASSED [ 92%]
+testes/test_z_opcoes_entrada.py::test_a_ordem_distingue_imagens_de_mesmo_nome PASSED [ 94%]
+testes/test_z_opcoes_entrada.py::test_o_pdf_vai_para_a_pasta_em_que_as_imagens_foram_soltas_e_o_preparo_aparece PASSED [ 96%]
+testes/test_z_opcoes_entrada.py::test_nome_utf8_sem_marca_sai_certo_sem_depender_de_macosx PASSED [ 98%]
+testes/test_z_opcoes_entrada.py::test_o_dialogo_avisa_que_a_pasta_do_zip_tem_automacao PASSED [100%]
+
+============================== warnings summary ===============================
+..\.venv\Lib\site-packages\pyhanko\sign\signers\pdf_cms.py:20
+  <projeto>\.venv\Lib\site-packages\pyhanko\sign\signers\pdf_cms.py:20: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+    from cryptography.hazmat.primitives.asymmetric.dsa import DSAPrivateKey
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: <projeto>\relatorios\testes\pytest-20261228T202408Z-repeticao.xml -
+======================= 54 passed, 1 warning in 25.89s ========================

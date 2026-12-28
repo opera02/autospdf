@@ -52,6 +52,7 @@ Cinco tamanhos. Nenhum abaixo de 12 px.
 - Alvo de clique de pelo menos 24 px. Em tela de toque, os controles crescem (`@media (pointer: coarse)`).
 - Carregando: `esqueleto("linhas" | "cartoes", quantos)`, no formato do que vem. Ao atualizar um painel já aberto, o conteúdo
   anterior fica até a resposta chegar.
+- Aviso flutuante fica sempre na frente: com uma janela aberta, a área de avisos vai para dentro dela (`levarAvisos`, em `base.js`).
 - Animação curta, só para mostrar de onde algo veio. Quem pede menos movimento no sistema não vê animação.
 
 ## Lista de ferramentas

@@ -233,3 +233,19 @@ def test_a_previa_com_paginas_vazio_marca_o_que_o_servidor_vai_marcar(op, todas)
       escolher("personalizada");
       form().todos("input").find((i) => i.id.startsWith("param-paginas-")).value = "";
       assert.equal(base.paginaPedida(app.posicaoAssinatura().paginas, 1), JSON.parse(process.argv[4]));""", _painel(op), op, todas)
+
+
+def test_o_aviso_vai_para_dentro_da_janela_aberta():
+    """A janela fica acima de tudo no navegador: fora dela, o aviso aparecia atrás, sumia no celular e o botão dele não respondia."""
+    executar("""
+      corpo.append(avisos);
+      const fechar = [], abrir = (titulo) => base.dialogo(titulo, (_, f) => fechar.push(f));
+      base.avisar("Antes.", "ok", { duracao: 0 });
+      abrir("Primeira"); abrir("Segunda");
+      const [primeira, segunda] = corpo.todos("dialog");
+      assert.equal(avisos.pai, segunda);
+      base.avisar("Durante.", "ok", { duracao: 0 });
+      fechar[0](); assert.equal(avisos.pai, segunda);      // fechou a de baixo
+      abrir("Terceira"); fechar[2](); assert.equal(avisos.pai, segunda);
+      fechar[1](); assert.equal(avisos.pai, corpo);
+      assert.deepEqual(avisos.filhos.map((x) => x.todos("p")[0].textContent), ["Antes.", "Durante."]);""")
