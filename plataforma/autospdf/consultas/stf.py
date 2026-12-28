@@ -1,4 +1,4 @@
-"""Julgados do STF por classe e número, na pesquisa de jurisprudência do próprio tribunal (VER-01, ADR 109).
+"""Julgados do STF por classe e número, na pesquisa de jurisprudência do próprio tribunal (VER-01, ADR 110).
 
 A pesquisa traz os acórdãos e as decisões de um só ministro do mesmo processo: o principal, os embargos, os agravos, as medidas cautelares. Nem toda
 decisão está nela. O que se procura diz que julgado o documento cita, e por isso nada daqui é guardado.

@@ -1,5 +1,5 @@
 """Se um processo existe, pelo número: a pesquisa de jurisprudência do tribunal (`pesquisas.py`) e, para os que não têm uma que se possa usar ou
-quando ela não acha, o Diário de Justiça Eletrônico Nacional (DJEN) e o DataJud, do CNJ (VER-01, ADR 92 e 109).
+quando ela não acha, o Diário de Justiça Eletrônico Nacional (DJEN) e o DataJud, do CNJ (VER-01, ADR 92 e 110).
 
 O número diz em que causas o escritório trabalha: não se guarda resposta nenhuma daqui. E as fontes devolvem muito mais do que o que
 se quer conferir (partes, advogados, a sentença inteira). Só passam classe, órgão, relator, datas e a ementa de acórdão, que é feita

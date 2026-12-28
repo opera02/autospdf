@@ -1,4 +1,4 @@
-"""Rotas da administração das fontes oficiais de leis e jurisprudência (VER-01, ADR 92 e 109). Só com login de quem administra a instalação:
+"""Rotas da administração das fontes oficiais de leis e jurisprudência (VER-01, ADR 92 e 110). Só com login de quem administra a instalação:
 ligar a consulta é deixar o servidor falar com sites de fora."""
 from __future__ import annotations
 

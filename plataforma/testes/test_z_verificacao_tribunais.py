@@ -1,4 +1,4 @@
-"""As pesquisas próprias dos tribunais, a do STF e as fontes de atos e leis estaduais (VER-01, ADR 109).
+"""As pesquisas próprias dos tribunais, a do STF e as fontes de atos e leis estaduais (VER-01, ADR 110).
 
 As respostas imitam a forma das de verdade, como estavam em 12/2026. Processos, nomes e decisões são inventados. A rede é de mentira, mas confere cada
 endereço com a lista verdadeira. O que se prova em cada fonte: ela acha o processo pedido e só ele; não leva nome de parte nem de advogado; e a página que

@@ -1561,6 +1561,8 @@ dialog.dialogo[open]::backdrop { animation: surgir 0.18s ease-out; }
 @media print {
   body:has(> .folha-impressao) > :not(.folha-impressao) { display: none !important; }
   body:has(> .folha-impressao) { height: auto; overflow: visible; background: none; }
+  /* no tema escuro, sem isto, o papel sai preto quando a pessoa pede os fundos */
+  :root:has(> body > .folha-impressao) { color-scheme: light; background: var(--p-white); }
   .folha-impressao { display: block; color: var(--p-black); }
   .folha-impressao :is(h1, h2, h3, p, li, dt, dd, strong, span, a, summary, blockquote) { color: var(--p-black); }
   .folha-impressao h1 { font-size: var(--font-size-xl); }
@@ -1573,4 +1575,80 @@ dialog.dialogo[open]::backdrop { animation: surgir 0.18s ease-out; }
   .folha-impressao th { overflow-wrap: break-word; }
   .folha-impressao :is(.cartao-assinatura, pre) { border: 1px solid var(--p-gray-400); background: none; box-shadow: none; }
   .folha-impressao :is(.cartao-assinatura-topo, .checagens > li, tr) { break-inside: avoid; }
+}
+
+/* ---- relatório da verificação de prompts, jurisprudência e leis: feito para o papel (verificacao_papel.js)
+   A folha usa as cores do tema claro, qualquer que seja o da tela. O fundo suave precisa ser pedido: o navegador não o imprime por conta própria. */
+@page verificacao {
+  margin: 14mm 15mm 16mm;
+  /* vazios de propósito: sem eles, o navegador põe ali a data e o título da página */
+  @top-left { content: ""; }
+  @top-center { content: ""; }
+  @top-right { content: ""; }
+  @bottom-left { content: "AutosPDF · Relatório de verificação"; color: var(--p-gray-600); font-family: var(--font-sans); font-size: var(--font-size-xs); }
+  @bottom-right { content: "Página " counter(page) " de " counter(pages); color: var(--p-gray-600); font-family: var(--font-sans); font-size: var(--font-size-xs); }
+}
+@media print {
+  .folha-verificacao { page: verificacao; padding-right: 1px; color: var(--c-text); font-size: var(--font-size-sm); line-height: 1.45; overflow-wrap: anywhere;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .folha-verificacao :is(h1, h2, h3, p, dt, dd, strong, span, blockquote), .folha-verificacao.folha-impressao li { color: inherit; }
+  .folha-verificacao :where(h1, h2, h3, p, dl, dd, blockquote) { margin: 0; }
+  .folha-verificacao p { orphans: 3; widows: 3; }
+  .folha-verificacao a { color: var(--c-accent-text); text-decoration: none; }
+
+  .papel-topo { display: flex; justify-content: space-between; align-items: center; padding-bottom: 0.625rem; border-bottom: 1px solid var(--c-border-strong);
+    color: var(--c-text-muted); font-size: var(--font-size-xs); }
+  .papel-marca { display: flex; align-items: center; gap: 0.5rem; font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); }
+  .folha-verificacao .papel-marca { color: var(--c-accent-text); }
+  .folha-verificacao h1 { margin-top: 1.125rem; font-size: var(--font-size-xl); font-weight: var(--font-weight-semibold); line-height: 1.25; }
+  .folha-verificacao .papel-subtitulo { color: var(--c-text-muted); font-size: var(--font-size-md); }
+  .folha-verificacao h2 { margin-bottom: 0.5rem; padding-bottom: 0.25rem; border-bottom: 1px solid var(--c-border-strong); font-size: var(--font-size-lg);
+    font-weight: var(--font-weight-semibold); break-after: avoid; }
+  .folha-verificacao h3 { font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); break-after: avoid; }
+  .papel-secao { margin-top: 1.5rem; }
+  .papel-secao > h2 + p { break-after: avoid; }
+  .folha-verificacao .papel-rotulo { color: var(--c-text-muted); font-size: var(--font-size-xs); font-weight: var(--font-weight-medium); break-after: avoid; }
+  .folha-verificacao .papel-lugar { color: var(--c-text-muted); font-size: var(--font-size-xs); }
+
+  .papel-ficha > div { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 0.75rem; padding: 0.125rem 0; break-inside: avoid; }
+  .folha-verificacao .papel-ficha dt { color: var(--c-text-muted); }
+  .papel-documento { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.5rem; margin-top: 0.875rem; }
+  .papel-documento > :is(:first-child, :last-child) { grid-column: 1 / -1; }
+  .papel-documento > :first-child dd { font-weight: var(--font-weight-semibold); }
+
+  .papel-resumo { display: flex; gap: 0.75rem; margin-top: 1rem; }
+  .folha-verificacao .papel-caixa { flex: 1 1 0; display: flex; flex-direction: column; gap: 0.25rem; margin: 0; padding: 0.625rem 0.75rem; border: 1px solid var(--c-border-strong);
+    background: var(--c-surface); break-inside: avoid; }
+  .folha-verificacao .alerta-erro { border-color: color-mix(in srgb, var(--c-danger) 45%, var(--p-white)); background: var(--c-danger-subtle); }
+  .folha-verificacao .alerta-aviso { border-color: color-mix(in srgb, var(--c-warning) 45%, var(--p-white)); background: var(--c-warning-subtle); }
+  .papel-caixa > strong { font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); line-height: 1.3; }
+  .papel-selos { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.125rem; }
+  .folha-verificacao .selo { flex: none; border: 1px solid var(--c-border-strong); background: var(--p-white); color: var(--c-text); }
+  .folha-verificacao .selo-indicios { border-color: var(--c-danger); color: var(--c-danger-text); }
+  .folha-verificacao .selo-inconclusiva { border-color: var(--c-warning); color: var(--c-warning-text); }
+  .folha-verificacao .selo-sem_indicios { border-color: var(--c-success); color: var(--c-success-text); }
+
+  .papel-achado { display: flow-root; padding: 0.875rem 0; border-bottom: 1px solid var(--c-border); break-inside: avoid; }
+  .folha-verificacao .papel-longo { break-inside: auto; }
+  .papel-longo > p { break-inside: avoid; break-after: avoid; }
+  .papel-achado > * + * { margin-top: 0.375rem; }
+  .papel-achado-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 0.125rem 0.5rem; break-after: avoid; }
+  .papel-trecho blockquote { margin-top: 0.125rem; padding: 0.375rem 0.625rem; border: 1px solid var(--c-border); border-radius: var(--radius-sm); background: var(--c-surface-sunken);
+    white-space: pre-wrap; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .papel-pagina { break-inside: avoid; }
+  .papel-pagina-imagens { display: flex; align-items: flex-start; gap: 0.75rem; margin-top: 0.25rem; }
+  .papel-pagina-imagens > img { height: auto; border: 1px solid var(--c-border-strong); }
+  .papel-mini { flex: none; width: 5rem; max-height: 11rem; object-fit: contain; }
+  .papel-faixa { flex: 1 1 0; min-width: 0; }
+
+  .folha-verificacao .papel-grupo { margin-top: 1rem; }
+  .papel-lido { margin-top: 0.25rem; }
+  .papel-lido > div { grid-template-columns: 12rem minmax(0, 1fr); }
+  .papel-linha { display: grid; grid-template-columns: 11.75rem minmax(0, 1fr); gap: 1rem; padding: 0.625rem 0; border-bottom: 1px solid var(--c-border); break-inside: avoid; }
+  .papel-linha-nome { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; }
+  .papel-linha-corpo > * + * { margin-top: 0.375rem; }
+  .papel-motivos, .papel-limites { margin: 0; padding-left: 1.1em; }
+  .papel-limites li + li { margin-top: 0.25rem; }
+  .papel-fim { margin-top: 1.5rem; padding-top: 0.625rem; border-top: 1px solid var(--c-border-strong); break-inside: avoid; }
+  .folha-verificacao .papel-fim p { color: var(--c-text-muted); font-size: var(--font-size-xs); }
 }

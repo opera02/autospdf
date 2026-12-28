@@ -1,4 +1,4 @@
-"""A pesquisa de jurisprudência de cada tribunal, pelo número do processo (VER-01, ADR 92 e 109).
+"""A pesquisa de jurisprudência de cada tribunal, pelo número do processo (VER-01, ADR 92 e 110).
 
 Cada função pergunta a um site e devolve os itens do processo pedido, já sem partes nem advogados. Três programas servem a vários tribunais: o eproc,
 o e-SAJ (`cjsg`, os acórdãos; `cjpg`, as sentenças) e o Falcão, da Justiça do Trabalho. Os outros têm um programa próprio.

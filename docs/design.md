@@ -43,6 +43,7 @@ Cinco tamanhos. Nenhum abaixo de 12 px.
 - O normal fica neutro: "Ativo", "Concluído" e "Sucesso" não têm cor. Só a exceção aparece. "Verificado" continua verde, porque
   informa algo que alguém pediu para conferir.
 - Marcas desenhadas sobre a página do PDF usam `--mark-*` e não mudam com o tema: o papel é branco nos dois.
+- Relatório impresso usa sempre as cores do tema claro (`data-theme="light"` na folha), e o que importa se lê também em preto e branco: a situação está escrita, não só na cor.
 - Contraste mínimo de 4,5:1 no texto e de 3:1 no contorno dos campos (`--c-border-control`).
 
 ## Formas e movimento

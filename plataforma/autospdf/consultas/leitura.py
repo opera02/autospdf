@@ -1,4 +1,4 @@
-"""O que as pesquisas dos tribunais têm em comum: abrir a resposta, achar um campo, tirar só a ementa e montar o item (VER-01, ADR 92 e 109).
+"""O que as pesquisas dos tribunais têm em comum: abrir a resposta, achar um campo, tirar só a ementa e montar o item (VER-01, ADR 92 e 110).
 
 As fontes devolvem muito mais do que o que se quer conferir (partes, advogados, a decisão inteira). O que não está em `montar_item` não passa.
 """

@@ -1,4 +1,4 @@
-"""Atos administrativos e leis dos estados (VER-01, ADR 109): resoluções, provimentos e portarias do CNJ, normas do Banco Central e do CMN e, pelo LexML,
+"""Atos administrativos e leis dos estados (VER-01, ADR 110): resoluções, provimentos e portarias do CNJ, normas do Banco Central e do CMN e, pelo LexML,
 do Senado, as leis estaduais e as instruções normativas da Receita.
 
 O CNJ e o Banco Central publicam ali tudo o que editam, e o número que não está lá não foi achado. O LexML junta o que cada órgão mandou, e nem todos
