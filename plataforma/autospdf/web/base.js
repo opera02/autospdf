@@ -183,6 +183,9 @@ export function avisar(texto, tipo = "info", { duracao = 6000 } = {}) {
   if (duracao) setTimeout(() => t.remove(), duracao);
 }
 
+/** A janela aberta fica acima de tudo no navegador, e o que está fora dela não recebe clique: os avisos vão para dentro da última que abriu. */
+function levarAvisos() { ([...document.querySelectorAll("dialog[open]")].at(-1) || document.body).append($("#avisos")); }
+
 // ------------------------------------------------------------------ diálogos
 /**
  * Abre um <dialog> modal genérico. `montar(corpo, fechar)` preenche o conteúdo.
@@ -196,10 +199,11 @@ export function dialogo(titulo, montarCorpo, { largo = false, rotuloFechar = "Fe
     const fechar = (v = null) => { valor = v; d.close(); };
     const corpo = el("div", { class: "dialogo-corpo" });
     d.append(el("div", { class: "dialogo-cabecalho" }, h, botao(rotuloFechar, { icone: "fechar", soIcone: true, classe: "fantasma", onclick: () => fechar(null) })), corpo);
-    d.addEventListener("close", () => { d.remove(); resolver(valor); });
+    d.addEventListener("close", () => { levarAvisos(); d.remove(); resolver(valor); });
     document.body.append(d);
     montarCorpo(corpo, fechar);
     d.showModal();
+    levarAvisos();
   });
 }
 

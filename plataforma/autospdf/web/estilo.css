@@ -1560,7 +1560,7 @@ dialog.dialogo[open]::backdrop { animation: surgir 0.18s ease-out; }
 .quadro-impressao { position: fixed; right: 0; bottom: 0; width: 0; height: 0; border: 0; visibility: hidden; }
 @media print {
   body:has(> .folha-impressao) > :not(.folha-impressao) { display: none !important; }
-  body:has(> .folha-impressao) { height: auto; overflow: visible; background: none; }
+  body:has(> .folha-impressao) { height: auto; min-height: 0; overflow: visible; background: none; }
   /* no tema escuro, sem isto, o papel sai preto quando a pessoa pede os fundos */
   :root:has(> body > .folha-impressao) { color-scheme: light; background: var(--p-white); }
   .folha-impressao { display: block; color: var(--p-black); }
