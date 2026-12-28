@@ -1,0 +1,102 @@
+{
+  "quando": "20261228T141022Z",
+  "url": "https://localhost:9443",
+  "mb": 150,
+  "etapas": [
+    {
+      "etapa": "partes enviadas; a que chegou estragada foi recusada e enviada de novo",
+      "ok": true,
+      "fim": "2026-12-28T14:09:18+00:00",
+      "partes": 3,
+      "segundos": 10,
+      "parte_mais_lenta_s": 3.8
+    },
+    {
+      "etapa": "arquivo montado, com o tamanho e o SHA-256 do original; a resposta veio em menos de 60 s",
+      "ok": true,
+      "fim": "2026-12-28T14:09:24+00:00",
+      "resposta_s": 5.6,
+      "montagem_s": 5.6,
+      "erro": null
+    },
+    {
+      "etapa": "as 52 páginas aparecem",
+      "ok": true,
+      "fim": "2026-12-28T14:09:27+00:00",
+      "segundos": {
+        "lista de páginas": 0.1,
+        "primeira página": 2.5,
+        "última página": 0.7
+      }
+    },
+    {
+      "etapa": "download igual ao original, e começa em menos de 60 s",
+      "ok": true,
+      "fim": "2026-12-28T14:09:30+00:00",
+      "primeiro_byte_s": 0.4,
+      "total_s": 3.2
+    },
+    {
+      "etapa": "anotar em 150 MB, sem recomeçar",
+      "ok": true,
+      "fim": "2026-12-28T14:09:41+00:00",
+      "estado": "concluido",
+      "segundos": 9,
+      "tentativas": 1,
+      "erro": null
+    },
+    {
+      "etapa": "remover_anotacoes em 150 MB, sem recomeçar",
+      "ok": true,
+      "fim": "2026-12-28T14:09:48+00:00",
+      "estado": "concluido",
+      "segundos": 6,
+      "tentativas": 1,
+      "erro": null
+    },
+    {
+      "etapa": "remover_informacao_oculta em 150 MB, sem recomeçar",
+      "ok": true,
+      "fim": "2026-12-28T14:10:04+00:00",
+      "estado": "concluido",
+      "segundos": 15,
+      "tentativas": 1,
+      "erro": null
+    },
+    {
+      "etapa": "nenhum contêiner reiniciou ou perdeu processo por falta de memória",
+      "ok": true,
+      "fim": "2026-12-28T14:10:16+00:00",
+      "plataforma": {
+        "partida": "2026-12-28T14:07:44.936852401Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      },
+      "trabalhador": {
+        "partida": "2026-12-28T14:07:52.103585524Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      },
+      "nucleo": {
+        "partida": "2026-12-28T14:05:59.904611047Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      },
+      "verificador": {
+        "partida": "2026-12-28T14:07:44.391457454Z",
+        "reinicios": 0,
+        "mortes_por_memoria": 0
+      }
+    },
+    {
+      "etapa": "pico de memória de cada contêiner desde a partida, em MB (o cache de disco conta e enche até o limite)",
+      "ok": true,
+      "fim": "2026-12-28T14:10:19+00:00",
+      "plataforma": 404,
+      "trabalhador": 966,
+      "nucleo": 969,
+      "verificador": 746
+    }
+  ],
+  "resultado": "ok"
+}

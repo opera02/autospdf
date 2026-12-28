@@ -230,6 +230,27 @@ def test_o_verificador_de_arquivo_grande_passa_por_todas_as_operacoes():
         assert catalogo.OPERACOES[op].entradas_max >= (2 if op in roteiro.COM_OUTRO else 1)
 
 
+def test_cada_operacao_do_verificador_tem_o_que_fazer(contas, executor, monkeypatch):
+    """O PDF do ensaio em miniatura passa por todas, com o laço de verdade. Estar na lista não basta: “Remover comentários” recebia um PDF sem comentário."""
+    sys.path.insert(0, str(RAIZ / "scripts"))
+    import verificar_arquivo_grande as roteiro
+
+    ana, feitas = contas["ana"], []
+    folha = b"<</Type/XObject/Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray/Length 1>>stream\n\xf0\nendstream"
+    paginas = roteiro.escrever_pdf(arquivo := io.BytesIO(), [folha], 2 * MB, 28)
+    assert paginas >= 30                                               # a “Organizar páginas” do ensaio pede 30
+    grande, outro = [ana.enviar(n, d).json()["versao_atual"]["id"] for n, d in (("Autos.pdf", arquivo.getvalue()), ("Folhas.pdf", sinteticos.peticao()))]
+    esperar = roteiro.esperar
+    monkeypatch.setattr(roteiro, "esperar", lambda *a: (executor.executar_pendentes(), esperar(*a))[1])
+    monkeypatch.setattr(roteiro.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(roteiro, "etapa", lambda nome, ok, **det: feitas.append((nome.split()[0].rstrip(":"), ok, det)))
+    monkeypatch.setitem(roteiro.OPERACOES, "dividir_tamanho", {"criterio": "tamanho", "valor": 1})
+    demoradas = {"ocr", "efeito_digitalizacao", "tarjar_regioes", "separar_fotos"}   # desenham as páginas: sempre têm o que fazer
+    roteiro.rodar(SimpleNamespace(c=ana), [op for op in roteiro.OPERACOES if op not in demoradas], grande, outro, paginas, 2, None, 60)
+    faltou = {op: det for op, ok, det in feitas if not ok and (det.get("erro") or {}).get("codigo") != "funcao_desativada"}   # falta o Ghostscript aqui
+    assert faltou == {} and {op for op, _ok, _det in feitas} == set(roteiro.OPERACOES) - demoradas
+
+
 def test_o_pdf_do_verificador_tem_metadados_para_remover():
     """Sem eles, “Remover informação oculta” não tinha o que fazer e o ensaio contava como falha."""
     sys.path.insert(0, str(RAIZ / "scripts"))

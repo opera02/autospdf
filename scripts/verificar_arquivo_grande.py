@@ -75,9 +75,9 @@ OPERACOES |= {
     "preencher_formulario": {"valores": {"nome": "Maria"}}, "desbloquear_formulario": {}, "exportar_formulario": {},
     "adicionar_anexos": {"arquivos": [{"nome": "nota.txt", "conteudo": base64.b64encode(b"ola").decode()}]}, "renomear_anexo": {"anexo": 1, "novo_nome": "outra.txt"},
     "extrair_anexos": {}, "excluir_anexos": {"anexos": [1]}, "informacoes_pdf": {}, "verificar_pdfa": {}, "javascript_pdf": {}, "informacao_oculta": {}, "verificar_prompts_citacoes": {},
-    "remover_informacao_oculta": {"categorias": ["metadata"]}, "remover_anotacoes": {}, "verificar_acessibilidade": {}, "corrigir_acessibilidade": {"titulo": "Autos"}, "renomear_pelo_titulo": {},
+    "remover_informacao_oculta": {"categorias": ["metadata"]}, "verificar_acessibilidade": {}, "corrigir_acessibilidade": {"titulo": "Autos"}, "renomear_pelo_titulo": {},
     "ler_ocr": {"paginas": "1"}, "ler_paragrafos": {"paginas": "2"}, "anotar": {"tipo": "nota", "texto": "Conferir", "areas": [{"pagina": 1, "x": 0.2, "y": 0.2, "largura": 0.05, "altura": 0.05}]},
-    "desenhar": {"desenhos": [{"pagina": 1, "tipo": "elipse", "cor": "#D32F2F", "espessura": 2, "pontos": [[0.1, 0.1], [0.4, 0.2]]}]}, "substituir_texto": {"procurar": "honorários", "substituir": "custas", "paginas": "2"},
+    "remover_anotacoes": {}, "desenhar": {"desenhos": [{"pagina": 1, "tipo": "elipse", "cor": "#D32F2F", "espessura": 2, "pontos": [[0.1, 0.1], [0.4, 0.2]]}]}, "substituir_texto": {"procurar": "honorários", "substituir": "custas", "paginas": "2"},
     "pdf_para_imagens": {"dpi": 72}, "pdf_para_cbz": {"dpi": 72}, "pdf_para_word": {}, "pdf_para_powerpoint": {}, "pdf_para_texto": {}, "pdf_para_markdown": {}, "pdf_para_excel": {},
     "pdf_para_csv": {}, "pdf_para_html": {}, "pdf_para_xml": {}, "pdf_para_epub": {}}
 FORA = {"aplicar_revisao_ocr", "editar_paragrafos", "editar_campos", "recuperar_revisao", "executar_javascript", "remover_assinatura_digital", "gravar_comentarios", "carimbo_tempo",
@@ -85,7 +85,8 @@ FORA = {"aplicar_revisao_ocr", "editar_paragrafos", "editar_campos", "recuperar_
 CONVERSOES = ("converter_office", "converter_imagens")
 COM_OUTRO = {"unir", "bates_varios", "sobrepor", "comparar"}   # o segundo PDF é o das folhas, pequeno
 RESULTADO_DE = {"remover_senha": "proteger_senha", "renomear_anexo": "adicionar_anexos", "extrair_anexos": "adicionar_anexos", "excluir_anexos": "adicionar_anexos",
-                "dividir_capitulos": "editar_marcadores", "preencher_formulario": "criar_campos", "desbloquear_formulario": "criar_campos", "exportar_formulario": "criar_campos"}
+                "dividir_capitulos": "editar_marcadores", "preencher_formulario": "criar_campos", "desbloquear_formulario": "criar_campos", "exportar_formulario": "criar_campos",
+                "remover_anotacoes": "anotar"}   # sem um comentário, ela só responde que não há o que remover
 NADA_A_FAZER = {"sem_folha_separadora", "sem_fotos", "sem_tabelas", "sem_margens", "sem_paginas_em_branco", "sem_correcao", "nada_a_fazer"}   # leu tudo e respondeu
 
 
@@ -271,6 +272,34 @@ def conferir_ocr(s: Sessao, resultado: dict, paginas: int) -> dict:
     return {"ok": len(pdf.pages) == paginas and certas == len(olhadas), "paginas_conferidas": len(olhadas), "com_o_texto_certo": certas}
 
 
+def rodar(s: Sessao, operacoes: list[str], vid: str, outro: str, paginas: int, mb: int, pasta: str | None, limite_s: float) -> None:
+    """Uma operação de cada vez, na ordem dada: a que usa o resultado de outra vem depois dela."""
+    feitas, recusadas = {}, set()
+    for op in operacoes:
+        if op in CONVERSOES:
+            converter(s, op, mb, pasta, limite_s)
+            continue
+        anterior = RESULTADO_DE.get(op)
+        if anterior and anterior not in feitas:
+            etapa(f"{op}: usa o resultado de {anterior}, que não há", anterior in recusadas)
+            continue
+        tid, recusa = pedir(s, op, [feitas[anterior] if anterior else vid, *([outro] if op in COM_OUTRO else [])])
+        if recusa:
+            recusadas.add(op)
+            etapa(f"{op}: não cabe nesta instalação, recusada antes de começar", True, mensagem=recusa)
+            continue
+        t = esperar(s, {op: tid}, limite_s)[op]
+        resultado, extra = t.pop("resultado"), {}
+        if op == "ocr" and t["estado"] == "concluido":
+            extra = conferir_ocr(s, resultado, paginas)
+        if inconclusivas := sem_verificar(resultado):
+            extra = {"ok": False, "tarjas_sem_verificar": inconclusivas}
+        if resultado.get("saidas"):
+            feitas[op] = resultado["saidas"][0]["versao_id"]
+        nada = (t.get("erro") or {}).get("codigo") in NADA_A_FAZER
+        etapa(f"{op} em {mb} MB, sem recomeçar", (t["estado"] == "concluido" or nada) and t.get("tentativas") in (None, 1) and extra.pop("ok", True), **t, **extra)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", required=True)
@@ -317,30 +346,7 @@ def main() -> None:
         etapa("download igual ao original, e começa em menos de 60 s", soma.hexdigest() == versao["sha256"] and primeiro < 60,
               primeiro_byte_s=round(primeiro, 1), total_s=round(time.monotonic() - t0, 1))
 
-        feitas, recusadas = {}, set()
-        for op in operacoes:
-            if op in CONVERSOES:
-                converter(ana, op, a.mb, a.pasta_temporaria, a.prazo_min * 60)
-                continue
-            anterior = RESULTADO_DE.get(op)
-            if anterior and anterior not in feitas:
-                etapa(f"{op}: usa o resultado de {anterior}, que não há", anterior in recusadas)
-                continue
-            tid, recusa = pedir(ana, op, [feitas[anterior] if anterior else vid, *([outro] if op in COM_OUTRO else [])])
-            if recusa:
-                recusadas.add(op)
-                etapa(f"{op}: não cabe nesta instalação, recusada antes de começar", True, mensagem=recusa)
-                continue
-            t = esperar(ana, {op: tid}, a.prazo_min * 60)[op]
-            resultado, extra = t.pop("resultado"), {}
-            if op == "ocr" and t["estado"] == "concluido":
-                extra = conferir_ocr(ana, resultado, paginas)
-            if inconclusivas := sem_verificar(resultado):
-                extra = {"ok": False, "tarjas_sem_verificar": inconclusivas}
-            if resultado.get("saidas"):
-                feitas[op] = resultado["saidas"][0]["versao_id"]
-            nada = (t.get("erro") or {}).get("codigo") in NADA_A_FAZER
-            etapa(f"{op} em {a.mb} MB, sem recomeçar", (t["estado"] == "concluido" or nada) and t.get("tentativas") in (None, 1) and extra.pop("ok", True), **t, **extra)
+        rodar(ana, operacoes, vid, outro, paginas, a.mb, a.pasta_temporaria, a.prazo_min * 60)
         juntas = {op: tid for op in ("dividir", "dividir_tamanho") if op in operacoes and (tid := pedir(ana, op, [vid])[0])}
         if len(juntas) == 2:
             fim = esperar(ana, juntas, 2 * a.prazo_min * 60)
