@@ -1,10 +1,10 @@
 {
  "bomFormat": "CycloneDX",
  "specVersion": "1.6",
- "serialNumber": "urn:uuid:188a8319-e3f7-4149-9387-431e39239d11",
+ "serialNumber": "urn:uuid:6bed0f75-845c-4c8d-b7c2-432c3dd42822",
  "version": 1,
  "metadata": {
-  "timestamp": "2026-12-21T22:31:21+00:00",
+  "timestamp": "2026-12-27T02:47:01+00:00",
   "component": {
    "type": "application",
    "name": "autospdf",
@@ -89,6 +89,29 @@
    ],
    "purl": "pkg:generic/autospdf@0.1.0",
    "bom-ref": "pkg:generic/autospdf@0.1.0",
+   "licenses": [
+    {
+     "expression": "AGPL-3.0-only"
+    }
+   ]
+  },
+  {
+   "type": "library",
+   "name": "autospdf-traco",
+   "version": "1.0.0",
+   "group": "verificador",
+   "properties": [
+    {
+     "name": "autospdf:componente",
+     "value": "verificador"
+    },
+    {
+     "name": "autospdf:fonte",
+     "value": "plataforma/traco/Cargo.toml"
+    }
+   ],
+   "purl": "pkg:generic/autospdf-traco@1.0.0",
+   "bom-ref": "pkg:generic/autospdf-traco@1.0.0",
    "licenses": [
     {
      "expression": "AGPL-3.0-only"
@@ -13279,7 +13302,7 @@
    "hashes": [
     {
      "alg": "SHA-256",
-     "content": "abddf28dde9a2301b75f02e4b4bac298a24e11025efbeba92288f9aef7ff42b1"
+     "content": "34dde5050d587dff25f6caa622b02e946b444e2170ba4f1ed4074caed229de40"
     }
    ]
   },

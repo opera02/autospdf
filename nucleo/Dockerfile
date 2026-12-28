@@ -74,14 +74,14 @@ FROM ${RUNTIME_IMAGE} AS runtime
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     TESS_BASE_PATH=/usr/share/tesseract-ocr/5/tessdata
-# Dependências nativas usadas pelo núcleo: Ghostscript, qpdf, poppler, Tesseract (por/eng),
+# Dependências nativas usadas pelo núcleo: Ghostscript, qpdf, poppler, Tesseract (por/eng/spa),
 # OCRmyPDF (venv), unpaper, pngquant. Sem LibreOffice: o núcleo converte Office com a
 # biblioteca stirling-office-convert (ver docs/analise.md, seção 4).
 RUN set -eux; apt-get update; \
     apt-get install -y --no-install-recommends \
       ca-certificates tini curl fontconfig \
       ghostscript qpdf poppler-utils unpaper pngquant \
-      tesseract-ocr tesseract-ocr-por tesseract-ocr-eng tesseract-ocr-osd \
+      tesseract-ocr tesseract-ocr-por tesseract-ocr-eng tesseract-ocr-spa tesseract-ocr-osd \
       python3 python3-venv libxml2 libxslt1.1 \
       fonts-dejavu fonts-liberation2 fonts-noto-core \
       libfreetype6 libfontconfig1 libx11-6 libxext6 libxrender1 libxtst6 libxi6; \

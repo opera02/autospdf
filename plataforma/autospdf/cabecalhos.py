@@ -11,6 +11,11 @@ CAMPOS = {"cabecalho_esquerda": "header_left", "cabecalho_centro": "header_cente
 BRASILIA = dt.timezone(dt.timedelta(hours=-3))  # sem horário de verão desde 2019
 
 
+def hoje(agora: dt.datetime | None = None) -> dt.date:
+    """O dia em Brasília. O contêiner anda em UTC: das 21h à meia-noite, ele já está no dia seguinte."""
+    return (agora or dt.datetime.now(dt.timezone.utc)).astimezone(BRASILIA).date()
+
+
 def problema(params: dict) -> str | None:
     """Motivo para recusar os textos do pedido, ou None."""
     textos = [params.get(c, "") for c in CAMPOS]
@@ -39,10 +44,10 @@ def _faixas(paginas: list[int]) -> list[list[int]]:
     return faixas
 
 
-def montar(params: dict, paginas: list[int], total: int, hoje: dt.date | None = None) -> tuple[dict, dict[int, list[str]]]:
+def montar(params: dict, paginas: list[int], total: int, dia: dt.date | None = None) -> tuple[dict, dict[int, list[str]]]:
     """(argumentos de `cabecalho_rodape` do PdfCraft, textos esperados em cada página). Sem número inicial, {pagina} é o número
     real da página; como o componente conta só as páginas marcadas, cada trecho contínuo vira um passo."""
-    data = (hoje or dt.datetime.now(BRASILIA).date()).strftime("%d/%m/%Y")
+    data = (dia or hoje()).strftime("%d/%m/%Y")
     originais = {CAMPOS[c]: params[c].strip().replace("{data}", data) for c in CAMPOS if params.get(c, "").strip()}
     faixas, inicio = _faixas(paginas), params.get("inicio")
     numerado = any("{pagina}" in t for t in originais.values())

@@ -241,7 +241,7 @@ Para conferir também as funções das etapas 1 a 3, rode o verificador compleme
     --admin-email admin@exemplo.local --admin-senha-arquivo ./segredos/admin_senha.txt --registros
 ```
 
-São 79 checagens com a página da web desligada (o padrão). Com ela ligada e `--pagina-publica` (seção 4.8.1), são 80. O relatório fica em `relatorios/testes/verificacao-funcoes-*.json`.
+São 119 checagens com a página da web desligada (o padrão). Com ela ligada e `--pagina-publica` (seção 4.8.1), são 120. Sem `--registros` é uma a menos; com `--testar-email`, uma a mais. O relatório fica em `relatorios/testes/verificacao-funcoes-*.json`.
 
 Por fim, confira o isolamento entre os contêineres (portas, privilégios, limites, chaveiro só leitura, sem internet, núcleo sem acesso ao banco). Rode na própria máquina do Docker. Com `--recriar`, todos os contêineres são recriados para provar que os dados permanecem, o que deixa o serviço fora do ar por alguns segundos:
 
@@ -259,6 +259,7 @@ Para ver como a máquina se comporta com muitos arquivos de 90 MB e logins ao me
 | Logs | `docker compose logs -f plataforma trabalhador` (sem nomes de arquivos nem conteúdo) |
 | Parar / subir | `docker compose stop` / `docker compose up -d` |
 | Atualizar | Ajuste `upstream.lock` (depois de testar), `./scripts/obter-upstream.sh`, `docker compose up -d --build` |
+| Abertura rápida, preto e branco ou espanhol no OCR não aparecem na tela | **Instalação feita até 2026-12-27:** esses programas entraram depois nas imagens da plataforma e do núcleo, que têm a mesma etiqueta. Compile de novo com `docker compose build nucleo plataforma` e suba com `docker compose up -d`. A opção que depende de um programa que falta não aparece |
 | Mais capacidade | Aumente `AUTOSPDF_TRABALHADORES` ou rode `docker compose up -d --scale trabalhador=2` |
 | Limites de uso | `AUTOSPDF_MAX_TRABALHOS_ABERTOS` (trabalhos por pessoa, 300) e `AUTOSPDF_MAX_ENTRADAS_MB` (soma dos arquivos de um trabalho, 300). Ao aumentar o segundo, aumente também a memória do trabalhador e do núcleo (seção “Arquivos acima de 100 MB”). `AUTOSPDF_MEMORIA_DOCUMENTOS_MB` (400) é quanto de documento a plataforma mantém na memória ao mesmo tempo: ao aumentar esse valor ou `AUTOSPDF_MAX_UPLOAD_MB`, aumente também `AUTOSPDF_MEMORIA_PLATAFORMA`. `AUTOSPDF_DISCO_TEMPORARIO_MB` (4096) limita os envios em andamento e as cópias temporárias, que ficam cifrados no volume `dados`. Sem lugar, o pedido espera alguns segundos e depois responde "O servidor está ocupado com outros arquivos". Os demais estão em [`arquitetura.md`](arquitetura.md), seção 5 |
 | Memória do núcleo | O `/tmp` do núcleo é memória e conta em `AUTOSPDF_MEMORIA_NUCLEO` (3g). Deixe `AUTOSPDF_TMP_NUCLEO` pelo menos 1,5 GB abaixo dele. Com 3 GB, ele recebe até cerca de 245 MB de uma vez, contando todos os arquivos do pedido. **Instalação feita até 2026-12-22:** o `.env` traz `AUTOSPDF_TMP_NUCLEO=4g`; troque por `1536m`. O OCR de arquivos grandes vai em blocos de 20 páginas e não cresce com o arquivo (ADR 77) |
@@ -313,6 +314,7 @@ Ao compartilhar com uma pessoa ou equipe, o dono escolhe o papel: **leitor** (l�
 - Na barra da lista de arquivos, o botão **Enviar do celular** (ícone de celular) abre um QR Code para a pasta aberta (ou “/Do celular”). O celular lê o código e abre uma página só de envio: tira fotos (viram um PDF) ou escolhe PDFs. Nada é listado nem lido pelo celular.
 - O QR Code leva a `AUTOSPDF_URL_PUBLICA`. **Esse endereço precisa abrir no celular**, em geral pela rede Wi-Fi do escritório, com um certificado que o celular aceite. Com `AUTOSPDF_TLS=internal`, o celular não confia na CA interna do Caddy: use um certificado próprio do escritório ou instale a CA nos aparelhos.
 - O envio vale 15 minutos (até 60), 30 envios de até 30 fotos, e cada pessoa tem até 3 abertos. Encerrar na tela invalida o código na hora.
+- **Assinatura feita no celular:** nas ferramentas que pedem a imagem da assinatura, a aba “Pelo celular” mostra um QR Code do mesmo tipo, que depende do mesmo endereço. A pessoa desenha com o dedo ou fotografa o papel, e a imagem aparece no computador, que ainda precisa executar a ferramenta. Vale 10 minutos e uma imagem.
 
 ### 4.3.4 Políticas obrigatórias
 
@@ -644,6 +646,47 @@ O que saber antes de ligar:
 - Com vários servidores, use a sobreposição e os mesmos valores em todos.
 - **Depois de mudar o `.env` ou a senha:** repita o passo 3 com `--force-recreate plataforma trabalhador` no fim. Para desligar, suba sem a sobreposição.
 
+### 4.8.3 Internet da conferência de jurisprudência e leis (opcional)
+
+A ferramenta **Verificar prompts, jurisprudência e leis** funciona sem internet: procura ordens escondidas para IA, compara as citações com tabelas oficiais que vêm no programa (súmulas e temas do STF, do STJ e do TST, incidentes e súmulas de outros tribunais, leis federais) e aponta sobras de rascunho, como campo por preencher, data que não existe e resposta de IA colada no texto. Com a internet ligada, também pergunta às fontes oficiais se a lei, o artigo, a súmula, o tema, o acórdão do STJ ou o processo existe, e mostra o que elas dizem.
+
+Desligada por padrão. Quem acessa a internet é um contêiner separado, o `consultas`, sem banco, arquivos nem os segredos dos outros serviços.
+
+1. Numa instalação que já existia, crie o segredo que falta: `./scripts/gerar-segredos.sh` (os existentes são mantidos).
+2. Suba com a sobreposição, junto das que você já usa:
+
+   ```sh
+   docker compose -f compose.yaml -f compose.consultas-oficiais.yaml up -d
+   ```
+
+3. Em Administração → Configurações, ligue a consulta e use **Testar** nas fontes que têm o botão. Subir o serviço não basta. Para desligar, desligue na tela: dali em diante nada mais sai, e as verificações em andamento terminam só com as tabelas do programa. Outra forma é subir sem a sobreposição, com `--remove-orphans`.
+
+**No firewall**, o serviço `consultas` só precisa de DNS e da porta 443 para estes endereços. Bloqueie ali também as redes internas, como segunda barreira.
+
+| Fonte | Endereço | O que confere |
+|---|---|---|
+| Senado Federal, dados abertos | `legis.senado.leg.br` | Se a lei federal existe, a data, a ementa e se foi revogada |
+| Normas.leg.br, Congresso Nacional | `normas.leg.br` | O texto do artigo citado |
+| STJ, dados abertos | `dadosabertos.web.stj.jus.br` | Temas repetitivos e acórdãos com espelho publicado (os anteriores a maio de 2022 vêm num arquivo único) |
+| CNJ, Banco Nacional de Precedentes (Pangea) | `pangeabnp.pdpj.jus.br` | Súmulas e temas do STF, temas do TST e da TNU, IRDR, IAC e súmulas que cada tribunal mandou ao banco, e as ações de controle concentrado do STF que estão nele |
+| TJDFT | `jurisdf.tjdft.jus.br` | Processo, pelo número |
+| TJPR | `portal.tjpr.jus.br` | Processo, pelo número |
+| TJSP: sentenças do 1º grau e o eproc, este com decisões também do 2º grau | `esaj.tjsp.jus.br`, `eproc1g.tjsp.jus.br` | Processo, pelo número |
+| CNJ, Diário de Justiça Eletrônico Nacional | `comunicaapi.pje.jus.br` | Processo, pelo número |
+| CNJ, DataJud (só com chave) | `api-publica.datajud.cnj.jus.br` | Processo, pelo número |
+
+O que saber antes de ligar:
+
+- **O que sai:** o número da lei, do artigo, da súmula, do tema ou do acórdão. O documento, os nomes e os trechos não saem. Cada site vê o endereço IP do servidor.
+- **Número de processo só sai quando a pessoa marca essa opção no pedido**, porque diz em que causas o escritório trabalha. O serviço não guarda esse número nem o registra.
+- **O programa se identifica como programa**, com um nome genérico que não diz qual sistema ou escritório pergunta, e respeita as regras de cada site. O STJ pede 10 segundos entre um pedido e outro: um documento com muitos acórdãos demora.
+- **Uma fonte pode recusar o seu servidor.** Há sites que bloqueiam faixas inteiras de endereços IP, e a saída por VPN costuma estar entre elas. O programa não insiste: deixa a fonte em repouso por pelo menos 15 minutos, confere com o que tem e diz no relatório quem não respondeu.
+- **Tempo:** as consultas de um documento somam no máximo 10 minutos. O relatório diz quantas ficaram para depois. Verificar de novo continua de onde parou nas leis, nos temas e nos acórdãos; os processos são perguntados outra vez, porque o número deles não fica guardado.
+- **Ficam de fora:** os sites do STF (recusam o programa, e a pesquisa pede uma prova contra robôs), a pesquisa do STJ e a do 2º grau do TJSP no e-SAJ (pedem a mesma prova), TST e TJRS (não permitem robôs) e os demais tribunais. Do STF, o Banco Nacional de Precedentes supre as súmulas, os temas e o processo em que cada tema foi julgado. Nas citações de tribunais, o relatório traz o endereço da pesquisa ou da página do tribunal, para a pessoa conferir.
+- **O Banco Nacional de Precedentes tem o que cada tribunal mandou**, e nem todos mandam tudo ou mantêm em dia. Quando a lista de um tribunal está incompleta, o relatório diz “não conferida”, e não “não encontrada”.
+- **DataJud** é opcional. A chave é pública, mas os termos de uso do CNJ têm condições. Leia-os e, se o seu uso couber neles, preencha `AUTOSPDF_DATAJUD_CHAVE` no `.env`.
+- O volume `consultas_dados` guarda o que já foi baixado das fontes, só dado público. Não entra no backup e pode ser apagado sem perda.
+
 ### 4.9 Login único (OIDC ou SAML) e provisionamento SCIM (opcional)
 
 Desligados numa instalação nova. O provedor de identidade do escritório (Entra ID, Google Workspace, Keycloak, Authentik, Okta...) só confirma quem é a pessoa. Contas, papéis e equipes continuam definidos em Administração. Decisões em [`arquitetura.md`](arquitetura.md), ADR 58.
@@ -871,6 +914,7 @@ O AutosPDF publica as métricas de todos os servidores do conjunto em `/api/v1/m
   - Cabeçalhos CSP estrita, HSTS, `nosniff`, `DENY` e `no-referrer`.
   - Telemetria do núcleo desligada. Envio a serviços externos desligado.
   - Página da web para PDF desligada; quando ligada, roda num serviço isolado que só abre endereços públicos (seção 4.8.1).
+  - Consulta a fontes oficiais de leis e jurisprudência desligada; quando ligada, roda num serviço isolado que recebe só o identificador da citação (seção 4.8.3).
   - Busca de listas de revogados e raízes da ICP-Brasil desligada; quando ligada, roda num serviço isolado que só abre os endereços liberados das autoridades (seção 4.3.9).
   - Assistente de IA desligado por padrão. Com provedor externo, cada envio pede a confirmação de quem usa. As ações propostas pelo modelo são validadas no servidor e só rodam depois de confirmadas.
 
@@ -885,11 +929,16 @@ python -m venv .venv && .venv/Scripts/pip install -e "plataforma[teste]" -c plat
 ./scripts/nucleo-local.sh compilar && ./scripts/nucleo-local.sh executar            # núcleo em 127.0.0.1:8180
 mkdir -p build && cp -r upstream/pdfcraft build/pdfcraft-src && sh plataforma/ajustar-pdfcraft.sh build/pdfcraft-src
 (cd build/pdfcraft-src && cargo build --release --locked -p pdfcraft-cli --no-default-features --target-dir ../pdfcraft-target)
+(cd plataforma/traco && cargo build --release --locked --target-dir ../../build/traco-target)   # preto e branco do “Comprimir”; os testes dele: cargo test --locked
+# abertura rápida do “Comprimir”: qpdf 11 ou mais novo no PATH, ou o caminho em AUTOSPDF_QPDF (nos testes, AUTOSPDF_TESTE_QPDF).
+# cores para gráfica (CMYK): Ghostscript no PATH do núcleo; nos testes, no PATH ou em AUTOSPDF_TESTE_GS.
+# Sem o qpdf, a tela não mostra a abertura rápida. Sem o Ghostscript, a opção CMYK aparece, mas a conversão falha e avisa que a função está desligada no núcleo.
 .venv/Scripts/python scripts/dev_local.py --novo       # plataforma em http://127.0.0.1:8000 (PostgreSQL embutido)
 #   --nuvem-simulada liga o Google Drive e o Microsoft com os simuladores dos testes (página de consentimento local)
 #   --ia-simulada [local|externo] liga o assistente de IA com os modelos simulados dos testes (nada sai para a rede)
 #   --pagina-simulada liga a página da web em PDF com um site sintético local (http://site.teste/)
 #   --icp-simulada liga a busca da ICP-Brasil com autoridades sintéticas e grava PDFs e o pacote de raízes de teste em build/dev/icp-simulada/
+#   --consultas-simuladas sobe a consulta de jurisprudência e leis com sites oficiais sintéticos (nada sai para a rede); ligue-a em Configurações
 #   --tsa-simulada liga o carimbo de tempo com a autoridade simulada dos testes (porta 18318; pare o dev_local antes da suíte)
 #   --keycloak-teste liga OIDC, SAML e SCIM com o Keycloak de teste (antes: scripts/keycloak_teste.py subir; --sso-exclusivo opcional)
 # login único contra um Keycloak real, local e descartável (contêiner autospdf-teste-kc, portas 18080/18444 só em 127.0.0.1):

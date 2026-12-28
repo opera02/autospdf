@@ -1,4 +1,4 @@
-"""Leitor mínimo e defensivo do contêiner OLE2 (Word, Excel e PowerPoint 97-2003): nomes das entradas e conteúdo de um fluxo.
+"""Leitor mínimo e defensivo do contêiner OLE2 (Word, Excel e PowerPoint 97-2003 e mensagens .msg): nomes, pastas e conteúdo de fluxos.
 
 Tudo aqui é dado do remetente: cada cadeia de setores tem tamanho máximo, e as tabelas ficam em bytes, sem virar listas de
 números, para que a memória usada acompanhe o tamanho do arquivo.
@@ -61,6 +61,9 @@ class Ole2:
         if not self.entradas or self.entradas[0].tipo != 5:
             raise Ole2Invalido
         self._mini_fat = self._cadeia(inicio_mini) if inicio_mini < _FIM - 2 else b""
+        self._mini: bytes | None = None
+        self.lidos = 0   # soma do que já foi entregue: entradas que apontam para a mesma cadeia não podem multiplicar o trabalho
+        self.visitadas = 0   # e pastas que apontam para a mesma árvore também não
         self.raiz = {e.nome: e for e in self._irmaos(self.entradas[0].filho)}
 
     def _setor(self, i: int) -> memoryview:
@@ -100,6 +103,9 @@ class Ole2:
             if i >= len(self.entradas) or i in vistos:
                 raise Ole2Invalido
             vistos.add(i)
+            self.visitadas += 1
+            if self.visitadas > 2 * MAX_ENTRADAS:
+                raise Ole2Invalido
             e = self.entradas[i]
             yield e
             pilha += [e.esquerda, e.direita]
@@ -108,20 +114,28 @@ class Ole2:
         """Nomes de todas as entradas, em qualquer pasta."""
         return {e.nome for e in self.entradas if e.tipo in (1, 2)}
 
+    def filhos(self, pasta: Entrada) -> dict[str, Entrada]:
+        return {e.nome: e for e in self._irmaos(pasta.filho)}
+
     def ler(self, nome: str) -> bytes:
-        e = self.raiz.get(nome)
+        return self.conteudo(self.raiz.get(nome))
+
+    def conteudo(self, e: Entrada | None) -> bytes:
         if e is None or e.tipo != 2:
             raise Ole2Invalido
         if e.tamanho >= _CORTE:
             d = self._cadeia(e.inicio)
         else:
-            base, partes, i = self._cadeia(self.entradas[0].inicio), [], e.inicio
+            if self._mini is None:
+                self._mini = self._cadeia(self.entradas[0].inicio)
+            base, partes, i = self._mini, [], e.inicio
             while i != _FIM:
                 if len(partes) > _CORTE // 64:
                     raise Ole2Invalido
                 partes.append(base[i * 64:i * 64 + 64])
                 i = self._seguinte(self._mini_fat, i)
             d = b"".join(partes)
-        if len(d) < e.tamanho:
+        self.lidos += len(d)
+        if len(d) < e.tamanho or self.lidos > 2 * len(self.dados) + (1 << 20):
             raise Ole2Invalido
         return d[:e.tamanho]

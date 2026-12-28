@@ -5,10 +5,13 @@ que o PdfCraft leu na página. Nada é criado: a proposta vai para a mesma tela 
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 
 import pytest
+from pypdf import PdfWriter
+from pypdf.generic import FloatObject, NameObject
 
 from autospdf import campos_ia, sinteticos
 from test_x_ia import INJECAO, externo, local, restaurar  # noqa: F401  (fixtures)
@@ -60,6 +63,16 @@ def test_campos_saem_do_texto_com_posicao_calculada_no_servidor(contas, local, e
     # a proposta entra em "Criar campos" sem ajuste
     _, t = ana.operar("criar_campos", [vid], executor, campos=r.json()["campos"])
     assert t["estado"] == "concluido", t["erro"]
+
+
+def test_na_pagina_com_escala_propria_o_campo_fica_no_mesmo_lugar(contas, local):
+    """UserUnit: o componente lê em pontos já multiplicados por ela, e o campo saía fora do lugar."""
+    ana, w, b = contas["ana"], PdfWriter(clone_from=io.BytesIO(_formulario())), io.BytesIO()
+    w.pages[0][NameObject("/UserUnit")] = FloatObject(2)
+    w.write(b)
+    um, dois = ({c["nome"]: [c[k] for k in ("x", "y", "largura", "altura")] for c in _pedir(ana, _versao(ana, pdf),
+        paginas="1").json()["campos"]} for pdf in (_formulario(), b.getvalue()))
+    assert dois["solteiro"] == pytest.approx(um["solteiro"], abs=0.005) and dois["casado"] == pytest.approx(um["casado"], abs=0.005)
 
 
 def test_o_que_o_modelo_inventa_e_descartado(contas, local):

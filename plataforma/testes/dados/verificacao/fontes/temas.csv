@@ -1,0 +1,7 @@
+﻿sequencialPrecedente,tipoPrecedente,numeroPrecedente,dataPrimeiraAfetacao,dataJulgamento,dataPublicacaoAcordao,situacao,questaoSubmetidaAJulgamento,teseFirmada,orgaoJulgador,numeroRepercussaoGeralSTF
+1,Tema,901,2020-01-10,2021-02-03,2021-03-04,Trânsito em Julgado,"Definir se o exemplo, com vírgula, vale.","<p>1) O exemplo vale.</p>
+2) E a segunda linha também.",S2,33
+1,Tema,901,2020-01-10,2021-02-03,2021-03-04,Trânsito em Julgado,"Definir se o exemplo, com vírgula, vale.","<p>1) O exemplo vale.</p>
+2) E a segunda linha também.",S2,200
+2,Controvérsia,902,2020-01-10,,,Vinculada a Tema,Questão de controvérsia,,S1,
+3,,903,2026-09-01,,,Relevância reconhecida,Questão com relevância,,CE,

@@ -40,7 +40,7 @@ build-backend = "setuptools.build_meta"
 include = ["autospdf*"]
 
 [tool.setuptools.package-data]
-autospdf = ["migracoes/*.sql", "web/*"]
+autospdf = ["migracoes/*.sql", "web/*", "verificacao/dados/*", "verificacao/dados/leis/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["testes"]

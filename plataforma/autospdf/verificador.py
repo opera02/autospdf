@@ -11,7 +11,10 @@ pasta do /tmp e dela para a resposta, em blocos; a pasta é apagada antes de a r
   POST /cabecalho um PDF empacotado com o pedido (ver conferir_cabecalho); devolve o PDF com cabeçalho e rodapé
   POST /campos    corpo = PDF; devolve as lacunas do formulário impresso, sem criar nada
   POST /linhas    um PDF empacotado com as páginas; devolve as linhas de texto e os espaços de marcar, com a posição
-  POST /ocr/ler   um PDF empacotado com {idioma, paginas}; devolve {"leitura"} (palavras, caixas e confiança), sem alterar o PDF
+  POST /buscar    um PDF empacotado com {termo}; devolve {"busca"}: a página e a posição de cada ocorrência, sem texto nenhum
+  POST /texto     um PDF empacotado com {pagina, area}; devolve {"copia"}: o texto da página, ou o da área
+  POST /letras    um PDF empacotado com {pagina}; devolve {"letras"}: as linhas da página com a caixa de cada letra, para selecionar na tela
+  POST /ocr/ler   um PDF empacotado com {idioma, paginas, rapida}; devolve {"leitura"} (palavras, caixas e confiança), sem alterar o PDF
   POST /ocr/aplicar  um PDF empacotado com {idioma, paginas, correcoes}; devolve o PDF revisado e a releitura, empacotados
   POST /oculto    corpo = PDF; devolve {"oculto"}: contagens por categoria e as revisões salvas (posições), sem conteúdo
   POST /oculto/remover  um PDF empacotado com {categorias}; devolve o PDF regravado sem elas
@@ -22,10 +25,12 @@ pasta do /tmp e dela para a resposta, em blocos; a pasta é apagada antes de a r
   POST /javascript  um PDF, a cópia dele sem os scripts de abertura e o pedido (ver conferir_javascript); roda o código do PDF com o
                     risco aceito pela pessoa e devolve o PDF e o que o código fez
   POST /anotar    um PDF empacotado com o pedido (ver conferir_anotacao); devolve o PDF e o resumo, empacotados
+  POST /preto-branco  um PDF empacotado com {limiar}; devolve o PDF com as imagens em 1 bit e as contagens (programa plataforma/traco)
+  POST /regravar  um PDF empacotado com {web}; devolve o PDF regravado pelo qpdf, com a primeira página no começo ou só recomprimido
   POST /paragrafos/ler     um PDF empacotado com {paginas}; devolve {"leitura"} (texto e caixa de cada parágrafo), sem alterar o PDF
   POST /paragrafos/editar  um PDF empacotado com {edicoes} (ver conferir_edicoes_componente); devolve o PDF e as páginas lidas
                            antes e depois, empacotados
-  GET  /saude
+  GET  /saude     diz também que programas opcionais existem aqui ("recursos")
 
 Edições e OCR rodam um de cada vez, com fila curta: quem não consegue a vaga recebe 503 (verificador_ocupado) e tenta de novo.
 """
@@ -41,15 +46,17 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx
 
 from . import observabilidade, pdf_util, revisao_ocr
-from .adaptadores.pdfcraft import (CATEGORIAS_OCULTAS, IDIOMAS_OCR, MAX_BATES, Achado, DocumentoNumerado, FalhaExecucao, PdfCraft,
-                                   ResultadoAuditoria, conferir_anotacao, conferir_desenhos, conferir_cabecalho, conferir_correcao_acessibilidade,
-                                   conferir_edicoes_componente, conferir_javascript, conferir_substituicao, validar_linhas, paginas_paragrafos, validar_acessibilidade,
+from .adaptadores.pdfcraft import (CATEGORIAS_OCULTAS, IDIOMAS_OCR, MAX_BATES, RECURSOS, Achado, DocumentoNumerado, FalhaExecucao, PdfCraft,
+                                   ResultadoAuditoria, conferir_anotacao, conferir_area, conferir_desenhos, conferir_cabecalho, conferir_correcao_acessibilidade,
+                                   conferir_edicoes_componente, conferir_estilo_bates, conferir_javascript, conferir_preto_branco, conferir_regravar, conferir_substituicao, conferir_termo,
+                                   validar_busca, validar_contas, validar_letras, validar_linhas, validar_texto_copiado, paginas_paragrafos, validar_acessibilidade,
                                    prazo_para, tamanho_de, validar_correcao, validar_feito_javascript, validar_feito_paragrafos, validar_leitura,
                                    validar_leitura_paragrafos, validar_oculto)
 
@@ -61,12 +68,17 @@ MAX_RESPOSTA_PARAGRAFOS = 16 * 1024 * 1024  # as páginas editadas lidas antes e
 MAX_FILA = 4  # pedidos esperando cada vaga; além disso a resposta é "ocupado" na hora
 ESPERA_VAGA_S = 30
 TEMPO_CONEXAO_S = 60  # leitura ou escrita parada não segura a vaga indefinidamente
-_ROTAS = {"/auditar": 0, "/campos": 0, "/linhas": MAX_CABECALHO, "/bates": MAX_CABECALHO, "/cabecalho": MAX_CABECALHO,  # rota → folga além do limite do arquivo
+_ROTAS = {"/auditar": 0, "/campos": 0, "/linhas": MAX_CABECALHO, "/buscar": MAX_CABECALHO, "/texto": MAX_CABECALHO, "/letras": MAX_CABECALHO,
+    "/bates": MAX_CABECALHO, "/cabecalho": MAX_CABECALHO,  # rota → folga além do limite do arquivo
           "/ocr/ler": MAX_CABECALHO, "/ocr/aplicar": MAX_CABECALHO_OCR, "/oculto": 0, "/oculto/remover": MAX_CABECALHO,
           "/acessibilidade": 0, "/acessibilidade/corrigir": MAX_CABECALHO, "/texto/substituir": MAX_CABECALHO, "/anotar": MAX_CABECALHO, "/desenhar": MAX_CABECALHO_EDICAO, "/javascript": MAX_CABECALHO_EDICAO,
-          "/paragrafos/ler": MAX_CABECALHO, "/paragrafos/editar": MAX_CABECALHO_EDICAO}
+          "/paragrafos/ler": MAX_CABECALHO, "/paragrafos/editar": MAX_CABECALHO_EDICAO, "/preto-branco": MAX_CABECALHO, "/regravar": MAX_CABECALHO}
 # As que trabalham no documento inteiro aceitam até o limite do arquivo; as outras recebem só as páginas do pedido (ADR 83).
-_ARQUIVO_INTEIRO = {"/auditar", "/bates", "/cabecalho", "/oculto", "/oculto/remover", "/acessibilidade", "/acessibilidade/corrigir", "/javascript"}
+_ARQUIVO_INTEIRO = {"/auditar", "/bates", "/cabecalho", "/oculto", "/oculto/remover", "/acessibilidade", "/acessibilidade/corrigir", "/javascript",
+                    "/preto-branco", "/regravar"}
+# Cada grupo tem a sua fila, para não segurar as edições curtas: o que demora, e a procura e a cópia de texto do visualizador.
+_DEMORADAS = {"/ocr/ler", "/ocr/aplicar", "/preto-branco"}
+_LEITURAS = {"/buscar", "/texto", "/letras"}
 BLOCO = 1024 * 1024
 
 
@@ -152,9 +164,9 @@ def _token() -> str:
 
 def _pedido_ocr(cab: dict, com_correcoes: bool) -> dict:
     """Só o que o contrato prevê chega ao componente: idioma da lista, páginas inteiras e correções validadas."""
-    chaves = {"idioma", "paginas", "tamanhos"} | ({"correcoes"} if com_correcoes else set())
+    chaves = {"idioma", "paginas", "tamanhos"} | ({"correcoes"} if com_correcoes else {"rapida"})
     paginas = cab.get("paginas")
-    if set(cab) - chaves or (com_correcoes and "correcoes" not in cab) or cab.get("idioma") not in IDIOMAS_OCR:
+    if set(cab) - chaves or (com_correcoes and "correcoes" not in cab) or cab.get("idioma") not in IDIOMAS_OCR or type(cab.get("rapida", False)) is not bool:
         raise ValueError("pedido fora do contrato")
     if paginas is not None and (not isinstance(paginas, list) or not 1 <= len(paginas) <= revisao_ocr.MAX_PAGINAS
                                 or any(type(n) is not int or not 1 <= n <= 100_000 for n in paginas)):
@@ -162,6 +174,8 @@ def _pedido_ocr(cab: dict, com_correcoes: bool) -> dict:
     pedido = {"idioma": cab["idioma"], "paginas": paginas}
     if com_correcoes:
         pedido["correcoes"] = revisao_ocr.validar_correcoes(cab["correcoes"])
+    else:
+        pedido["rapida"] = cab.get("rapida", False)
     return pedido
 
 
@@ -190,6 +204,15 @@ def _acoes(pc: PdfCraft) -> dict:
 
     def linhas(cab, docs):
         return _json(200, {"linhas": pc.ler_linhas(_um(docs, cab, {"paginas"}), paginas_paragrafos(cab["paginas"]))})
+
+    def buscar(cab, docs):
+        return _json(200, {"busca": pc.buscar(_um(docs, cab, {"termo"}), conferir_termo(cab["termo"]))})
+
+    def texto(cab, docs):
+        return _json(200, {"copia": pc.texto_da_pagina(_um(docs, cab, {"pagina", "area"}), *conferir_area(cab["pagina"], cab["area"]))})
+
+    def letras(cab, docs):
+        return _json(200, {"letras": pc.letras_da_pagina(_um(docs, cab, {"pagina"}), conferir_area(cab["pagina"], None)[0])})
 
     def campos(_, docs):
         return _json(200, {"campos": pc.detectar_campos(_um(docs))})
@@ -233,6 +256,11 @@ def _acoes(pc: PdfCraft) -> dict:
         novo, feito = pc.executar_javascript(docs[0], docs[1] if len(docs) == 2 else None, **pedido)
         return _pacote({"feito": feito}, [novo])
 
+    def regravar(cab, docs):
+        pedido = {k: v for k, v in cab.items() if k != "tamanhos"}
+        conferir_regravar(pedido)
+        return 200, "application/pdf", [pc.regravar(_um(docs), **pedido)]
+
     def ler_paragrafos(cab, docs):
         return _json(200, {"leitura": pc.ler_paragrafos(_um(docs, cab, {"paginas"}), paginas_paragrafos(cab["paginas"]))})
 
@@ -242,7 +270,7 @@ def _acoes(pc: PdfCraft) -> dict:
 
     def ler_ocr(cab, docs):
         doc, pedido = _um(docs), _pedido_ocr(cab, False)
-        return _json(200, {"leitura": pc.ler_ocr(doc, pedido["idioma"], pedido["paginas"])})
+        return _json(200, {"leitura": pc.ler_ocr(doc, pedido["idioma"], pedido["paginas"], pedido["rapida"])})
 
     def aplicar_ocr(cab, docs):
         doc, pedido = _um(docs), _pedido_ocr(cab, True)
@@ -253,14 +281,17 @@ def _acoes(pc: PdfCraft) -> dict:
         pedido = {k: cab[k] for k in ("prefixo", "sufixo", "digitos", "inicio")}
         if any(type(pedido[k]) is not str for k in ("prefixo", "sufixo")) or any(type(pedido[k]) is not int for k in ("digitos", "inicio")):
             raise ValueError("tipos inválidos")
+        if cab.get("estilo") is not None:
+            pedido["estilo"] = conferir_estilo_bates(cab["estilo"])
         r = pc.numerar_bates(docs, **pedido)
         return _pacote({"intervalos": [[d.primeiro, d.ultimo, d.paginas] for d in r]}, [d.dados for d in r])
 
-    return {"/auditar": auditar, "/campos": campos, "/linhas": linhas, "/bates": bates, "/cabecalho": cabecalho, "/ocr/ler": ler_ocr, "/ocr/aplicar": aplicar_ocr,
+    return {"/auditar": auditar, "/campos": campos, "/linhas": linhas, "/buscar": buscar, "/texto": texto, "/letras": letras, "/bates": bates,
+        "/cabecalho": cabecalho, "/ocr/ler": ler_ocr, "/ocr/aplicar": aplicar_ocr,
             "/oculto": ocultas, "/oculto/remover": remover_ocultas, "/acessibilidade": acessibilidade, "/acessibilidade/corrigir": corrigir_acessibilidade,
             "/texto/substituir": com_pedido(conferir_substituicao, pc.substituir_texto), "/anotar": com_pedido(conferir_anotacao, pc.anotar),
             "/desenhar": com_pedido(conferir_desenhos, pc.desenhar), "/javascript": javascript, "/paragrafos/ler": ler_paragrafos,
-            "/paragrafos/editar": editar_paragrafos}
+            "/paragrafos/editar": editar_paragrafos, "/preto-branco": com_pedido(conferir_preto_branco, pc.preto_e_branco), "/regravar": regravar}
 
 
 def servir(porta: int = 8090, host: str | None = None) -> None:
@@ -274,11 +305,12 @@ def servir(porta: int = 8090, host: str | None = None) -> None:
     pc = PdfCraft(os.environ.get("AUTOSPDF_PDFCRAFT_CLI", "pdfcraft-cli"), dir_temp,
                   int(os.environ.get("AUTOSPDF_TIMEOUT_PDFCRAFT_S", "60")), int(os.environ.get("AUTOSPDF_MEMORIA_PDFCRAFT_MB", "1024")),
                   tesseract=os.environ.get("AUTOSPDF_TESSERACT", ""), tessdata=os.environ.get("AUTOSPDF_TESSDATA", ""),
-                  timeout_ocr_s=max(30, int(os.environ.get("AUTOSPDF_TIMEOUT_OCR_S", "600"))))
+                  timeout_ocr_s=max(30, int(os.environ.get("AUTOSPDF_TIMEOUT_OCR_S", "600"))),
+                  qpdf=os.environ.get("AUTOSPDF_QPDF", ""), traco=os.environ.get("AUTOSPDF_TRACO", ""))
 
     acoes = _acoes(pc)
     um_por_vez = _Vaga()  # o PdfCraft guarda o arquivo na memória, e as edições, mais de uma cópia
-    um_ocr = _Vaga()  # o OCR demora: tem fila própria, para não segurar as edições curtas
+    uma_demorada, uma_leitura = _Vaga(), _Vaga()
 
     class Manipulador(BaseHTTPRequestHandler):
         server_version = "verificador"
@@ -306,7 +338,7 @@ def servir(porta: int = 8090, host: str | None = None) -> None:
 
         def do_GET(self):
             if self.path == "/saude":
-                self._json(200, {"estado": "ok", "ferramenta": pc.versao()})
+                self._json(200, {"estado": "ok", "ferramenta": pc.versao(), "recursos": [r for r in RECURSOS if pc.tem(r)]})
             else:
                 self._json(404, {"erro": "nao_encontrado"})
 
@@ -327,7 +359,7 @@ def servir(porta: int = 8090, host: str | None = None) -> None:
                 return self._json(413, {"erro": "tamanho_invalido"})
             if self.path == "/auditar":
                 return self._atender(n)
-            vaga = um_ocr if self.path.startswith("/ocr/") else um_por_vez
+            vaga = uma_demorada if self.path in _DEMORADAS else uma_leitura if self.path in _LEITURAS else um_por_vez
             if not vaga.ocupar():  # o corpo só é lido por quem tem a vaga; o de quem é recusado é descartado
                 self._descartar(n)
                 return self._json(503, {"erro": "verificador_ocupado", "mensagem": "O serviço do PdfCraft está ocupado."})
@@ -428,6 +460,18 @@ class ClienteVerificador:
         self.token = token
         self.timeout_s = timeout_s
         self.timeout_ocr_s = timeout_ocr_s
+        self._recursos: tuple[float, frozenset[str] | None] = (float("-inf"), None)   # (quando perguntou, o que o serviço tem)
+
+    def tem(self, recurso: str) -> bool:
+        """Uma resposta vale por 10 minutos; a falta dela, que pode ser só o serviço ainda subindo, por meio."""
+        quando, tem = self._recursos
+        if time.monotonic() - quando > (30 if tem is None else 600):
+            try:
+                tem = frozenset(map(str, httpx.get(f"{self.url}/saude", timeout=5).raise_for_status().json().get("recursos", ())))
+            except Exception:
+                tem = None
+            self._recursos = (time.monotonic(), tem)
+        return recurso in (tem or ())
 
     def auditar(self, dados: bytes) -> ResultadoAuditoria:
         try:
@@ -454,14 +498,16 @@ class ClienteVerificador:
             return ResultadoAuditoria("inconclusiva", codigo="verificador_indisponivel",
                                       motivo="Verificação inconclusiva: o serviço verificador não respondeu corretamente.")
 
-    def numerar_bates(self, documentos: list[bytes], *, prefixo: str, sufixo: str, digitos: int, inicio: int) -> list[DocumentoNumerado]:
+    def numerar_bates(self, documentos: list[bytes], *, prefixo: str, sufixo: str, digitos: int, inicio: int,
+                      estilo: dict | None = None) -> list[DocumentoNumerado]:
         def ler(r: _Resultado) -> list[DocumentoNumerado]:
             cab, partes = r.pacote()
             if len(partes) != len(documentos) or len(cab["intervalos"]) != len(partes):
                 raise ValueError("resposta incompleta")
             return [DocumentoNumerado(d, int(a), int(b), int(n)) for d, (a, b, n) in zip(partes, cab["intervalos"])]
 
-        return self._pedir("/bates", ({"prefixo": prefixo, "sufixo": sufixo, "digitos": digitos, "inicio": inicio}, documentos), ler)
+        pedido = {"prefixo": prefixo, "sufixo": sufixo, "digitos": digitos, "inicio": inicio}
+        return self._pedir("/bates", ({**pedido, **({"estilo": conferir_estilo_bates(estilo)} if estilo is not None else {})}, documentos), ler)
 
     def cabecalho_rodape(self, dados: bytes, **pedido) -> bytes:
         return self._pedir("/cabecalho", (pedido, [dados]), lambda r: r.pdf())
@@ -470,6 +516,17 @@ class ClienteVerificador:
         paginas = paginas_paragrafos(paginas)
         return self._pedir("/linhas", ({"paginas": paginas}, [dados]), lambda r: validar_linhas(r.json()["linhas"], paginas))
 
+    def buscar(self, dados: bytes, termo: str) -> dict:
+        return self._pedir("/buscar", ({"termo": conferir_termo(termo)}, [dados]), lambda r: validar_busca(r.json()["busca"]))
+
+    def texto_da_pagina(self, dados: bytes, pagina: int, area: list[float] | None) -> dict:
+        pagina, area = conferir_area(pagina, area)
+        return self._pedir("/texto", ({"pagina": pagina, "area": area}, [dados]), lambda r: validar_texto_copiado(r.json()["copia"]))
+
+    def letras_da_pagina(self, dados: bytes, pagina: int) -> dict:
+        pagina, _ = conferir_area(pagina, None)
+        return self._pedir("/letras", ({"pagina": pagina}, [dados]), lambda r: validar_letras(r.json()["letras"]))
+
     def detectar_campos(self, dados: bytes) -> list[dict]:
         def ler(r: _Resultado) -> list[dict]:
             return [{"pagina": int(c["pagina"]), "tipo": str(c["tipo"]), "nome": str(c["nome"]), "casas": c["casas"],
@@ -477,9 +534,9 @@ class ClienteVerificador:
 
         return self._pedir("/campos", dados, ler)
 
-    def ler_ocr(self, dados: bytes, idioma: str, paginas: list[int] | None) -> dict:
+    def ler_ocr(self, dados: bytes, idioma: str, paginas: list[int] | None, rapida: bool = False) -> dict:
         """A leitura volta conferida de novo aqui (validar_leitura): o serviço processa arquivos não confiáveis."""
-        return self._pedir("/ocr/ler", ({"idioma": idioma, "paginas": paginas}, [dados]),
+        return self._pedir("/ocr/ler", ({"idioma": idioma, "paginas": paginas, **({"rapida": True} if rapida else {})}, [dados]),
                            lambda r: validar_leitura(r.json()["leitura"]), self.timeout_ocr_s)
 
     def aplicar_revisao_ocr(self, dados: bytes, idioma: str, paginas: list[int] | None, correcoes: list[dict]) -> tuple[bytes, dict]:
@@ -531,6 +588,16 @@ class ClienteVerificador:
             return novo, validar_feito_javascript(feito)
 
         return self._pedir("/javascript", (pedido, [dados, *([sem_abertura] if sem_abertura else [])]), ler, self.timeout_s * 6)
+
+    def preto_e_branco(self, dados: bytes, limiar: int) -> tuple[bytes, dict]:
+        def ler(r: _Resultado) -> tuple[bytes, dict]:
+            novo, contas = self._pdf_e_feito(r)
+            return novo, validar_contas(contas)
+
+        return self._pedir("/preto-branco", ({"limiar": limiar}, [dados]), ler, self.timeout_s * 5)
+
+    def regravar(self, dados: bytes, *, web: bool) -> bytes:
+        return self._pedir("/regravar", ({"web": web}, [dados]), lambda r: r.pdf(), self.timeout_s * 5)
 
     def ler_paragrafos(self, dados: bytes, paginas: list[int]) -> dict:
         """A leitura volta conferida de novo aqui (validar_leitura_paragrafos): o serviço processa arquivos não confiáveis."""

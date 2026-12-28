@@ -10,10 +10,11 @@ import io
 import re
 from dataclasses import dataclass
 
-from . import imagens, office, riscos
+from . import imagens, layout, office, riscos
 from .adaptadores.stirling import ErroNucleo, Stirling
 
 MAX_IMAGENS = 50
+MAX_PAGINAS_TIFF, MAX_PIXELS_TIFF = imagens.MAX_QUADROS_TIFF, 250_000_000   # somados, de todos os TIFF de um pedido
 AJUSTES = ("fillPage", "fitDocumentToImage", "fitDocumentToPage", "maintainAspectRatio")
 CORES = ("color", "greyscale", "blackwhite")
 OPERACOES = {"office": "converter_office", "imagens": "converter_imagens"}   # tipo do envio em partes → operação da fila
@@ -33,6 +34,7 @@ class Convertido:
     formato: str
     avisos: tuple[str, ...] = ()
     aceito: dict | None = None   # o risco que a pessoa assumiu, para a trilha de auditoria
+    ao_lado: tuple[tuple[str, bytes], ...] = ()   # PDFs que entram como documentos na mesma pasta (os anexos de um e-mail)
 
 
 def documento_ilegivel() -> ConversaoRecusada:
@@ -66,19 +68,37 @@ def office_em_pdf(stirling: Stirling, config, nome: str, dados: bytes, *, aceite
 
 
 def imagens_em_pdf(stirling: Stirling, arquivos: list[bytes], *, ajuste: str = "maintainAspectRatio", cores: str = "color", rotulo: str = "Imagem",
-                   timeout_s: int = 300) -> Convertido:
+                   deitar: bool = True, tiff: bool = True, timeout_s: int = 300) -> Convertido:
     """Fotos e digitalizações, na ordem recebida, num PDF só. O tipo e as dimensões vêm do cabeçalho e são conferidos antes do núcleo,
-    que abre a imagem inteira na memória."""
-    anexos = []
+    que abre a imagem inteira na memória. `deitar`: a página A4 vira de lado para a imagem larga. `tiff`: o celular só manda foto."""
+    anexos, paginas_tiff, pixels_tiff, quadros, com_tiff = [], 0, 0, [], []
     for i, dados in enumerate(arquivos, 1):
         try:
-            img = imagens.ler(dados, max_bytes=max(1024, len(dados)), max_lado=12_000, max_pixels=60_000_000)
+            if tiff and dados.startswith(imagens.TIFF):
+                img, pixels, dele = imagens.ler_tiff(dados, max_lado=12_000, max_pixels=60_000_000, max_total=MAX_PIXELS_TIFF)
+                quadros += dele
+                com_tiff.append(i)
+                paginas_tiff, pixels_tiff = paginas_tiff + img.quadros, pixels_tiff + pixels
+                if paginas_tiff > MAX_PAGINAS_TIFF or pixels_tiff > MAX_PIXELS_TIFF:
+                    raise imagens.ImagemInvalida("os TIFF somam páginas ou pixels demais para um PDF só. Envie menos de cada vez.")
+            else:
+                img = imagens.ler(dados, max_bytes=max(1024, len(dados)), max_lado=12_000, max_pixels=60_000_000)
+                quadros.append(None)
         except imagens.ImagemInvalida as ex:
             raise ConversaoRecusada("formato_invalido", f"{rotulo} {i}: {ex}") from None
         anexos.append(("fileInput", f"imagem-{i:02d}.{img.extensao}", img.dados, img.tipo))
-    r = stirling.chamar("/api/v1/convert/img/pdf", [], [("fitOption", ajuste), ("colorType", cores), ("autoRotate", "true")],
-                        timeout_s=timeout_s, anexos=anexos)
-    return Convertido(r.conteudo, "imagens")
+    try:
+        pdf = stirling.chamar("/api/v1/convert/img/pdf", [], [("fitOption", ajuste), ("colorType", cores), ("autoRotate", "true" if deitar else "false")],
+                              timeout_s=timeout_s, anexos=anexos).conteudo
+    except ErroNucleo as ex:
+        if not com_tiff or ex.codigo != "falha_nucleo":
+            raise
+        qual = f"{rotulo} {com_tiff[0]}: não" if len(com_tiff) == 1 else "Não"   # o núcleo só responde que falhou
+        raise ConversaoRecusada("formato_invalido", f"{qual} foi possível ler o TIFF. Ele pode estar danificado: abra a imagem, salve de novo com outra compressão e "
+                                                    "reenvie.") from None
+    if any(q is not None and not q.como_esta for q in quadros):
+        pdf = layout.assentar_imagens(pdf, quadros, ajuste, deitar)
+    return Convertido(pdf, "imagens")
 
 
 def repartir(blocos, tamanhos: list[int]) -> tuple[list[bytes], str]:

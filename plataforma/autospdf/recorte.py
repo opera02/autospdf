@@ -122,11 +122,12 @@ class Recorte:
             raise _divergente("o número de páginas mudou.")
         ja_tinham = [len(_lista(p)) for p in PdfReader(pdf_util.como_arquivo(self.pdf)).pages]
         w = PdfWriter(clone_from=self._leitor, keep_initial_header=True)
+        alvos = {p.indirect_reference.idnum: w.pages[n - 1].indirect_reference for n, p in zip(self.paginas, r.pages)}
         for n, nova, tinha in zip(self.paginas, r.pages, ja_tinham):
             if conteudo:
                 _por_conteudo(w, w.pages[n - 1], nova, n)
             else:
-                _por_anotacoes(w, w.pages[n - 1], nova, tinha)
+                _por_anotacoes(w, w.pages[n - 1], nova, tinha, alvos)
         w.compress_identical_objects(remove_duplicates=False, remove_unreferenced=True)
         novo = gravar(w)
         self._leitor = r = w = None   # a conferência precisa da memória que eles ocupam
@@ -181,18 +182,23 @@ def _aproveitar(w: PdfWriter, daqui, de_la):
     return daqui if daqui is not None and Comparacao().iguais(daqui, de_la) else de_la.clone(w)
 
 
-def _por_anotacoes(w: PdfWriter, pagina, nova, tinha: int) -> None:
-    """As novas vêm depois das que já estavam. Elas apontam para a página e umas para as outras: as pontas são refeitas aqui, porque
-    copiar a referência traria a página do recorte junto."""
+def _por_anotacoes(w: PdfWriter, pagina, nova, tinha: int, alvos: dict[int, IndirectObject]) -> None:
+    """As novas vêm depois das que já estavam. Elas apontam para a página e umas para as outras, e um link, para a página que ele abre: as
+    pontas são refeitas aqui, porque copiar a referência traria a página do recorte junto. `alvos`: página do recorte → a do documento."""
     novas, refs = [a.get_object() for a in _lista(nova)[tinha:]], {}
     for a in novas:
         refs[a.indirect_reference.idnum] = w._add_object(
-            DictionaryObject({NameObject(k): a.raw_get(k).clone(w) for k in a if k not in _LIGACOES}))
+            DictionaryObject({NameObject(k): a.raw_get(k).clone(w) for k in a if k not in (*_LIGACOES, "/Dest")}))
     for a in novas:
         copia = refs[a.indirect_reference.idnum].get_object()
         for k in _LIGACOES:
             if k in a:
                 copia[NameObject(k)] = pagina.indirect_reference if k == "/P" else refs[a.raw_get(k).idnum]
+        if "/Dest" in a:
+            if a.get("/Subtype") != "/Link":
+                raise _divergente("uma anotação nova abre uma página, e só o link pode.")
+            pg, *vista = list.__iter__(a["/Dest"])
+            copia[NameObject("/Dest")] = ArrayObject([alvos[pg.idnum], *(v.clone(w) for v in vista)])
     if refs:
         pagina[NameObject("/Annots")] = ArrayObject([*_lista(pagina), *refs.values()])
 

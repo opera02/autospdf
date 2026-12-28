@@ -2,8 +2,9 @@
 // e anexos (adicionar, escolher). Cada função devolve { campo, ler, sincronizar }, usada por ferramentas.js.
 // Nomes, rótulos e valores vêm do documento: entram na tela só como texto.
 
-import { $, api, app, avisar, baixarComo, botao, confirmarExplicito, el, estado, plural, recusaDasAreas, tamanho } from "./base.js";
+import { $, api, app, avisar, baixarComo, botao, confirmarExplicito, el, estado, plural, reativar, recusaDasAreas, tamanho } from "./base.js";
 import { icone } from "./icones.js";
+import { avisosDoDocumento, comAvisoDeOrdemEscondida } from "./verificacao.js";
 
 const ajuda = (texto) => el("p", { class: "ajuda", texto });
 const TIPO_CAMPO = { texto: "Texto", caixa: "Caixa de marcar", lista: "Lista suspensa", opcoes: "Opção única", lista_multipla: "Lista múltipla",
@@ -37,8 +38,9 @@ function ligadoAoArquivo(area, recurso, desenhar) {
 }
 
 const moldura = (p, id, classe = "") => {
-  const area = el("div", { class: ("editor-campos " + classe).trim(), id });
-  return { area, campo: el("div", { class: "campo" }, el("span", { class: "rotulo", texto: p.rotulo }), area, p.ajuda ? el("span", { class: "ajuda", texto: p.ajuda }) : null) };
+  const area = el("div", { class: ("editor-campos " + classe).trim(), id, role: "group", "aria-labelledby": `${id}-rotulo` });
+  return { area, campo: el("div", { class: "campo" }, el("span", { class: "rotulo", id: `${id}-rotulo`, texto: p.rotulo }), area,
+    p.ajuda ? el("span", { class: "ajuda", texto: p.ajuda }) : null) };
 };
 
 // ------------------------------------------------------------------ marcas dos campos no visualizador
@@ -227,10 +229,12 @@ app.campoNovos = (p, id) => {
     (s) => api("GET", `/api/v1/versoes/${s.versao_id}/campos/sugeridos`)) });
   const comIA = estado.ia && estado.ia.habilitado ? botao("Detectar com IA", { icone: "assistente", classe: "secundario pequeno",
     title: "O assistente lê o texto e propõe campos também onde não há linha impressa", onclick: () => sugerir(comIA, "O assistente está lendo o documento…", pedirIA) }) : null;
-  const limpar = botao("Remover todos", { icone: "lixeira", classe: "fantasma pequeno", onclick: () => { estado.regioes = []; situacao.textContent = ""; app.aoMudarRegioes(); detectar.focus(); } });
+  const limpar = botao("Remover todos", { icone: "lixeira", classe: "fantasma pequeno",
+    onclick: () => { estado.regioes = []; situacao.textContent = ""; alerta.replaceChildren(); app.aoMudarRegioes(); detectar.focus(); } });
+  const alerta = el("div");
   area.append(existentes, el("div", { class: "linha-botoes" }, detectar, comIA, limpar),
     comIA ? ajuda(estado.ia.externo ? `“Detectar com IA” envia o texto do arquivo à Anthropic (${estado.ia.modelo}), só depois da sua confirmação.`
-      : "“Detectar com IA” usa o modelo do escritório: o texto não sai da rede.") : el("span", { hidden: true }), situacao, lista);
+      : "“Detectar com IA” usa o modelo do escritório: o texto não sai da rede.") : el("span", { hidden: true }), situacao, alerta, lista);
   /** Campos propostos pela IA; null se a pessoa não confirmar o envio externo. Só o texto vai ao modelo; as posições são do servidor. */
   async function pedirIA(s) {
     const corpo = { versao_id: s.versao_id };
@@ -241,13 +245,13 @@ app.campoNovos = (p, id) => {
       if (!ok) return null;
       corpo.confirmar_envio_externo = true;
     }
-    return api("POST", "/api/v1/ia/campos", corpo);
+    return comAvisoDeOrdemEscondida((confirmado) => api("POST", "/api/v1/ia/campos", confirmado ? { ...corpo, confirmar_comando_escondido: true } : corpo));
   }
   /** Acrescenta às áreas desenhadas os campos achados no documento, pelo PdfCraft ou pela IA. Nada é criado antes de Executar. */
   async function sugerir(b, espera, buscar) {
     const s = estado.selecao.length === 1 ? estado.selecao[0] : null;
     if (!s) { situacao.textContent = "Selecione um arquivo para procurar os campos dele."; return; }
-    b.disabled = true; situacao.textContent = espera;
+    b.disabled = true; situacao.textContent = espera; alerta.replaceChildren();
     try {
       const achado = await buscar(s);
       if (!achado) { situacao.textContent = ""; return; }
@@ -266,8 +270,9 @@ app.campoNovos = (p, id) => {
       app.aoMudarRegioes();
       situacao.textContent = novos.length ? `${plural(novos.length, "campo encontrado", "campos encontrados")}. Confira cada um antes de executar.`
         : campos.length ? "Os campos encontrados já estão marcados." : "Nenhuma lacuna encontrada. Desenhe os campos sobre a página.";
+      alerta.append(...[avisosDoDocumento(achado.alertas_documento)].filter(Boolean));
     } catch (e) { situacao.textContent = ""; avisar(e.message, "erro"); }
-    finally { b.disabled = false; }
+    finally { reativar(b); }
   }
   const sincronizar = ligadoAoArquivo(existentes, "campos", (dados, s) => {
     nomes = new Set(dados ? dados.campos.map((c) => c.nome) : []);
@@ -384,8 +389,33 @@ app.campoArquivos = (p, id) => {
   desenhar();
   campo.limparSigilo = (concluido = true) => { if (concluido) { itens = []; desenhar(); } };
   return { campo, ler: () => {
+    if (!itens.length && !p.obrigatorio) return undefined;
     if (!itens.length) throw new Error("Escolha ao menos um arquivo para anexar.");
     return itens.map(({ nome, conteudo }) => ({ nome, conteudo }));
+  } };
+};
+
+/** Um arquivo do computador que vai no pedido e não fica guardado na plataforma. */
+app.campoArquivoAvulso = (p, id) => {
+  const { area, campo } = moldura(p, id);
+  let arquivo = null; // { nome, conteudo }
+  const entrada = el("input", { type: "file", class: "oculto", accept: ".docx,.pdf,.html,.htm,.md,.txt,.json,.csv,.xml", "aria-label": p.rotulo });
+  const escolhido = el("p", { class: "ajuda", role: "status" });
+  const desenhar = (texto = "Nenhum arquivo escolhido.") => { escolhido.textContent = texto; };
+  entrada.addEventListener("change", async () => {
+    const f = entrada.files[0];
+    entrada.value = "";
+    if (!f) return;
+    if (f.size > MAX_ANEXOS_MB * 1024 * 1024) { avisar(`O arquivo passa de ${MAX_ANEXOS_MB} MB. Se for um PDF, envie-o a “Meus arquivos” e verifique por lá.`, "erro"); return; }
+    try { arquivo = { nome: f.name, conteudo: await emBase64(f) }; desenhar(`${f.name} (${tamanho(f.size)})`); }
+    catch (e) { avisar(e.message, "erro"); }
+  });
+  area.append(escolhido, entrada, botao("Escolher arquivo", { icone: "anexo", classe: "secundario pequeno", onclick: () => entrada.click() }));
+  desenhar();
+  campo.limparSigilo = (concluido = true) => { if (concluido) { arquivo = null; desenhar(); } };
+  return { campo, ler: () => {
+    if (!arquivo) throw new Error("Escolha o arquivo a verificar.");
+    return arquivo;
   } };
 };
 
@@ -408,6 +438,30 @@ app.campoEscolherAnexos = (p, id, varios) => {
   return { campo, ler, sincronizar };
 };
 
+/** Os campos de assinatura do PDF que ainda não foram assinados. O nome deles vem do documento. */
+app.campoDeAssinatura = (p, id) => {
+  const { area, campo } = moldura(p, id);
+  let escolha = null;
+  const sincronizar = ligadoAoArquivo(area, "campos", (dados) => {
+    escolha = null;
+    if (!dados) return;
+    const todos = dados.campos.filter((c) => c.tipo === "assinatura"), livres = todos.filter((c) => !c.assinado);
+    if (!livres.length) {
+      area.append(ajuda(todos.length ? "Os campos de assinatura deste PDF já foram assinados. Escolha outra posição para o carimbo."
+        : "Este PDF não tem campo de assinatura. Escolha outra posição para o carimbo."));
+      return;
+    }
+    escolha = el("select", { "aria-labelledby": `${id}-rotulo` }, livres.map((c) => el("option", { value: c.nome,
+      texto: c.rotulo + (c.posicoes.length ? ` (página ${c.posicoes[0].pagina})` : " (sem lugar na página)") })));
+    area.append(escolha);
+  });
+  const ler = () => {
+    if (!escolha) throw new Error("Não há campo de assinatura livre neste arquivo. Escolha outra posição para o carimbo.");
+    return escolha.value;
+  };
+  return { campo, ler, sincronizar };
+};
+
 /** Seção "Anexos" da gaveta de detalhes: lista com download de cada arquivo. */
 app.montarAnexos = async (v, alvo, secaoEl) => {
   let r;
@@ -416,8 +470,12 @@ app.montarAnexos = async (v, alvo, secaoEl) => {
   if (!r.anexos.length) { secaoEl.hidden = true; return; }
   secaoEl.hidden = false;
   $("summary > span", secaoEl).textContent = `${r.portfolio ? "Documentos do portfólio" : "Anexos"} (${r.anexos.length})`;
-  alvo.replaceChildren(el("ul", { class: "lista-imagens" }, ...r.anexos.map((a) => el("li", {}, icone("anexo", 15),
-    el("span", { class: "imagem-nome", texto: a.nome, title: a.descricao ? `${a.nome} — ${a.descricao}` : a.nome }), el("span", { class: "sutil", texto: tamanho(a.tamanho) }),
-    botao(`Baixar ${a.nome}`, { icone: "baixar", soIcone: true, classe: "fantasma mini", onclick: () => baixarComo(`/api/v1/versoes/${v.id}/anexos/${a.numero}`, a.nome).catch((e) => avisar(e.message, "erro")) })))),
-    ajuda("Anexos vêm de quem montou o PDF. Abra só os de origem conhecida."));
+  alvo.replaceChildren(...app.listaDeAnexos(v.id, r));
 };
+
+/** Os anexos de GET …/anexos, com o botão de baixar cada um: na gaveta de detalhes e na navegação do visualizador. */
+app.listaDeAnexos = (versaoId, r) => [el("ul", { class: "lista-imagens" }, ...r.anexos.map((a) => el("li", {}, icone("anexo", 15),
+  el("span", { class: "imagem-nome", texto: a.nome, title: a.descricao ? `${a.nome} — ${a.descricao}` : a.nome }), el("span", { class: "sutil", texto: tamanho(a.tamanho) }),
+  botao(`Baixar ${a.nome}`, { icone: "baixar", soIcone: true, classe: "fantasma mini",
+    onclick: () => baixarComo(`/api/v1/versoes/${versaoId}/anexos/${a.numero}`, a.nome).catch((e) => avisar(e.message, "erro")) })))),
+ajuda("Anexos vêm de quem montou o PDF. Abra só os de origem conhecida.")];

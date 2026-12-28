@@ -60,7 +60,7 @@ def test_automacao_encadeia_passos_e_protege_termos(app, contas, executor, estad
     assert "Peticao folha 1" in texto and "Peticao folha 3" in texto and "folha 2" not in texto
     assert "123.456.789-00" not in texto  # tarjado de fato
     assert t["resultado"].get("verificacoes"), t["resultado"]  # tarja ⇒ verificação PdfCraft no resultado final
-    assert ana.get("/api/v1/automacoes").json()["automacoes"][0]["execucoes"] == 1
+    assert next(x for x in ana.get("/api/v1/automacoes").json()["automacoes"] if x["id"] == a["id"])["execucoes"] == 1
 
     # isolamento: Bruno não vê, não executa, não altera
     vb = _doc(bruno, "Do Bruno.pdf", _pdf(1, "Bruno"))["versao_atual"]["id"]

@@ -228,7 +228,7 @@ def test_acesso_encerrado_durante_a_montagem_nao_grava_o_arquivo(app_partes, che
 
     def acao():
         if encerrar == "chave vencida":
-            e.banco.executar("UPDATE chaves_api SET expira_em = now() - interval '1 second' WHERE id::text = %s", (kid,))
+            e.banco.executar("UPDATE chaves_api SET expira_em = now() WHERE id::text = %s", (kid,))   # vence agora, com a montagem já começada
             return
         r = ana.delete(f"/api/v1/chaves-api/{kid}") if encerrar == "chave revogada" else chefe.patch(f"/api/v1/usuarios/{ana.id}", json={"ativo": False})
         assert r.status_code == 200, r.text
@@ -240,13 +240,16 @@ def test_acesso_encerrado_durante_a_montagem_nao_grava_o_arquivo(app_partes, che
     assert _objetos(e) == antes   # nem o arquivo montado nem as partes ficam
 
 
-def test_quem_deixou_de_ser_editor_durante_a_montagem_nao_grava_versao(app_partes, chefe, ana, grande, e, monkeypatch):
+@pytest.mark.parametrize("como", ["revogado", "vencido"])
+def test_quem_deixou_de_ser_editor_durante_a_montagem_nao_grava_versao(app_partes, chefe, ana, grande, e, monkeypatch, como):
     bia = _conta(app_partes, chefe, "bia")
     doc = bia.enviar("Peça.pdf", sinteticos.peticao()).json()
     r = bia.post(f"/api/v1/arquivos/{doc['id']}/compartilhamentos", json={"tipo": "usuario", "alvo_id": ana.id, "papel": "editor", "confirmar_sem_verificacao": True})
     assert r.status_code == 201, r.text
     envio = _mandar_tudo(ana, grande, documento_id=doc["id"])
-    _no_meio(monkeypatch, e, "montado", lambda: bia.delete(f"/api/v1/compartilhamentos/{r.json()['id']}").raise_for_status())
+    cid = r.json()["id"]
+    _no_meio(monkeypatch, e, "montado", (lambda: bia.delete(f"/api/v1/compartilhamentos/{cid}").raise_for_status()) if como == "revogado" else
+             lambda: e.banco.executar("UPDATE compartilhamentos SET expira_em = now() WHERE id::text = %s", (cid,)))
     ana.post(f"/api/v1/envios/{envio['id']}/concluir", json={})
     assert _fim_do_envio(e, envio) == {"estado": "falhou", "erro_codigo": "nao_encontrado"}
     assert len(bia.get(f"/api/v1/arquivos/{doc['id']}").json()["versoes"]) == 1

@@ -5,6 +5,7 @@ import { api, app, avisar, baixarComo, baixarResultado, botao, resultadoDisponiv
 import { icone } from "./icones.js";
 import { instrucoesApi } from "./ajuda_api.js";
 import { paginaIcp } from "./icp.js";
+import { cartaoConsultas } from "./verificacao.js";
 
 const subpagina = { atividade: "trabalhos", conta: "perfil", admin: "usuarios" };
 /** A página aberta em cada seção; com `novas`, abre as que estavam abertas antes de recarregar. */
@@ -94,6 +95,8 @@ async function paginaTrabalhos(barra, conteudo) {
           ? botao("Editar parágrafos", { classe: "fantasma pequeno", onclick: () => app.abrirEditorTexto(t) }) : null,
         resultadoDisponivel(t) && t.resultado.inspecao && t.resultado.relatorio && app.abrirRelatorioInspecao
           ? botao("Ver relatório", { classe: "fantasma pequeno", onclick: () => app.abrirRelatorioInspecao(t) }) : null,
+        resultadoDisponivel(t) && t.resultado.verificacao_ia && t.resultado.relatorio && app.abrirRelatorioVerificacao
+          ? botao("Ver relatório", { classe: "fantasma pequeno", onclick: () => app.abrirRelatorioVerificacao(t) }) : null,
         resultadoDisponivel(t) && t.resultado.arquivo ? botaoBaixarResultado(t) : null));
   };
   // Trabalhos do mesmo lote ficam juntos: uma linha de resumo que abre/fecha as linhas de cada arquivo.
@@ -151,7 +154,10 @@ function botaoBaixarResultado(t) {
 const ROTULO_ACAO = {
   "sessao.entrar": "Entrada no sistema", "sessao.sair": "Saída do sistema", "documento.enviar": "Envio de arquivo",
   "documento.ler": "Consulta de arquivo", "documento.excluir": "Exclusão de arquivo", "documento.nova_versao": "Nova versão enviada",
-  "documento.listar": "Listagem de arquivos", "versao.baixar": "Download", "versao.miniatura": "Miniatura", "versao.verificacoes": "Consulta de verificações",
+  "documento.listar": "Listagem de arquivos", "versao.baixar": "Download", "versao.baixar_zip": "Download dentro de um ZIP", "versao.imprimir": "Impressão",
+  "versao.buscar": "Procura no texto", "versao.copiar_texto": "Cópia de texto", "versao.ler_texto": "Texto aberto para selecionar",
+    "versao.protecao": "Consulta da proteção", "versao.miniatura": "Miniatura",
+  "versao.verificacoes": "Consulta de verificações",
   "trabalho.criar": "Operação solicitada", "trabalho.cancelar": "Operação cancelada", "trabalho.concluir": "Operação concluída",
   "compartilhamento.criar": "Compartilhamento criado", "compartilhamento.revogar": "Compartilhamento revogado", "compartilhamento.listar": "Consulta de compartilhamentos",
   "link.baixar": "Download por link externo", "chave_api.criar": "Chave de API criada", "chave_api.revogar": "Chave de API revogada", "chave_api.metricas": "Chave de métricas usada fora do permitido",
@@ -177,14 +183,15 @@ const ROTULO_ACAO = {
   "comentario.listar": "Consulta de comentários", "uso.consultar": "Consulta do painel de uso", "documento.converter_imagens": "Imagens convertidas em PDF", "documento.converter_pagina": "Página da web convertida em PDF",
   "documento.converter": "Documento convertido em PDF", "documento.converter_office": "Documento do Office convertido em PDF", "risco.aceitar": "Risco aceito",
   "ia.campos": "Campos de formulário propostos pela IA",
-  "documento.alterar": "Arquivo renomeado ou movido", "trabalho.baixar": "Download de arquivo exportado",
+  "documento.alterar": "Arquivo renomeado ou movido", "documento.duplicar": "Cópia de arquivo criada", "trabalho.baixar": "Download de arquivo exportado",
   "trabalho.relatorio": "Consulta de relatório de operação", "compartilhamento.alterar": "Papel de compartilhamento alterado",
   "icp.propor_raizes": "Pacote de raízes ICP-Brasil conferido", "icp.aceitar_raizes": "Raízes de confiança aceitas", "icp.recusar_raizes": "Pacote de raízes recusado",
   "icp.situacao_raiz": "Confiança de uma raiz alterada", "icp.importar_lcr": "Lista de revogados importada", "icp.remover_lcr": "Lista de revogados removida",
-  "icp.configurar": "Busca ICP-Brasil pela internet alterada",
+  "icp.configurar": "Busca ICP-Brasil pela internet alterada", "consultas.configurar": "Consulta a jurisprudência e leis na internet alterada",
   "pedido_assinatura.criar": "Pedido de assinatura enviado", "politica.alterar": "Políticas alteradas",
   "politica.entrada": "Entrada recusada por política", "politica.verificar_entrada": "Verificação de entrada (política)",
   "envio_celular.criar": "Envio pelo celular aberto", "envio_celular.receber": "Arquivo recebido do celular",
+  "envio_celular.assinatura": "Assinatura recebida do celular",
   "envio_celular.encerrar": "Envio pelo celular encerrado", "pedido_assinatura.assinar": "Assinatura de pedido",
   "pedido_assinatura.recusar": "Pedido de assinatura recusado", "pedido_assinatura.cancelar": "Pedido de assinatura cancelado",
   "sessao.entrar_sso": "Tentativa de login único", "usuario.ligar_identidade": "Login único ligado à conta",
@@ -1186,5 +1193,6 @@ async function paginaConfiguracoes(barra, conteudo) {
     retencao_auditoria_dias: "Retenção da auditoria (dias; 0 = guarda tudo)" };
   const dl = el("dl", { class: "lista-dados larga" });
   for (const [k, v] of Object.entries(c)) if (k !== "observacao") dl.append(el("dt", { texto: app.rotuloChave(k, ROT) }), el("dd", { texto: app.valorLegivel(v) }));
-  pagina(conteudo, cartaoEmail(email), cartao("Configuração em vigor", dl, c.observacao ? el("p", { class: "ajuda", texto: c.observacao }) : null));
+  pagina(conteudo, cartaoEmail(email), await cartaoConsultas({ cartao }, () => paginaConfiguracoes(barra, conteudo)),
+    cartao("Configuração em vigor", dl, c.observacao ? el("p", { class: "ajuda", texto: c.observacao }) : null));
 }

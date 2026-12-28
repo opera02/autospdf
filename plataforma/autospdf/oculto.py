@@ -11,6 +11,7 @@ doc_remove_hidden).
 
 from __future__ import annotations
 
+from collections import Counter
 
 from pypdf import PdfReader
 from pypdf.generic import DictionaryObject
@@ -115,6 +116,53 @@ def _acoes(r: PdfReader, raiz: DictionaryObject, dados: bytes) -> bool:
     return bool(scripts) or "/OpenAction" in raiz or "/AA" in raiz or any("/AA" in pg for pg in r.pages) or "/Link" in _anotacoes(r)
 
 
+# O que o PdfCraft tira na categoria “comentários”. O resto (links, campos, anexo preso à página, tarja ainda não aplicada) fica.
+COMENTARIOS = frozenset("/" + t for t in ("Text FreeText Line Square Circle Polygon PolyLine Highlight Underline Squiggly StrikeOut Stamp Caret "
+                                          "Ink Sound Projection").split())
+
+
+def contar_comentarios(dados: bytes) -> int:
+    try:
+        return sum(t in COMENTARIOS for t in _anotacoes(PdfReader(pdf_util.como_arquivo(dados))))
+    except Exception as e:  # noqa: BLE001
+        raise ErroPdf("pdf_invalido", "Não foi possível ler os comentários deste PDF.") from e
+
+
+def conferir_anotacoes(antes: bytes, depois: bytes) -> dict:
+    """Depois de “Remover comentários e marcações”: nenhum comentário sobrou, o resto das anotações e o texto continuam iguais."""
+    try:
+        a, d = PdfReader(pdf_util.como_arquivo(antes)), PdfReader(pdf_util.como_arquivo(depois))
+        if len(a.pages) != len(d.pages):
+            return {"estado": "divergente", "motivo": "a quantidade de páginas mudou."}
+        tipos_a, tipos_d = Counter(_anotacoes(a)), Counter(_anotacoes(d))
+        for i, (x, y) in enumerate(zip(a.pages, d.pages), 1):
+            if (x.extract_text() or "").split() != (y.extract_text() or "").split():
+                return {"estado": "divergente", "motivo": f"o texto da página {i} mudou."}
+    except Exception:  # noqa: BLE001
+        return {"estado": "divergente", "motivo": "o resultado não pôde ser lido."}
+    if any(tipos_d[t] for t in COMENTARIOS):
+        return {"estado": "divergente", "motivo": "a leitura independente ainda encontrou comentários."}
+    fora = COMENTARIOS | {"/Popup"}   # o balão some junto com a nota
+    if any(tipos_d[t] < n for t, n in tipos_a.items() if t not in fora):
+        return {"estado": "divergente", "motivo": "saiu também um link, um campo ou outro elemento que devia ficar."}
+    n = sum(tipos_a[t] for t in COMENTARIOS)
+    r = {"estado": "conferida", "ferramenta": "PdfCraft e pypdf (leitura independente)", "paginas": len(d.pages), "anotacoes_removidas": n,
+         "observacoes": [("Saiu 1 comentário ou marcação." if n == 1 else f"Saíram {n} comentários e marcações.")
+                         + " Links e campos de formulário ficaram."]}
+    avisos = _o_que_parece_comentario(tipos_d)
+    return {**r, **({"avisos": avisos} if avisos else {})}
+
+
+def _o_que_parece_comentario(tipos: Counter) -> list[str]:
+    """O que a pessoa vê como comentário e fica no arquivo: tem outra ferramenta."""
+    avisos = []
+    if k := tipos["/FileAttachment"]:
+        avisos.append(f"{k} anexo(s) preso(s) à página continuam. Para tirar, use “Excluir anexos”.")
+    if k := tipos["/Redact"]:
+        avisos.append(f"{k} marcação(ões) de tarja ainda não aplicada continuam no arquivo.")
+    return avisos
+
+
 def conferir_remocao(antes: bytes, depois: bytes, categorias: list[str], recontagem: dict) -> dict:
     """Conferência do resultado: recontagem do componente (todas as categorias pedidas zeradas, uma só revisão) e leitura
     independente com o pypdf das categorias que ele sabe ler. As páginas continuam as mesmas."""
@@ -139,7 +187,7 @@ def conferir_remocao(antes: bytes, depois: bytes, categorias: list[str], reconta
     checagens = {
         "metadata": lambda: not so_data,
         "attachments": lambda: _tem_anexos(r, raiz),
-        "comments": lambda: any(t not in ("/Link", "/Widget", "/Popup") for t in _anotacoes(r)),
+        "comments": lambda: any(t in COMENTARIOS or t == "?" for t in _anotacoes(r)),
         "form-fields": lambda: "/Widget" in _anotacoes(r) or bool((raiz.get("/AcroForm") or DictionaryObject()).get_object().get("/Fields")),
         "bookmarks": lambda: bool(r.outline),
         "links-actions-scripts": lambda: _acoes(r, raiz, depois),
@@ -159,4 +207,6 @@ def conferir_remocao(antes: bytes, depois: bytes, categorias: list[str], reconta
                    "categorias_removidas": len(categorias), "conferidas_pelo_pypdf": len(conferidas), "paginas": len(r.pages)}
     if "metadata" in categorias and "/ModDate" in info:
         conferencia["restante"] = "data de modificação gravada ao salvar"
+    if "comments" in categorias and (avisos := _o_que_parece_comentario(Counter(_anotacoes(r)))):
+        conferencia["avisos"] = avisos
     return conferencia

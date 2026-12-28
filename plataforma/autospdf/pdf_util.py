@@ -126,6 +126,18 @@ def contar_paginas(dados) -> int | None:
         return None
 
 
+def cifrado(dados) -> bool:
+    """Se o PDF tem senha, nem que seja só a de permissões: com ela o arquivo abre sem pedir nada."""
+    if b"/Encrypt" not in dados:
+        return False
+    try:
+        from pypdf import PdfReader
+
+        return PdfReader(como_arquivo(dados), strict=False).is_encrypted
+    except Exception:
+        return False
+
+
 def texto_por_pagina_pypdf(dados: bytes) -> list[str]:
     """Leitor independente (pypdf) dos testes e roteiros. Nas conferências vale `ferramentas_pdf.texto_por_pagina`, que tem limites."""
     from pypdf import PdfReader

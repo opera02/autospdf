@@ -1,9 +1,12 @@
 // Painel de ferramentas (à moda do ToolPanel/ToolPicker do Stirling-PDF v2): busca, categorias e,
 // ao escolher uma ferramenta, o formulário de opções gerado a partir do catálogo do servidor.
 
-import { $, api, app, avisar, baixarComo, baixarResultado, botao, comAceiteDeRiscos, resultadoDisponivel, dialogo, el, estado, executarLote, executarOperacao, MAX_LOTE, nomeDocumento, nomeOperacao, operacao, pedeAtencao, plural, quando, recusaDasAreas, resumoLote, resumoTrabalho, ROTULO_VERIF, SITUACAO, seloVerificacao, tamanho, TERMINAIS, tipoArquivo, vazio, versaoEntrada, revelarFase } from "./base.js";
+import { $, api, app, avisar, avisosDe, baixarComo, baixarResultado, botao, comAceiteDeRiscos, resultadoDisponivel, dialogo, el, estado, executarLote,
+  executarOperacao, MAX_LOTE, nomeDocumento, nomeOperacao, operacao, pedeAtencao, plural, quando, recusaDasAreas, resumoLote, resumoTrabalho, ROTULO_VERIF,
+  SITUACAO, seloVerificacao, tamanho, TERMINAIS, tipoArquivo, vazio, versaoEntrada, revelarFase } from "./base.js";
 import { icone, iconeOperacao } from "./icones.js";
 import { avisoIcp, cartaoIcp } from "./icp.js";
+import { abrirRelatorioVerificacao, cartaoVerificacao, imprimir } from "./verificacao.js";
 
 const ORDEM_GRUPOS = ["Organizar", "Layout da página", "Editar", "Formulários", "Anexos", "Segurança", "Revisão", "Assinatura", "Otimizar", "Converter", "Automação", "Avançado"];
 // Atalhos do topo da lista, como as recomendadas do Stirling. O que a pessoa favoritar sai daqui e vai para "Favoritas".
@@ -20,19 +23,17 @@ const OCULTAS_NA_LISTA = new Set(["executar_automacao", "aplicar_revisao_ocr", "
 const TIPOS_SEM_LOTE = new Set(["regioes", "marcadores", "plano_paginas", "campos_valores", "campos_novos", "campos_alteracoes", "anexo", "anexos", "desenhos"]);
 // Ferramentas em que se desenha ou se aponta na página: abrem o Visualizador.
 const TIPOS_NA_PAGINA = new Set(["regioes", "campos_valores", "campos_novos", "campos_alteracoes", "desenhos"]);
-// Campos que só aparecem com certa escolha em outro campo.
-const SO_COM = {
-  redimensionar_paginas: { escolha: "tamanho", valor: "CUSTOM", campos: ["largura", "altura"] },
-  cores: [{ escolha: "modo", valor: "personalizado", campos: ["cor_texto", "cor_fundo"] }, { escolha: "modo", valor: "alto_contraste", campos: ["combinacao"] }],
-};
 const OCUPADO = ["enviando", "pendente", "executando", "lote"];
 const ocupada = (x) => !!(x && OCUPADO.includes(x.fase));
-const PAGINAS_RE = /^\s*(all|\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*)\s*$/i;
+// Igual ao do servidor (catalogo.py): 3 | 3-5 | 8- | pares | ímpares, separados por vírgula, ou todas ("all" na API e no que já estava salvo).
+const TRECHO = "(?:\\d+(?:\\s*-(?:\\s*\\d+)?)?|pares|[ií]mpares)";
+const PAGINAS_RE = new RegExp(`^\\s*(?:all|todas|${TRECHO}(?:\\s*,\\s*${TRECHO})*)\\s*$`, "i");
 const PARAM_OCULTO = "confirmar_alteracao_assinado";
 
 // Erros do servidor que pertencem a um campo específico do formulário (mostrados junto ao campo).
 const CAMPO_DO_ERRO = { senha_certificado_incorreta: "senha_certificado", certificado_expirado: "certificado", certificado_bloqueado: "certificado",
-  certificado_ainda_nao_valido: "certificado", digitos_insuficientes: "digitos", anexo_repetido: "novo_nome" };
+  certificado_ainda_nao_valido: "certificado", area_pequena: "area_carimbo", campo_ja_assinado: "campo_assinatura", campo_sem_lugar: "campo_assinatura",
+    digitos_insuficientes: "digitos", anexo_repetido: "novo_nome" };
 /** Ferramentas só aparecem na interface se o catálogo disser que valem para o canal "web". */
 const naWeb = (op) => !Array.isArray(op.canais) || op.canais.includes("web");
 
@@ -79,11 +80,8 @@ app.painelFerramentas = (painel) => {
   else { estado.ferramenta = null; desenharLista(painel); }
 };
 
-function correspondem(op, termo) {
-  if (!termo) return true;
-  const t = termo.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{Diacritic}/gu, "");
-  return [op.nome, op.descricao, op.grupo, op.id].some((x) => (x || "").toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{Diacritic}/gu, "").includes(t));
-}
+const semAcento = (x) => (x || "").toLocaleLowerCase("pt-BR").normalize("NFD").replace(/\p{Diacritic}/gu, "");
+const correspondem = (op, termo) => !termo || [op.nome, op.descricao, op.grupo, op.id].some((x) => semAcento(x).includes(semAcento(termo)));
 
 function desenharLista(painel) {
   const cab = el("div", { class: "painel-cabecalho" }, el("h2", { class: "painel-titulo", texto: "Ferramentas" }));
@@ -130,8 +128,15 @@ function preencherLista(lista) {
   if (!nomes.length) { lista.append(vazio(estado.operacoes.length ? "Nenhuma ferramenta encontrada." : "O catálogo de operações não pôde ser carregado.", "busca")); return; }
   const linhas = (id, ops, detalhada) => el("ul", { class: "grupo-ferramentas", id: "lista-" + id, "aria-labelledby": id }, ops.map((op) => linhaFerramenta(op, id, detalhada)));
   const idGrupo = (g) => "grupo-" + g.normalize("NFD").replace(/[^\w]/g, "");
-  if (procurando) {
-    for (const g of nomes) lista.append(el("h3", { class: "secao-painel", id: idGrupo(g), texto: g }), linhas(idGrupo(g), grupos.get(g), true));
+  if (procurando) {   // primeiro as que têm o termo no nome; as que só falam dele vêm depois
+    const noNome = (op) => semAcento(op.nome).includes(semAcento(busca.trim()));
+    const outras = nomes.flatMap((g) => grupos.get(g)).filter((op) => !noNome(op));
+    const separar = todas.some(noNome);
+    for (const g of nomes) {
+      const ops = separar ? grupos.get(g).filter(noNome) : grupos.get(g);
+      if (ops.length) lista.append(el("h3", { class: "secao-painel", id: idGrupo(g), texto: g }), linhas(idGrupo(g), ops, true));
+    }
+    if (separar && outras.length) lista.append(el("h3", { class: "secao-painel", id: "grupo-outras", texto: "Na descrição" }), linhas("grupo-outras", outras, true));
     return;
   }
   // Sem busca: primeiro os atalhos, depois todas as ferramentas em grupos recolhíveis.
@@ -199,11 +204,18 @@ function atualizarResumoLista() {
     : "Selecione arquivos na bancada e escolha uma ferramenta.";
 }
 
+/** Cada ferramenta tem as suas áreas: as de uma não viram as de outra que também desenhe na página. */
+function tomarAreas(id) {
+  if (app.modoDesenho() && estado.regioesDe !== id) { estado.regioes = []; estado.regioesDe = id; }
+}
+
 function abrirFerramenta(id) {
   estado.ferramenta = id;
+  leitores = [];   // os campos na tela ainda são os da ferramenta anterior
   if (!execucao || execucao.opId !== id || !ocupada(execucao)) execucao = null;
-  if (app.modoDesenho() && estado.regioesDe !== id) { estado.regioes = []; estado.regioesDe = id; } // cada ferramenta tem as suas áreas
-  if (usaTipo(operacao(id), TIPOS_NA_PAGINA) && estado.selecao.length && estado.vista === "arquivos") {
+  tomarAreas(id);
+  const op = operacao(id);
+  if (op && op.parametros.some((p) => TIPOS_NA_PAGINA.has(p.tipo) && emUso(op, p)) && estado.selecao.length && estado.vista === "arquivos") {
     estado.vista = "visualizador";
     estado.ativo = estado.selecao[0].documento_id;
     app.desenharBarra($("#barra-bancada"));
@@ -215,7 +227,24 @@ function abrirFerramenta(id) {
 }
 app.abrirFerramenta = abrirFerramenta;
 
+app.valorNaFerramenta = (nome) => leitor(nome)?.foco?.value;
+/** Preenche campos da ferramenta aberta, como se a pessoa os tivesse escolhido. Nada é executado. */
+app.preencherFerramenta = (valores) => {
+  for (const [nome, valor] of Object.entries(valores)) {
+    const l = leitor(nome);
+    if (!l?.foco || l.foco.value === valor) continue;
+    l.foco.value = valor; l.erro("");
+    l.foco.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+};
+
 const usaTipo = (op, tipos) => !!op && op.parametros.some((p) => tipos.has(p.tipo));
+/** O campo vale com as escolhas de agora? O formulário esconde o que não vale (ver `ligarDependentes`); antes dele, contam as escolhas do catálogo. */
+function emUso(op, p) {
+  if (!p.so_com) return true;
+  const campo = leitor(p.nome);
+  return campo ? !campo.oculto : p.so_com.valores.includes(op.parametros.find((x) => x.nome === p.so_com.parametro).padrao);
+}
 app.operacaoAberta = () => operacao(estado.ferramenta);
 /** Ferramenta aberta que trabalha com os campos de formulário do PDF (o visualizador contorna os campos). */
 app.ferramentaDeCampos = () => usaTipo(operacao(estado.ferramenta), new Set(["campos_valores", "campos_novos", "campos_alteracoes"]));
@@ -223,11 +252,14 @@ app.ferramentaDeCampos = () => usaTipo(operacao(estado.ferramenta), new Set(["ca
 /** O que o arrastar do mouse marca na página com a ferramenta aberta; null = não se desenha. */
 app.modoDesenho = () => {
   const op = operacao(estado.ferramenta);
-  const p = op && op.parametros.find((x) => ["regioes", "campos_novos"].includes(x.tipo));
+  const p = op && op.parametros.find((x) => ["regioes", "campos_novos"].includes(x.tipo) && emUso(op, x));
   if (!p) return null;
   if (p.tipo === "campos_novos") return { classe: "area-campo-novo", icone: "campo-novo", texto: "Arraste sobre a página para desenhar cada campo, ou use “Detectar campos” no painel da ferramenta." };
+  if (p.nome === "area_carimbo") return { classe: "area-carimbo", icone: "certificado", unica: true,
+    texto: "Arraste sobre a página para marcar onde vai o carimbo da assinatura. Um novo desenho substitui o anterior." };
   if (p.maximo === 1) return { classe: "area-recorte", icone: "recortar", unica: true, texto: "Arraste sobre a página para marcar a área que fica. Um novo desenho substitui o anterior." };
-  if (p.nome === "areas") return { classe: "area-anotacao", icone: "destaque", texto: "Arraste sobre a página para marcar onde vai cada caixa de texto, retângulo ou nota." };
+  if (p.nome === "areas") return { classe: "area-anotacao", icone: "destaque",
+    texto: "Arraste sobre a página para marcar cada área: da caixa de texto, do retângulo, da nota, do link ou do texto a destacar." };
   return { classe: "area-tarja", icone: "tarjar-area", texto: "Modo de marcação: arraste sobre a página para marcar áreas a tarjar. As áreas aparecem no painel da ferramenta." };
 };
 
@@ -317,7 +349,19 @@ function desenharOpcoes(painel, op) {
   }
   form.addEventListener("submit", (ev) => { ev.preventDefault(); enviar(op); });
   ligarPosicaoPersonalizada(op, form);
-  ligarDependentes(op, form);
+  ligarDependentes(visiveis, leitores, form);
+  if (visiveis.some((p) => p.so_com && TIPOS_NA_PAGINA.has(p.tipo))) {   // a escolha que manda no desenho liga e desliga o arrastar no visualizador
+    let marcando = !!app.modoDesenho();
+    form.addEventListener("change", () => {
+      if (marcando === !!app.modoDesenho()) return;
+      marcando = !marcando;
+      tomarAreas(op.id);
+      if (marcando) app.aoMudarRegioes();
+      if (app.aoMudarFerramenta) app.aoMudarFerramenta();
+    });
+  }
+  if (op.id === "metadados") $("#titulo-param-op", form).after(ligarMetadados(leitores));
+  if (leitor("origem")) form.addEventListener("change", () => app.atualizarSelecaoFerramenta());
   corpo.append(form, el("div", { id: "confirmacao-op" }), el("div", { id: "execucao-op", class: "execucao", "aria-live": "polite" }));
 
   const executarB = botao("Executar", { icone: "check", classe: "primario largo", tipo: "submit", id: "botao-executar", form: "form-ferramenta" });
@@ -327,14 +371,32 @@ function desenharOpcoes(painel, op) {
   desenharExecucao();
 }
 
+/** Quantos arquivos da bancada a ferramenta pede agora. A verificação também aceita um arquivo do computador ou um texto, e aí a seleção não conta. */
+function entradasDe(op) {
+  const deFora = ["arquivo", "texto"].includes(leitor("origem") && lerSemErro("origem"));
+  return deFora ? { minimo: 0, maximo: 0 } : { minimo: Math.max(1, op.entradas.minimo), maximo: op.entradas.maximo };
+}
+
 /** Mesma ferramenta de um arquivo aplicada a 2+ arquivos selecionados: cada um vira um trabalho do lote. */
 function modoLote(op, n = estado.selecao.length) {
-  return n >= 2 && n <= MAX_LOTE && op.entradas.maximo === 1 && !op.parametros.some((p) => TIPOS_SEM_LOTE.has(p.tipo));
+  return n >= 2 && n <= MAX_LOTE && entradasDe(op).maximo === 1 && !op.parametros.some((p) => TIPOS_SEM_LOTE.has(p.tipo));
 }
 
 function rotuloExecutar(op) {
   if (execucao && execucao.opId === op.id && ocupada(execucao)) return "Processando…";
   return modoLote(op) ? "Aplicar a todos (lote)" : "Executar";
+}
+
+/** O aviso de arquivo assinado que está na tela é de outra seleção, ou de outra versão do arquivo: não vale para a de agora. */
+function avisoVencido() {
+  if (!execucao || execucao.fase !== "confirmar") return false;
+  return execucao.entradas.length > 0 && String(estado.selecao.map((s) => s.versao_id)) !== String(execucao.entradas);
+}
+
+function largarAviso() {
+  execucao = null;
+  limparSigilosos(false);
+  desenharExecucao();
 }
 
 app.atualizarSelecaoFerramenta = () => {
@@ -343,8 +405,10 @@ app.atualizarSelecaoFerramenta = () => {
   const alvo = $("#arquivos-op");
   const op = estado.ferramenta && operacao(estado.ferramenta);
   if (!alvo || !op) return;
-  const { minimo, maximo } = op.entradas;
-  const n = estado.selecao.length;
+  if (avisoVencido()) largarAviso();
+  const { minimo, maximo } = entradasDe(op);
+  const n = maximo ? estado.selecao.length : 0;
+  alvo.closest("section").hidden = !maximo;
   alvo.replaceChildren();
   const faixa = minimo === maximo ? plural(minimo, "arquivo", "arquivos") : `de ${minimo} a ${maximo} arquivos`;
   if (n) alvo.append(app.listaSelecao());
@@ -386,12 +450,13 @@ function campoParametro(p, op, destino = leitores) {
       break;
     }
     case "opcao": {
+      const padrao = (p.apelidos && p.apelidos[String(p.padrao)]) ?? p.padrao; // uma automação antiga guarda o valor de antes
       const curtas = p.opcoes.length <= 3 && p.opcoes.every((o) => o.rotulo.length <= 14);
       if (curtas) {
         const grupo = el("div", { class: "segmentado", role: "radiogroup", "aria-labelledby": id + "-r" });
         for (const o of p.opcoes) {
           const r = el("input", { type: "radio", name: id, value: o.valor, id: id + "-" + o.valor });
-          r.checked = String(p.padrao ?? p.opcoes[0].valor) === String(o.valor);
+          r.checked = String(padrao ?? p.opcoes[0].valor) === String(o.valor);
           grupo.append(el("label", { class: "segmento", for: r.id }, r, el("span", { texto: o.rotulo })));
         }
         ler = () => { const m = grupo.querySelector("input:checked"); return m ? m.value : undefined; };
@@ -399,13 +464,15 @@ function campoParametro(p, op, destino = leitores) {
       } else {
         const s = el("select", { id, "aria-describedby": descr });
         for (const o of p.opcoes) s.append(el("option", { value: o.valor, texto: o.rotulo }));
-        if (p.padrao != null) s.value = String(p.padrao);
+        if (padrao != null) s.value = String(padrao);
         ler = () => s.value;
         campo = el("label", { class: "campo", for: id }, rotulo, s, ajuda);
       }
       break;
     }
     case "multiplas": {
+      // No editor de automações o padrão é o que foi salvo: o que vale para exigir é o do catálogo.
+      const exige = p.obrigatorio || !!((op.parametros || []).find((x) => x.nome === p.nome) || p).padrao;
       const fs = el("fieldset", { class: "campo grupo-caixas" }, el("legend", { class: "rotulo", texto: p.rotulo }));
       for (const o of p.opcoes) {
         const cx = el("input", { type: "checkbox", value: o.valor, id: id + "-" + o.valor });
@@ -415,6 +482,7 @@ function campoParametro(p, op, destino = leitores) {
       if (ajuda) fs.append(ajuda);
       ler = () => {
         const v = [...fs.querySelectorAll("input:checked")].map((i) => i.value);
+        if (!v.length && !exige) return undefined;
         if (!v.length) throw new Error(`Escolha ao menos uma opção em “${p.rotulo}”.`);
         return v;
       };
@@ -423,6 +491,7 @@ function campoParametro(p, op, destino = leitores) {
     }
     case "inteiro":
     case "numero": {
+      if (p.faixas) { ({ campo, ler } = campoRegua(p, id, ajuda)); break; }
       const i = el("input", { type: "number", id, inputmode: p.tipo === "inteiro" ? "numeric" : "decimal", step: p.tipo === "inteiro" ? "1" : "any",
         min: p.minimo, max: p.maximo, value: p.padrao ?? "", "aria-describedby": descr, required: p.obrigatorio });
       ler = () => {
@@ -442,14 +511,16 @@ function campoParametro(p, op, destino = leitores) {
       break;
     }
     case "paginas": {
-      const i = el("input", { type: "text", id, value: p.padrao ?? "", placeholder: "ex.: 1,3-5", autocomplete: "off", spellcheck: "false", "aria-describedby": id + "-dica" });
+      const i = el("input", { type: "text", id, value: p.padrao === "all" ? "todas" : p.padrao ?? "", placeholder: "ex.: 1,3-5", autocomplete: "off",
+        spellcheck: "false", "aria-describedby": id + "-dica" });
       ler = () => {
         const v = i.value.trim();
         if (!v) { if (p.obrigatorio) throw new Error(`Informe “${p.rotulo}”.`); return undefined; }
-        if (!PAGINAS_RE.test(v)) throw new Error(`“${p.rotulo}”: use números e intervalos, como 1,3-5.`);
+        if (!PAGINAS_RE.test(v)) throw new Error(`“${p.rotulo}”: use números e intervalos, como 1,3-5, ou 8- (da 8 até o fim), pares, ímpares e todas.`);
         return v;
       };
-      campo = el("label", { class: "campo", for: id }, rotulo, i, el("span", { class: "ajuda", id: id + "-dica", texto: p.ajuda || "Números de página e intervalos separados por vírgula (ex.: 1,3-5). “all” = todas." }));
+      campo = el("label", { class: "campo", for: id }, rotulo, i, el("span", { class: "ajuda", id: id + "-dica",
+        texto: p.ajuda || "Números e intervalos separados por vírgula, como 1,3-5. Também valem 8- (da 8 até o fim), pares, ímpares e todas." }));
       break;
     }
     case "texto_longo": {
@@ -457,7 +528,16 @@ function campoParametro(p, op, destino = leitores) {
         autocomplete: "off", class: p.sigiloso ? "sigiloso" : null, "aria-describedby": descr });
       t.value = p.padrao ?? "";
       ler = () => { if (p.obrigatorio && !t.value.trim()) throw new Error(`Informe “${p.rotulo}”.`); return t.value; };
-      campo = el("label", { class: "campo", for: id }, rotulo, t, ajuda);
+      if (p.modelos) { // fora de um <label>: clicar num botão dentro dele levaria o foco para o texto
+        const prontos = el("div", { class: "linha-botoes", role: "group", "aria-label": "Textos prontos" },
+          p.modelos.map((m) => botao(m, { classe: "secundario pequeno", onclick: () => {
+          t.value = m;
+          t.dispatchEvent?.(new Event("input", { bubbles: true }));
+        } })));
+        campo = el("div", { class: "campo" }, el("label", { class: "rotulo", for: id }, p.rotulo,
+          p.obrigatorio ? el("span", { class: "obrigatorio", texto: " *", title: "Obrigatório" }) : null), prontos, t, ajuda);
+      } else campo = el("label", { class: "campo", for: id }, rotulo, t, ajuda);
+      campo.limparSigilo = (concluido = true) => { if (concluido) t.value = ""; }; // se o pedido falhar, a pessoa não digita nem cola tudo de novo
       break;
     }
     case "marcadores": {
@@ -481,7 +561,7 @@ function campoParametro(p, op, destino = leitores) {
       break;
     }
     case "imagem": {
-      ({ campo, ler } = app.campoImagemAssinatura(p, id, { soEnviar: op.id !== "assinatura_visual" }));
+      ({ campo, ler } = app.campoImagemAssinatura(p, id, { soEnviar: !["assinatura_visual", "assinar_certificado"].includes(op.id) }));
       break;
     }
     case "desenhos": {
@@ -500,8 +580,16 @@ function campoParametro(p, op, destino = leitores) {
       ({ campo, ler, sincronizar } = app.campoAlteracoes(p, id));
       break;
     }
+    case "campo_assinatura": {
+      ({ campo, ler, sincronizar } = app.campoDeAssinatura(p, id));
+      break;
+    }
     case "arquivos": {
       ({ campo, ler } = app.campoArquivos(p, id));
+      break;
+    }
+    case "arquivo_avulso": {
+      ({ campo, ler } = app.campoArquivoAvulso(p, id));
       break;
     }
     case "anexo":
@@ -539,6 +627,20 @@ function campoParametro(p, op, destino = leitores) {
 /** Usado também pelo editor de automações, com uma lista de leitores por passo. */
 app.campoParametro = campoParametro;
 
+/** Inteiro numa régua, com o que cada trecho dela faz (`faixas`, do catálogo). */
+function campoRegua(p, id, ajuda) {
+  const regua = el("input", { type: "range", id, min: p.minimo, max: p.maximo, step: "1", value: p.padrao, "aria-describedby": id + "-faixa" });
+  const valor = el("output", { for: id }), faixa = el("span", { class: "ajuda", id: id + "-faixa" });
+  const ler = () => Number(regua.value);
+  const dizer = () => {
+    valor.textContent = `${ler()} de ${p.maximo}`;
+    faixa.textContent = (p.faixas.find((f) => ler() >= f.de && ler() <= f.ate) || {}).texto || "";
+  };
+  regua.addEventListener("input", dizer);
+  dizer();
+  return { campo: el("label", { class: "campo", for: id }, el("span", { class: "rotulo rotulo-regua" }, p.rotulo, valor), regua, faixa, ajuda), ler };
+}
+
 // ---- posição personalizada (assinatura visual): x/y só valem com posicao = "personalizada" ----------
 const leitor = (nome) => leitores.find((l) => l.nome === nome);
 const lerSemErro = (nome) => { const l = leitor(nome); if (!l) return undefined; try { return l.ler(); } catch { return undefined; } };
@@ -558,29 +660,92 @@ function ligarPosicaoPersonalizada(op, form) {
   };
   form.addEventListener("change", (ev) => { if (leitor("posicao").campo.contains(ev.target)) aplicar(true); });
   form.addEventListener("input", (ev) => {
-    if (["x", "y", "pagina", "altura"].some((n) => leitor(n) && leitor(n).campo.contains(ev.target)) && app.desenharSobreposicoes) app.desenharSobreposicoes();
+    if (["x", "y", "pagina", "paginas", "altura", "texto", "tamanho"].some((n) => leitor(n) && leitor(n).campo.contains(ev.target))
+      && app.desenharSobreposicoes) app.desenharSobreposicoes();
   });
   aplicar(false);
 }
 
-function ligarDependentes(op, form) {
-  for (const regra of [].concat(SO_COM[op.id] || [])) ligarRegra(regra, form);
-}
-
-function ligarRegra(regra, form) {
+/** Mostra o campo que depende de outro (`so_com`, do catálogo) só com a escolha dele. O escondido não é lido nem enviado.
+ *  Quem manda vem antes no catálogo: se ele some, some junto quem depende dele. */
+function ligarDependentes(parametros, campos, onde) {
+  const achar = (nome) => campos.find((l) => l.nome === nome);
+  const pares = parametros.filter((p) => p.so_com && achar(p.nome)).map((p) => [achar(p.nome), achar(p.so_com.parametro), p.so_com.valores]);
   const aplicar = () => {
-    const on = lerSemErro(regra.escolha) === regra.valor;
-    for (const n of regra.campos) { const l = leitor(n); l.oculto = !on; l.campo.hidden = !on; if (!on) l.erro(""); }
+    for (const [l, manda, valores] of pares) {
+      l.oculto = !manda || manda.oculto || !valores.includes(String(manda.ler()));
+      l.campo.hidden = l.oculto;
+      if (l.oculto) l.erro("");
+    }
   };
-  form.addEventListener("change", aplicar);
+  onde.addEventListener("change", aplicar);
   aplicar();
 }
+app.ligarDependentes = ligarDependentes;
 
-/** Posição escolhida para a assinatura visual (ou null fora do modo "personalizada"). */
+// Parâmetro do catálogo e o nome dele em GET /versoes/{id}/metadados.
+const FICHA = { titulo: "titulo", autor: "autor", assunto: "assunto", palavras_chave: "palavras_chave", programa_origem: "criador", gerador_pdf: "produtor" };
+
+/** Editar metadados: com um arquivo só, os campos abrem com o que ele tem; vai ao servidor só o que mudou, e o que ficou vazio é apagado.
+ *  Em lote (ou se a leitura falhar) o campo vazio mantém o valor de cada arquivo, e as caixas de `apagar` aparecem. Devolve o texto que explica isso. */
+function ligarMetadados(campos) {
+  const nota = el("p", { class: "ajuda", role: "status" }), achar = (nome) => campos.find((l) => l.nome === nome);
+  const fichas = Object.keys(FICHA).map(achar), apagar = achar("apagar"), lerCaixas = apagar.ler;
+  let versao = null, atuais = null, pedido = 0;   // atuais: o valor de cada campo no arquivo, ou null se não se sabe
+  const digitado = (l) => l.foco.value.trim();
+  const mudou = (l) => !atuais || digitado(l) !== atuais[l.nome];
+  for (const l of fichas) l.ler = () => (digitado(l) && mudou(l) ? digitado(l) : undefined);
+  apagar.ler = () => {
+    if (!apagar.campo.hidden) return lerCaixas();
+    const nomes = atuais ? fichas.filter((l) => !digitado(l) && atuais[l.nome]).map((l) => l.nome) : [];
+    return nomes.length ? nomes : undefined;
+  };
+  const mostrar = (texto, caixas) => { nota.textContent = texto; apagar.campo.hidden = !caixas; };
+  fichas[0].sincronizar = async () => {
+    const s = estado.selecao.length === 1 ? estado.selecao[0] : null, nova = s ? s.versao_id : null;
+    if (nova && nova === versao) return;
+    if (atuais) for (const l of fichas) l.foco.value = "";   // eram os valores do outro arquivo
+    versao = nova; atuais = null;
+    const meu = ++pedido;
+    if (!s) { mostrar("Um campo vazio mantém o valor que cada arquivo já tem. Com um arquivo só, os campos abrem com os valores dele.", true); return; }
+    mostrar("Lendo os valores atuais…", false);
+    let r;
+    try { r = await api("GET", `/api/v1/versoes/${nova}/metadados`); }
+    catch {
+      if (meu === pedido) mostrar("Não foi possível ler os valores atuais. Um campo vazio mantém o valor que o arquivo já tem.", true);
+      return;
+    }
+    if (meu !== pedido) return;
+    atuais = {};
+    const cortados = fichas.filter((l) => (r.cortados || []).includes(FICHA[l.nome]));
+    for (const l of fichas) {
+      const antes = l.foco.value;
+      l.foco.value = cortados.includes(l) ? "" : r[FICHA[l.nome]] || "";
+      atuais[l.nome] = digitado(l);   // como o campo o mostra: sem quebra de linha
+      if (antes.trim()) l.foco.value = antes;   // a pessoa já tinha digitado
+    }
+    mostrar("Os campos mostram os valores do arquivo. Apague o texto de um campo para apagá-lo no PDF."
+      + (cortados.length ? ` O valor de ${cortados.map((l) => `“${l.rotulo}”`).join(" e ")} é longo demais para caber aqui: `
+        + "vazio, o campo o mantém; o que você escrever entra no lugar dele." : ""), false);
+  };
+  return nota;
+}
+app.ligarMetadados = ligarMetadados;
+
+/** O que o servidor usa quando o campo fica vazio. */
+const padraoDe = (op, nome) => (op.parametros.find((p) => p.nome === nome) || {}).padrao || "";
+
+/** Posição escolhida para a assinatura visual, a imagem ou o carimbo (ou null fora do modo "personalizada"). */
 app.posicaoAssinatura = () => {
   const op = estado.ferramenta && operacao(estado.ferramenta);
   if (!op || !leitor("x") || lerSemErro("posicao") !== "personalizada") return null;
-  return { pagina: lerSemErro("pagina") ?? 0, x: lerSemErro("x"), y: lerSemErro("y"), altura: lerSemErro("altura") ?? 50, previa: app.previaAssinatura || null };
+  const onde = { pagina: lerSemErro("pagina") ?? 0, paginas: lerSemErro("paginas") || padraoDe(op, "paginas"), x: lerSemErro("x"), y: lerSemErro("y"),
+    altura: lerSemErro("altura") ?? 50, previa: app.previaAssinatura || null };
+  if (!leitor("texto")) return onde;
+  // Carimbo de texto: a caixa é estimada pelo tamanho da letra e pelas linhas (quem mede de verdade é o servidor).
+  const linhas = (lerSemErro("texto") || "Carimbo").split("\n"), corpo = lerSemErro("tamanho") ?? 24;
+  const altura = corpo * 1.36 * linhas.length;
+  return { ...onde, altura, previa: { proporcao: (corpo * 0.55 * Math.max(...linhas.map((l) => l.length))) / altura }, carimbo: true };
 };
 
 /** Preenche página, x e y a partir de um clique no visualizador (valores em pontos, origem inferior esquerda). */
@@ -857,13 +1022,18 @@ function erroNoCampo(codigo, mensagem) {
 
 async function enviar(op, confirmado = false) {
   if (ocupada(execucao)) return;
-  const aceite = confirmado && execucao ? execucao.aceite : undefined;   // riscos já aceitos neste mesmo pedido
+  if (confirmado && (!execucao || avisoVencido())) {   // `carregarArquivos` troca a versão da seleção sem ninguém clicar
+    if (execucao) largarAviso();
+    mostrarErroForm("O arquivo selecionado mudou desde o aviso. Confira as opções e clique em Executar de novo.");
+    return;
+  }
+  const aceite = confirmado ? execucao.aceite : undefined;   // riscos já aceitos neste mesmo pedido
   let params;
   try {
     if (confirmado && execucao && execucao.params) {
       // Reenvio após a confirmação: usa os parâmetros já conferidos e relê só os campos sigilosos.
       params = { ...execucao.params };
-      for (const l of leitores) if (l.sigiloso) {
+      for (const l of leitores) if (l.sigiloso && !l.oculto) {
         let v;
         try { v = l.ler(); }
         catch (e) { const msg = `${e.message} (necessário de novo para continuar)`; l.erro(msg); if (l.foco) l.foco.focus(); throw new Error(msg); }
@@ -873,14 +1043,17 @@ async function enviar(op, confirmado = false) {
   }
   catch (e) { mostrarErroForm(e.message); return; }
   mostrarErroForm("");
-  const n = estado.selecao.length;
+  const { minimo, maximo } = entradasDe(op);
+  const selecao = maximo ? estado.selecao : [];
+  const n = selecao.length;
   const emLote = modoLote(op, n);
-  if (!emLote && (n < op.entradas.minimo || n > op.entradas.maximo)) { mostrarErroForm("Ajuste a seleção de arquivos."); return; }
+  if (!emLote && (n < minimo || n > maximo)) { mostrarErroForm("Ajuste a seleção de arquivos."); return; }
   if (confirmado) params[PARAM_OCULTO] = true;
-  const entradas = estado.selecao.map((s) => s.versao_id);
-  const docsEntrada = estado.selecao.map((s) => s.documento_id);
-  const nomes = new Map(estado.selecao.map((s) => [s.versao_id, (app.arquivo(s.documento_id) || {}).nome || nomeDocumento(s.documento_id)]));
-  execucao = { opId: op.id, fase: "enviando", trabalho: null, erro: null, confirmacao: null, sinal: { parar: false }, params: semSigilo(params), docsEntrada, emLote, nomes, lote: null };
+  const entradas = selecao.map((s) => s.versao_id);
+  const docsEntrada = selecao.map((s) => s.documento_id);
+  const nomes = new Map(selecao.map((s) => [s.versao_id, (app.arquivo(s.documento_id) || {}).nome || nomeDocumento(s.documento_id)]));
+  execucao = { opId: op.id, fase: "enviando", trabalho: null, erro: null, confirmacao: null, sinal: { parar: false }, params: semSigilo(params), entradas,
+    docsEntrada, emLote, nomes, lote: null };
   const minha = execucao;
   minha.aceite = aceite;
   desenharExecucao();
@@ -914,7 +1087,7 @@ async function enviar(op, confirmado = false) {
         app.desenharVista($("#conteudo"));
         app.desenharBarra($("#barra-bancada"));
         if (estado.ferramenta !== op.id) avisar(`“${op.nome}” concluído.`, "ok");
-        if (usaTipo(op, new Set(["regioes", "campos_novos"]))) estado.regioes = [];
+        if (estado.regioesDe === op.id) estado.regioes = [];
         if (usaTipo(op, new Set(["desenhos"]))) app.limparDesenhos();
       } else if (t.estado === "falhou") {
         minha.erro = (t.erro && t.erro.mensagem) || "A operação falhou.";
@@ -1052,7 +1225,8 @@ function resultadoLote(op, lote, nomes = new Map()) {
   for (const t of trabalhos) {
     const nome = nomes.get(versaoEntrada(t)) || "Arquivo";
     const saida = t.resultado && Array.isArray(t.resultado.saidas) && t.resultado.saidas[0];
-    const detalhe = (t.erro && t.erro.mensagem) || resumoTrabalho(t);
+    const resumo = (t.erro && t.erro.mensagem) || resumoTrabalho(t), avisosDele = t.erro ? [] : avisosDe(t);
+    const detalhe = avisosDele.length ? [resumo, ...avisosDele].filter(Boolean).map((f) => (/[.!?…]$/.test(f) ? f : f + ".")).join(" ") : resumo;
     ul.append(el("li", { class: "item-lote" },
       el("span", { class: "selo selo-trabalho-" + t.estado, texto: SITUACAO[t.estado] || t.estado }),
       el("span", { class: "item-lote-texto" }, el("span", { class: "saida-nome", texto: nome, title: nome }), detalhe ? el("span", { class: t.erro || pedeAtencao(t) ? "erro" : "sutil", texto: detalhe, title: detalhe }) : null),
@@ -1083,6 +1257,9 @@ function resultadoTrabalho(op, t) {
   const r = t.resultado || {};
   const caixa = el("div", { class: "resultado" });
   caixa.append(el("div", { class: "resultado-titulo" }, el("span", { class: "resultado-icone" }, icone("check", 16)), el("strong", { texto: `${op.nome}: concluído` })));
+  const { resumo, avisos } = r.conferencia || {};
+  if (resumo) caixa.append(el("p", { class: "resultado-resumo", texto: resumo }));
+  if (Array.isArray(avisos) && avisos.length) caixa.append(blocoAviso(...avisos));
 
   if (Array.isArray(r.saidas) && r.saidas.length) {
     const ul = el("ul", { class: "lista-saidas" });
@@ -1111,9 +1288,11 @@ function resultadoTrabalho(op, t) {
   if (r.verificacao_id || op.saida === "verificacao") caixa.append(resultadoVerificacao(r));
   if (r.comparacao && r.expirado_em) caixa.append(avisoExpirado());
   else if (r.comparacao) caixa.append(resultadoComparacao(t));
-  if (Array.isArray(r.assinaturas)) caixa.append(resultadoAssinaturas(r));
+  if (Array.isArray(r.assinaturas)) caixa.append(resultadoAssinaturas(t));
   if (r.inspecao && r.expirado_em) caixa.append(avisoExpirado());
   else if (r.inspecao) caixa.append(resultadoInspecao(t));
+  if (r.verificacao_ia && r.expirado_em) caixa.append(avisoExpirado());
+  else if (r.verificacao_ia) caixa.append(cartaoVerificacao(t));
   if (r.ocr && r.expirado_em) caixa.append(avisoExpirado());
   else if (r.ocr) caixa.append(resultadoOcr(t));
   if (r.edicao_texto && r.expirado_em) caixa.append(avisoExpirado());
@@ -1132,7 +1311,7 @@ function avisoSemTexto(paginas) {
 
 /** Imagem e cor, fontes e notas: o que a conferência independente encontrou além de “conferido”. */
 function notasDaConferencia(c) {
-  const itens = [];
+  const itens = (c.observacoes || []).map((texto) => el("p", { class: "ajuda", texto }));
   if (c.imagens_removidas != null) itens.push(el("p", { class: "ajuda", texto: `${plural(c.imagens_removidas, "imagem removida", "imagens removidas")}`
     + (c.imagens_restantes ? `; ${plural(c.imagens_restantes, "imagem ficou", "imagens ficaram")} (dentro de anotações ou desenhos agrupados).` : ".") }));
   if (Array.isArray(c.paginas_em_branco) && c.paginas_em_branco.length) itens.push(blocoAviso(`${c.paginas_em_branco.length === 1 ? "A página" : "As páginas"} `
@@ -1182,6 +1361,14 @@ function resultadoEdicaoTexto(t) {
   return caixa;
 }
 
+/** O relatório que está em `conteudo`, no papel ou salvo em PDF pelo navegador. O papel anda sozinho: leva o nome do arquivo, a data e o que ele não é. */
+const botaoImprimir = (titulo, conteudo, t) => el("div", { class: "linha-botoes nao-imprimir" },
+  botao("Imprimir ou salvar em PDF", { icone: "arquivo", classe: "secundario pequeno", onclick: () => {
+  const nomes = (t.entradas || []).map((v) => (app.arquivoDaVersao(v) || {}).nome).filter(Boolean);
+  imprimir(titulo, conteudo, [...(nomes.length ? [`Arquivo: ${nomes.join(", ")}`] : []), `Impresso em ${new Date().toLocaleString("pt-BR")}.`,
+    "Conferência técnica feita por programa. Não é parecer nem substitui a conferência nos canais oficiais."]);
+} }));
+
 /** Relatórios de inspeção (propriedades, PDF/A, JavaScript): o resumo vem no trabalho; o detalhe, do relatório cifrado. */
 function resultadoInspecao(t) {
   const r = t.resultado.inspecao;
@@ -1204,7 +1391,9 @@ async function abrirRelatorioInspecao(t) {
   let rel;
   try { rel = await api("GET", `/api/v1/trabalhos/${t.id}/relatorio`); }
   catch (e) { avisar(e.message, "erro"); return; }
+  await app.garantirVersoes(t.entradas || []).catch(() => {}); // sem o nome do arquivo, o relatório ainda abre
   await dialogo(rel.titulo || "Relatório", (corpo) => {
+    corpo.append(botaoImprimir(rel.titulo || "Relatório", corpo, t));
     if (rel.aviso) corpo.append(el("p", { class: "sutil", texto: rel.aviso }));
     if (!(rel.secoes || []).length) corpo.append(vazio("Nada a mostrar.", "check"));
     for (const s of rel.secoes || []) {
@@ -1223,6 +1412,7 @@ async function abrirRelatorioInspecao(t) {
   }, { largo: true });
 }
 app.abrirRelatorioInspecao = abrirRelatorioInspecao;
+app.abrirRelatorioVerificacao = abrirRelatorioVerificacao;
 app.resultadoTrabalho = resultadoTrabalho;
 
 /** Renomear pelo título: mostra o nome anterior e permite voltar a ele. */
@@ -1274,14 +1464,14 @@ function resultadoDeItens(c) {
     vazios.length ? el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("alerta", 16), el("strong", { texto: "Campos obrigatórios vazios" })), el("p", { texto: vazios.join(", ") + "." })) : null].filter(Boolean);
 }
 
-const ROTULO_CONFERENCIA = { conferida: "conferida", concluida: "concluída", divergente: "divergente", falhou: "falhou" };
+const ROTULO_CONFERENCIA = { conferida: "conferida", concluida: "concluída", divergente: "divergente", falhou: "falhou", sem_mudanca: "sem mudança" };
 /** Resultado de executar_automacao: os passos como lista de conferência. */
 function resultadoAutomacao(c) {
   const ok = c.estado === "concluida";
   const ol = el("ol", { class: "lista-checklist" });
   for (const ps of c.passos) {
     const est = ps.conferencia && typeof ps.conferencia === "object" ? ps.conferencia.estado : ps.conferencia;
-    const atencao = ["divergente", "falhou", "indicios"].includes(est);
+    const atencao = ["divergente", "falhou", "indicios"].includes(est) || !!ps.avisos;
     const arquivos = Array.isArray(ps.arquivos) ? ps.arquivos.length : ps.arquivos;
     const detalhes = [arquivos != null ? plural(arquivos, "arquivo", "arquivos") : null, ps.tamanho_bytes != null ? tamanho(ps.tamanho_bytes) : null,
       est && est !== "nao_aplicavel" ? `conferência: ${ROTULO_VERIF[est] || ROTULO_CONFERENCIA[est] || String(est).replace(/_/g, " ")}` : null].filter(Boolean).join(" · ");
@@ -1289,6 +1479,7 @@ function resultadoAutomacao(c) {
       el("span", { class: "marca-checklist", "aria-hidden": "true" }, icone(atencao ? "alerta" : "check", 13)),
       el("span", { class: "texto-checklist" }, el("span", { class: "nome-passo", texto: `${ps.passo ?? ""}${ps.passo != null ? ". " : ""}${ps.nome || nomeOperacao(ps.operacao)}` }),
         detalhes ? el("span", { class: "sutil", texto: detalhes }) : null,
+        ...[ps.resumo, ...(ps.avisos || []), ...(ps.observacoes || [])].filter(Boolean).map((texto) => el("span", { class: "sutil", texto })),
         ps.paginas_sem_texto ? el("span", { class: "sutil", texto: avisoSemTexto(ps.paginas_sem_texto) }) : null)));
   }
   return el("div", { class: "checklist-automacao" },
@@ -1297,8 +1488,9 @@ function resultadoAutomacao(c) {
     ol);
 }
 
-function blocoAviso(texto) {
-  return el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("info", 16), el("strong", { texto: "Importante" })), el("p", { texto }));
+function blocoAviso(...textos) {
+  return el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("info", 16), el("strong", { texto: "Importante" })),
+    textos.map((texto) => el("p", { texto })));
 }
 
 function resultadoAssinaturaAplicada(c) {
@@ -1324,7 +1516,8 @@ function resultadoAssinaturaVisual(c) {
   caixa.append(el("div", { class: "alerta " + (ok ? "alerta-ok" : "alerta-erro"), role: ok ? null : "alert" },
     el("div", { class: "alerta-titulo" }, icone(ok ? "check" : "alerta", 16),
       el("strong", { texto: ok ? "Imagem da assinatura aplicada e conferida" : `A conferência não confirmou o resultado (${c.estado}).` })),
-    el("p", { texto: `Página ${c.pagina ?? "?"}${c.paginas ? ` de ${c.paginas}` : ""}; área de ${n(pos.largura)} × ${n(pos.altura)} pt a (${n(pos.x)}, ${n(pos.y)}) pt do canto inferior esquerdo.` })));
+    el("p", { texto: (c.paginas_assinadas ? `Na página ${c.pagina}, área` : `Página ${c.pagina ?? "?"}${c.paginas ? ` de ${c.paginas}` : ""}; área`)
+      + ` de ${n(pos.largura)} × ${n(pos.altura)} pt a (${n(pos.x)}, ${n(pos.y)}) pt do canto inferior esquerdo.` })));
   caixa.append(blocoAviso(c.aviso || "Uma assinatura visual é só uma imagem na página: não é assinatura digital e não garante autoria nem integridade."));
   return caixa;
 }
@@ -1332,16 +1525,18 @@ function resultadoAssinaturaVisual(c) {
 /** Exportações: o que outro leitor encontrou no PDF e também está no arquivo gerado. */
 function conferenciaDoArquivo(c) {
   if (!c) return [];
-  if (c.estado === "nao_aplicavel") return [blocoAviso("O PDF não tem texto para comparar com o arquivo. Se ele for digitalizado, use o OCR antes de converter.")];
+  const notas = (c.observacoes || []).map((texto) => el("p", { class: "ajuda", texto }));
+  if (!c.estado) return notas;
+  if (c.estado === "nao_aplicavel") return [blocoAviso("O PDF não tem texto para comparar com o arquivo. Se ele for digitalizado, use o OCR antes de converter."), ...notas];
   const texto = "imagens" in c ? `${plural(c.imagens, "imagem extraída", "imagens extraídas")}.`
     : "fotos" in c ? `${plural(c.fotos, "foto separada", "fotos separadas")}.` + (c.descartadas
       ? ` ${plural(c.descartadas, "recorte estreito, como uma linha de texto, ficou", "recortes estreitos, como linhas de texto, ficaram")} de fora.` : "")
     : "palavras" in c ? `${c.encontradas} de ${plural(c.palavras, "palavra diferente", "palavras diferentes")} do PDF estão no arquivo.`
     : "tabelas" in c ? `${plural(c.tabelas, "tabela encontrada", "tabelas encontradas")}, com ${plural(c.celulas, "célula preenchida", "células preenchidas")}.`
     : "paginas" in c ? `${plural(c.paginas, "página conferida", "páginas conferidas")} no arquivo.` : "";
-  if (c.estado === "conferida") return [el("p", { class: "ajuda", texto: `Conteúdo conferido. ${texto}`.trim() })];
+  if (c.estado === "conferida") return [el("p", { class: "ajuda", texto: `Conteúdo conferido. ${texto}`.trim() }), ...notas];
   return [el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("alerta", 16), el("strong", { texto: "Confira o arquivo" })),
-    el("p", { texto: `A conferência encontrou diferenças. ${texto} Compare com o PDF antes de usar.` }))];
+    el("p", { texto: `A conferência encontrou diferenças. ${texto} Compare com o PDF antes de usar.` })), ...notas];
 }
 
 const avisoExpirado = () => el("p", { class: "ajuda", texto: "Este resultado expirou: arquivos exportados e relatórios ficam guardados por um prazo definido pela administração. Execute a ferramenta de novo para gerar outro." });
@@ -1442,13 +1637,15 @@ function valorLegivel(v) {
 app.valorLegivel = valorLegivel;
 app.rotuloChave = (k, mapa = {}) => mapa[k] || (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, " ");
 
-function resultadoAssinaturas(r) {
-  const lista = r.assinaturas;
+function resultadoAssinaturas(t) {
+  const r = t.resultado, lista = r.assinaturas;
   const caixa = el("div", { class: "assinaturas" });
   if (r.aviso) caixa.append(el("div", { class: "alerta alerta-aviso" }, el("div", { class: "alerta-titulo" }, icone("info", 16), el("strong", { texto: "Importante" })), avisoIcp(r.aviso)));
-  if (!lista.length) { caixa.append(el("p", { class: "ajuda", texto: "Nenhuma assinatura digital encontrada no arquivo." })); return caixa; }
+  if (!lista.length) { caixa.append(el("p", { class: "ajuda", texto: "Nenhuma assinatura digital encontrada no arquivo." }),
+    botaoImprimir("Conferência de assinaturas", caixa, t)); return caixa; }
   caixa.append(el("p", { class: "sutil", texto: plural(r.total ?? lista.length, "assinatura encontrada", "assinaturas encontradas") }));
   lista.forEach((a, i) => caixa.append(a && a.icp ? cartaoIcp(a, i) : cartaoAssinatura(a, i)));   // sem `icp`: relatório de antes da ADR 84
+  caixa.append(botaoImprimir("Conferência de assinaturas", caixa, t));
   return caixa;
 }
 
@@ -1456,7 +1653,7 @@ const temAssinaturas = (t) => t.estado === "concluido" && !!t.resultado && Array
 
 /** O mesmo resultado da ferramenta, para quem validou em lote ou volta depois pela Atividade. */
 function abrirAssinaturas(t, nome = "") {
-  return dialogo(nome ? `Assinaturas de “${nome}”` : "Assinaturas", (corpo) => { corpo.append(resultadoAssinaturas(t.resultado)); }, { largo: true });
+  return dialogo(nome ? `Assinaturas de “${nome}”` : "Assinaturas", (corpo) => { corpo.append(resultadoAssinaturas(t)); }, { largo: true });
 }
 app.temAssinaturas = temAssinaturas;
 app.abrirAssinaturas = abrirAssinaturas;
@@ -1492,6 +1689,40 @@ function cartaoAssinatura(a, i) {
 // ---- relatório de comparação -------------------------------------------------------------------
 const ROTULO_PAGINA_CMP = { igual: "Igual", alterada: "Alterada", somente_a: "Só no arquivo A", somente_b: "Só no arquivo B" };
 
+const milimetros = ([l, a]) => `${Math.round((l * 25.4) / 72)} × ${Math.round((a * 25.4) / 72)} mm`;
+
+function oQueMudouNaPagina(p) {
+  const frases = [];
+  if (p.tamanhos) frases.push(`A página mudou de tamanho: de ${milimetros(p.tamanhos[0])} para ${milimetros(p.tamanhos[1])}. O conteúdo dela não foi comparado.`);
+  else if (p.estado === "alterada") {
+    const lugares = p.areas.length + (p.areas_a_mais || 0), parte = p.parte < 0.01 ? "menos de 1%" : `perto de ${Math.round(p.parte * 100)}%`;
+    frases.push(`Mudou ${parte} da página, em ${plural(lugares, "lugar", "lugares")}.${p.areas_a_mais ? ` Estão marcados os ${p.areas.length} maiores.` : ""}`);
+  }
+  if (p.fora_do_lugar) frases.push("O conteúdo inteiro saiu um pouco do lugar: uma troca pequena, como a de um número, pode escapar.");
+  return frases.join(" ");
+}
+
+/** Comparação da aparência: as duas páginas lado a lado, com o que mudou contornado. */
+function relatorioAparencia(corpo, rel, t, legenda) {
+  const [versaoA, versaoB] = t.entradas || [], area = el("div", { class: "relatorio" });
+  const cx = el("input", { type: "checkbox", id: "so-alteradas" }); cx.checked = true;
+  const coluna = (nome, versao, pagina, p) => el("div", { class: "coluna-" + nome.toLowerCase() }, el("h4", { texto: pagina ? `${nome}, página ${pagina}` : nome }),
+    pagina ? app.paginaComDestaque(versao, pagina, p.areas, "Mudou aqui") : el("p", { class: "sutil", texto: "Esta página não existe neste arquivo." }));
+  const desenhar = () => {
+    const paginas = rel.paginas.filter((p) => !cx.checked || p.estado !== "igual");
+    area.replaceChildren(...(paginas.length ? paginas.map((p) => el("section", { class: "pagina-relatorio estado-" + p.estado },
+      el("h3", {}, `Página ${p.pagina} `, el("span", { class: "selo selo-cmp-" + p.estado, texto: ROTULO_PAGINA_CMP[p.estado] || p.estado })),
+      oQueMudouNaPagina(p) ? el("p", { class: "sutil", texto: oQueMudouNaPagina(p) }) : null,
+      el("div", { class: "lado-a-lado" }, coluna("A", versaoA, p.pagina_a, p), coluna("B", versaoB, p.pagina_b, p))))
+      : [vazio("Nenhuma diferença de aparência encontrada.", "check")]));
+  };
+  cx.addEventListener("change", desenhar);
+  if (rel.resumo.aviso) corpo.append(blocoAviso(rel.resumo.aviso));
+  corpo.append(legenda, el("p", { class: "ajuda", texto: "As páginas foram comparadas como desenho, em tons de cinza: uma mudança só de cor pode não aparecer." }),
+    el("label", { class: "caixa", for: cx.id }, cx, el("span", { texto: "Mostrar só páginas com diferenças" })), area);
+  desenhar();
+}
+
 async function abrirRelatorio(t) {
   if (!t.resultado) t.resultado = {};
   let rel;
@@ -1500,6 +1731,8 @@ async function abrirRelatorio(t) {
   await app.garantirVersoes(t.entradas || []).catch(() => {}); // sem os nomes, o relatório ainda abre
   const [a, b] = (t.entradas || []).map((vid) => (app.arquivoDaVersao(vid) || {}).nome);
   await dialogo("Relatório de comparação", (corpo) => {
+    const legenda = el("p", { class: "sutil", texto: `A: ${a || "primeiro arquivo"} · B: ${b || "segundo arquivo"}` });
+    if (rel.modo === "aparencia") { relatorioAparencia(corpo, rel, t, legenda); return; }
     let modo = "lado";
     let soAlteradas = true;
     const area = el("div", { class: "relatorio" });
@@ -1512,7 +1745,7 @@ async function abrirRelatorio(t) {
       seg.append(el("label", { class: "segmento", for: rd.id }, rd, el("span", { texto: r })));
     }
     if (rel.resumo && rel.resumo.aviso) corpo.append(blocoAviso(rel.resumo.aviso));
-    corpo.append(el("p", { class: "sutil", texto: `A: ${a || "primeiro arquivo"} · B: ${b || "segundo arquivo"}` }),
+    corpo.append(legenda,
       el("div", { class: "linha-botoes" }, seg, el("label", { class: "caixa", for: cx.id }, cx, el("span", { texto: "Mostrar só páginas com diferenças" }))), area);
     function trechos(lista, filtro) {
       const p = el("p", { class: "trechos" });

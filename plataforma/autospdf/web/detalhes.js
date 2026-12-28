@@ -1,10 +1,12 @@
 // Gaveta de detalhes do arquivo (lado direito): resumo, verificação de tarjas, versões, metadados,
 // compartilhamento e ações (baixar, nova versão, Nextcloud, excluir com confirmação explícita).
 
-import { $, api, app, avisar, baixarComo, botao, confirmarExplicito, copiar, dialogo, el, esqueleto, estado, executarOperacao, imagemPreguicosa, plural, quando, seloAssinado, seloVerificacao, tamanho } from "./base.js";
+import { $, api, app, avisar, botao, confirmarExplicito, copiar, dialogo, el, esqueleto, estado, executarOperacao, imagemPreguicosa, plural, quando, seloAssinado,
+  seloVerificacao, tamanho, uuid } from "./base.js";
 import { enviarPdf } from "./envio_partes.js";
 import { enviarANuvem } from "./transferencias.js";
 import { icone } from "./icones.js";
+import { baixarPdf, saidasDoArquivo } from "./imprimir.js";
 
 let atual = null; // resposta de GET /arquivos/{id}
 
@@ -30,7 +32,7 @@ app.fecharDetalhes = () => {
   g.hidden = true; g.replaceChildren();
   $("#app").classList.remove("com-gaveta");
   app.atualizarCartoes && app.atualizarCartoes();
-  const c = doc && document.querySelector(`.cartao-arquivo[data-doc="${doc}"] .cartao-nome`);
+  const c = doc && document.querySelector(`.item-arquivo[data-doc="${doc}"] .cartao-nome`);
   if (c) c.focus();
 };
 
@@ -74,7 +76,7 @@ function desenhar() {
       estado.ativo = d.id; estado.versaoVisualizada = null; estado.vista = "visualizador";
       app.desenharBarra($("#barra-bancada")); app.desenharVista($("#conteudo"));
     } }),
-    botao("Baixar", { icone: "baixar", classe: "secundario pequeno", onclick: () => baixarComo(`/api/v1/versoes/${v.id}/conteudo`, d.nome).catch((e) => avisar(e.message, "erro")) }),
+    saidasDoArquivo(d, v).map((s) => botao(s.rotulo, { icone: s.icone, classe: "secundario pequeno", onclick: s.acao })),
     botao(app.posicaoSelecao(d.id) >= 0 ? "Tirar da seleção" : "Selecionar", { icone: "selecionar-todos", classe: "secundario pequeno", onclick: () => {
       const a = app.arquivo(d.id); if (a) { app.alternarSelecao(a); desenhar(); }
     } }));
@@ -160,7 +162,7 @@ function conteudoVersoes(d) {
           if (!["ferramentas", "arquivos", "compartilhados"].includes(estado.secao)) app.ir("ferramentas", { foco: false });
           app.desenharBarra($("#barra-bancada")); app.desenharVista($("#conteudo"));
         } }),
-        botao(`Baixar v${v.numero}`, { icone: "baixar", soIcone: true, classe: "fantasma mini", onclick: () => baixarComo(`/api/v1/versoes/${v.id}/conteudo`, d.nome).catch((e) => avisar(e.message, "erro")) }))));
+        botao(`Baixar v${v.numero}`, { icone: "baixar", soIcone: true, classe: "fantasma mini", onclick: () => baixarPdf(v.id, d.nome) }))));
   }
   const c = el("div", {}, ul);
   if (d.sou_dono || d.meu_papel === "editor") {
@@ -219,7 +221,26 @@ const AJUDA_PAPEL = { leitor: "lê e baixa", comentarista: "lê, baixa e comenta
   dono: "acesso total" };
 app.papelRotulo = (p) => PAPEL[p] || p;
 
-function conteudoCompartilhamento(d) {
+/** O compartilhamento de um arquivo numa caixa, a partir de qualquer tela. */
+app.compartilharArquivo = async (docId) => {
+  let d;
+  try { d = await api("GET", "/api/v1/arquivos/" + docId); }
+  catch (e) { avisar(e.message, "erro"); return; }
+  await dialogo(`Compartilhar “${d.nome}”`, (corpo) => corpo.append(conteudoCompartilhamento(d)));
+  if (estado.gaveta === docId) app.recarregarDetalhes();
+};
+
+/** "Compartilhar selecionados": o mesmo formulário, só com os arquivos da pessoa. `fora` diz quantos ficaram de fora. */
+app.compartilharVarios = async (arquivos, fora = "") => {
+  await dialogo(`Compartilhar ${plural(arquivos.length, "arquivo", "arquivos")}`, (corpo) => {
+    if (fora) corpo.append(el("p", { class: "nota-op nota-neutra", texto: fora.trim() }));
+    corpo.append(el("ul", { class: "lista-nomes" }, arquivos.map((a) => el("li", { texto: a.nome }))), conteudoCompartilhamento(null, arquivos));
+  });
+  if (arquivos.some((a) => a.id === estado.gaveta)) app.recarregarDetalhes();
+};
+
+/** Um arquivo (`d`, com a lista de acessos) ou, com `varios`, todos eles de uma vez: sem o link externo, que é de um arquivo só. */
+function conteudoCompartilhamento(d, varios = null) {
   const c = el("div", { class: "compartilhamento" });
   const alvo = el("select", { "aria-label": "Compartilhar com" });
   const expira = el("select", { "aria-label": "Prazo do acesso" });
@@ -236,7 +257,8 @@ function conteudoCompartilhamento(d) {
     for (const u of estado.diretorio.usuarios) gp.append(el("option", { value: "usuario:" + u.id, texto: u.nome }));
     for (const e of estado.diretorio.equipes) ge.append(el("option", { value: "equipe:" + e.id, texto: e.nome }));
     gl.append(el("option", { value: "link:", texto: "Link externo (exige verificação “sem indícios”)" }));
-    alvo.replaceChildren(gp, ge, gl);
+    alvo.replaceChildren(el("option", { value: "", texto: varios ? "Escolha a pessoa ou a equipe" : "Escolha a pessoa, a equipe ou o link" }),
+      ...(varios ? [gp, ge] : [gp, ge, gl]));
     ajustarPrazo();
   };
   const ajustarPrazo = () => {
@@ -247,41 +269,88 @@ function conteudoCompartilhamento(d) {
     if (link) papel.value = "leitor";
   };
   alvo.addEventListener("change", ajustarPrazo);
-  const enviar = async (confirmar) => {
+  const corpoDoPedido = (confirmar) => {
     const [tipo, id] = alvo.value.split(":");
+    const corpo = { tipo, alvo_id: id || null, papel: papel.value, confirmar_sem_verificacao: !!confirmar };
+    if (expira.value) corpo.expira_em_horas = Number(expira.value);
+    return corpo;
+  };
+  /** A confirmação de compartilhar sem verificação: só com a caixa marcada o botão libera. */
+  const pedirConfirmacao = (mensagem, seguirAssim, extra = null) => {
+    const cx = el("input", { type: "checkbox", id: "conf-comp-" + uuid() });
+    const seguir = botao("Compartilhar mesmo assim", { classe: "perigo pequeno", desativado: true, onclick: seguirAssim });
+    cx.addEventListener("change", () => { seguir.disabled = !cx.checked; });
+    msg.append(el("div", { class: "alerta alerta-aviso", role: "alert" }, el("p", { texto: mensagem }), extra,
+      el("label", { class: "caixa-confirmacao", for: cx.id }, cx, el("span", { texto: extra ? "Entendo o risco e quero compartilhar estas versões assim mesmo." :
+        "Entendo o risco e quero compartilhar esta versão assim mesmo." })), seguir));
+  };
+  // Vários: o aviso de tarja aparece uma vez, com a lista, antes de qualquer envio. `aceitos` são os que a pessoa já confirmou.
+  const feitos = [], falhas = [];
+  const semVerificacao = (arquivos, aceitos, mensagem) => pedirConfirmacao(mensagem, () => enviarVarios(new Set([...aceitos, ...arquivos.map((a) => a.id)])),
+    el("ul", { class: "lista-nomes" }, arquivos.map((a) => el("li", { texto: a.nome }))));
+  const enviarVarios = async (aceitos) => {
+    const com = alvo.selectedOptions[0].textContent, pedido = corpoDoPedido(false);   // lidos uma vez: valem para todos
     msg.replaceChildren();
     botaoC.disabled = true;
+    falhas.length = 0;   // quem falhou é tentado de novo: entra uma vez só
+    const recusados = [];
+    for (const a of varios.filter((x) => !feitos.includes(x))) {
+      try { await api("POST", `/api/v1/arquivos/${a.id}/compartilhamentos`, { ...pedido, confirmar_sem_verificacao: aceitos.has(a.id) }); feitos.push(a); }
+      catch (e) {
+        if (e.codigo === "verificacao_recomendada") recusados.push(a);
+        else falhas.push({ a, motivo: e.message });
+      }
+    }
+    botaoC.disabled = false;
+    if (feitos.length) msg.append(el("div", { class: "alerta alerta-ok" },
+      el("p", { texto: `Compartilhado com ${com} como ${PAPEL[pedido.papel].toLowerCase()}: ${plural(feitos.length, "arquivo", "arquivos")}.` })));
+    if (falhas.length) msg.append(el("div", { class: "alerta alerta-erro", role: "alert" }, el("p", { texto: "Não compartilhados:" }),
+      el("ul", { class: "lista-nomes" }, falhas.map(({ a, motivo }) => el("li", { texto: `${a.nome}: ${motivo}` })))));
+    if (recusados.length) semVerificacao(recusados, aceitos, "A verificação de tarjas destes mudou e não está “sem indícios”. Verifique antes ou confirme.");
+  };
+  const comecar = () => {
+    msg.replaceChildren();
+    feitos.length = 0;
+    const pendentes = varios.filter((a) => ((a.versao_atual && a.versao_atual.verificacao) || {}).estado !== "sem_indicios");
+    if (pendentes.length) semVerificacao(pendentes, [], `${plural(pendentes.length, "arquivo não tem", "arquivos não têm")} verificação de tarjas ` +
+      "“sem indícios”. Trechos que parecem cobertos podem continuar no conteúdo. Verifique antes de compartilhar ou confirme.");
+    else enviarVarios(new Set());
+  };
+  const enviar = async (confirmar) => {
+    const [tipo] = alvo.value.split(":");
+    msg.replaceChildren();
+    if (!tipo) { msg.append(el("p", { class: "erro", texto: "Escolha com quem compartilhar." })); alvo.focus(); return; }
+    if (varios) { comecar(); return; }
+    botaoC.disabled = true;
     try {
-      const corpo = { tipo, alvo_id: id || null, papel: papel.value, confirmar_sem_verificacao: !!confirmar };
-      if (expira.value) corpo.expira_em_horas = Number(expira.value);
-      const r = await api("POST", `/api/v1/arquivos/${d.id}/compartilhamentos`, corpo);
+      const r = await api("POST", `/api/v1/arquivos/${d.id}/compartilhamentos`, corpoDoPedido(confirmar));
       if (r.url) {
         msg.append(el("div", { class: "segredo" }, el("p", { class: "segredo-titulo", texto: "Link criado" }),
           el("code", { texto: r.url }), el("p", { class: "ajuda", texto: r.aviso || "" }),
           botao("Copiar link", { icone: "copiar", classe: "secundario pequeno", onclick: () => copiar(r.url, "Link copiado.") })));
         await recarregarLista(d, lista);
       } else {
-        avisar(`Compartilhado com ${alvo.selectedOptions[0].textContent} como ${PAPEL[r.papel || papel.value].toLowerCase()}.`, "ok");
+        msg.append(el("div", { class: "alerta alerta-ok" },
+          el("p", { texto: `Compartilhado com ${alvo.selectedOptions[0].textContent} como ${PAPEL[r.papel || papel.value].toLowerCase()}.` })));
         await recarregarLista(d, lista);
       }
     } catch (e) {
-      if (e.codigo === "verificacao_recomendada") {
-        const cx = el("input", { type: "checkbox", id: "conf-comp-" + d.id });
-        const seguir = botao("Compartilhar mesmo assim", { classe: "perigo pequeno", desativado: true, onclick: () => enviar(true) });
-        cx.addEventListener("change", () => { seguir.disabled = !cx.checked; });
-        msg.append(el("div", { class: "alerta alerta-aviso", role: "alert" }, el("p", { texto: e.message }),
-          el("label", { class: "caixa-confirmacao", for: cx.id }, cx, el("span", { texto: "Entendo o risco e quero compartilhar esta versão assim mesmo." })), seguir));
-      } else msg.append(el("div", { class: "alerta alerta-erro", role: "alert" }, el("p", { texto: e.message })));
+      if (e.codigo === "verificacao_recomendada") pedirConfirmacao(e.message, () => enviar(true));
+      else msg.append(el("div", { class: "alerta alerta-erro", role: "alert" }, el("p", { texto: e.message })));
     } finally { botaoC.disabled = false; }
   };
   botaoC.addEventListener("click", () => enviar(false));
+  // Vários: mudar a escolha desfaz o aviso pendente, para ninguém confirmar uma coisa e mandar outra.
+  if (varios) for (const x of [alvo, papel, expira]) x.addEventListener("change", () => msg.replaceChildren());
   const lista = el("ul", { class: "lista-compartilhamentos" });
   c.append(el("label", { class: "campo" }, el("span", { class: "rotulo", texto: "Com quem" }), alvo),
     el("label", { class: "campo" }, el("span", { class: "rotulo", texto: "Pode" }), papel),
     el("label", { class: "campo" }, el("span", { class: "rotulo", texto: "Prazo do acesso" }), expira),
-    botaoC, msg, el("h4", { class: "secao-painel", texto: "Acessos" }), lista);
+    botaoC, msg);
+  if (varios) c.append(el("p", { class: "ajuda", texto: "Link externo é criado um arquivo por vez, no menu do arquivo." }));
+  else c.append(el("h4", { class: "secao-painel", texto: "Acessos" }), lista);
   carregarAlvos();
-  desenharLista(d, d.compartilhamentos || [], lista);
+  if (!varios) desenharLista(d, d.compartilhamentos || [], lista);
   return c;
 }
 
@@ -298,7 +367,9 @@ function desenharLista(d, itens, lista) {
   for (const s of [...ativos, ...inativos]) {
     const nome = s.tipo === "link" ? "Link externo" : s.alvo;
     const ic = s.tipo === "link" ? "link" : s.tipo === "equipe" ? "equipe" : "usuario";
-    const detalhe = s.ativo ? (s.expira_em ? `até ${quando(s.expira_em)}` : "sem prazo") : (s.revogado_em ? `revogado em ${quando(s.revogado_em)}` : "expirado");
+    let detalhe = s.ativo ? (s.expira_em ? `até ${quando(s.expira_em)}` : "sem prazo") : (s.revogado_em ? `revogado em ${quando(s.revogado_em)}` : "expirado");
+    if (s.tipo === "link" && s.baixado !== undefined)
+      detalhe += s.baixado ? ` · baixado ${plural(s.baixado, "vez", "vezes")}, a última em ${quando(s.ultimo_download)}` : " · ainda não baixado";
     let papelEl = el("span", { class: "sutil", texto: PAPEL[s.papel] || "" });
     if (s.ativo && s.tipo !== "link") {
       papelEl = el("select", { class: "seletor-papel", "aria-label": `Papel de ${nome}` });

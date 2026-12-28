@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 import psycopg
 
 from . import auditoria, contas, seguranca
+from .cabecalhos import hoje
 
 USUARIO = "urn:ietf:params:scim:schemas:core:2.0:User"
 GRUPO = "urn:ietf:params:scim:schemas:core:2.0:Group"
@@ -716,7 +717,7 @@ def alterar_grupo(c, ctx, corpo, params, gid: str):
 def excluir_grupo(c, ctx, corpo, params, gid: str):
     e = _equipe(c, gid, travar=True)
     removidos = _remover(c, e["id"], None)
-    marcado = f"{e['nome']} (removida pelo provedor em {datetime.now(timezone.utc):%Y-%m-%d}, {str(e['id'])[:8]})"
+    marcado = f"{e['nome']} (removida pelo provedor em {hoje():%Y-%m-%d}, {str(e['id'])[:8]})"
     c.execute("UPDATE equipes SET scim_excluido_em = now(), nome = %s WHERE id = %s", (marcado, e["id"]))
     _auditar(c, ctx, "scim.equipe_excluir", "equipe", e["id"], {"membros_removidos": removidos})
     return 204, None, None

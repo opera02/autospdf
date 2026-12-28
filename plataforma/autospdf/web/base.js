@@ -24,6 +24,8 @@ export const estado = {
   disponiveis: new Map(), // documento_id -> registro que o servidor confirmou, dentro ou fora da lista atual
   conhecidos: new Map(), // documento_id -> último registro visto (para nomes em resultados)
   escopo: "todos",
+  ordem: "recentes",   // ordem da lista (bancada.js)
+  modo: "grade",       // lista em grade ou em linhas
   pasta: null,         // filtro de pasta (null = todas)
   dono: null,          // filtro de dono ({ id, nome }) em "Compartilhados comigo"
   filtroNome: "",
@@ -67,6 +69,12 @@ export function botao(rotulo, { icone: ic, classe = "", soIcone = false, onclick
   if (ic) b.append(icone(ic, soIcone ? 18 : 16));
   if (!soIcone) b.append(el("span", { texto: rotulo }));
   return b;
+}
+
+/** Religa o botão que ficou desativado durante um pedido. Desativado, ele larga o foco do teclado: volta a ele, se a pessoa não foi para outro lugar. */
+export function reativar(b) {
+  b.disabled = false;
+  if (document.activeElement === document.body) b.focus();
 }
 
 export function cookie(nome) {
@@ -121,6 +129,18 @@ export async function recurso(nome, testar) {
 
 // ------------------------------------------------------------------ formatação
 export const quando = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "");
+/** A página `n` está em “1,3-5”, “8-”, “pares”, “ímpares” ou “todas” (“all”, no servidor)? O texto pela metade, enquanto a pessoa digita, não marca nada. */
+export function paginaPedida(texto, n) {
+  return String(texto).toLowerCase().split(",").some((x) => {
+    const p = x.trim();
+    if (p === "all" || p === "todas") return true;
+    if (p === "pares") return n % 2 === 0;
+    if (/^[ií]mpares$/.test(p)) return n % 2 === 1;
+    const m = p.match(/^(\d+)\s*(-\s*(\d+)?)?$/);
+    return !!m && n >= Number(m[1]) && n <= (m[3] ? Number(m[3]) : m[2] ? Infinity : Number(m[1]));
+  });
+}
+
 export const plural = (n, um, varios) => `${Number(n).toLocaleString("pt-BR")} ${n === 1 ? um : varios}`;
 
 export const ROTULO_VERIF = { sem_indicios: "Sem indícios", indicios: "Indícios de falha", inconclusiva: "Inconclusiva", nao_verificada: "Não verificada" };
@@ -217,8 +237,8 @@ export async function comAceiteDeRiscos(nome, enviar, mensagem) {
   }
 }
 
-export async function copiar(texto, rotulo = "Copiado.") {
-  try { await navigator.clipboard.writeText(texto); avisar(rotulo, "ok", { duracao: 2500 }); }
+export async function copiar(texto, rotulo = "Copiado.", duracao = 2500) {
+  try { await navigator.clipboard.writeText(texto); avisar(rotulo, "ok", { duracao }); }
   catch { avisar("Não foi possível copiar automaticamente. Selecione o texto e copie manualmente.", "erro"); }
 }
 
@@ -249,7 +269,7 @@ const TIPOS_ARQUIVO = {
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ["Word (DOCX)", "documento-word"],
   "application/vnd.oasis.opendocument.text": ["OpenDocument (ODT)", "documento-word"],
   "text/plain": ["Texto", "texto"], "application/rtf": ["RTF", "texto"], "text/rtf": ["RTF", "texto"],
-  "text/markdown": ["Markdown", "markdown"], "image/png": ["Imagem PNG", "imagem"], "image/jpeg": ["Imagem JPEG", "imagem"],
+  "text/markdown": ["Markdown", "markdown"], "image/png": ["Imagem PNG", "imagem"], "image/jpeg": ["Imagem JPEG", "imagem"], "image/tiff": ["Imagem TIFF", "imagem"],
   "application/pdf": ["PDF", "pdf"], "text/csv": ["Planilha (CSV)", "planilha"],
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ["Excel (XLSX)", "planilha"],
   "application/vnd.openxmlformats-officedocument.presentationml.presentation": ["PowerPoint (PPTX)", "apresentacao"],
@@ -396,10 +416,18 @@ export async function executarLote(opId, parametros, entradas, { aoMudar, sinal 
 export const RESULTADO_ICP = { com_problema: ["Com problema", "selo-indicios"], incompleta: ["Incompleta", "selo-inconclusiva"], outra_cadeia: ["Fora da ICP-Brasil", "selo-inconclusiva"],
   govbr: ["gov.br", "selo-assinado"], icp_brasil: ["ICP-Brasil", "selo-sem_indicios"] };
 
+/** O que a pessoa precisa conferir num resultado, contando os passos de uma automação. */
+export function avisosDe(t) {
+  const c = (t.resultado || {}).conferencia || {};
+  return [c, ...(Array.isArray(c.passos) ? c.passos : [])].flatMap((x) => x.avisos || []);
+}
+
 /** Trabalho concluído cujo resultado pede atenção: “Concluído” sozinho pareceria um bom resultado. */
 export function pedeAtencao(t) {
   const r = t.resultado || {};
-  return r.estado === "indicios" || (r.assinaturas || []).some((a) => a.icp && a.icp.resultado === "com_problema");
+  const v = r.verificacao_ia || {};
+  return r.estado === "indicios" || avisosDe(t).length > 0 || (r.assinaturas || []).some((a) => a.icp && a.icp.resultado === "com_problema")
+    || !!v.nao_lido || !!v.revisao || !!(v.comandos && v.comandos.veredito !== "nada") || !!(v.citacoes && (v.citacoes.erro || v.citacoes.atencao || v.citacoes.nao_encontrada));
 }
 
 /** Resumo de uma linha do resultado de um trabalho (Atividade e lista do lote). */
@@ -408,6 +436,7 @@ export function resumoTrabalho(t) {
   const c = r.conferencia;
   if (t.erro) return t.erro.mensagem;
   if (r.arquivo) return [r.arquivo.nome, r.expirado_em ? "expirado" : tamanho(r.arquivo.tamanho_bytes)].filter(Boolean).join(" · ");
+  if (c && c.resumo) return c.resumo;
   if (c && c.automacao && Array.isArray(c.passos))
     return `Automação “${c.automacao.nome || ""}”: ${plural(c.passos.length, "passo", "passos")}${c.estado === "concluida" ? "" : ` (${c.estado})`}`;
   if (c && (c.assinatura || "assinaturas_depois" in c)) return c.estado === "conferida" ? (c.removida ? "Assinatura digital removida" : "Assinatura aplicada e conferida") : `Assinatura: ${c.estado}`;
@@ -424,8 +453,25 @@ export function resumoTrabalho(t) {
   if (r.ocr) return r.expirado_em ? "leitura expirada" : `${plural(r.ocr.palavras, "palavra lida", "palavras lidas")}, ${plural(r.ocr.suspeitas, "para conferir", "para conferir")}`;
   if (r.edicao_texto) return r.expirado_em ? "leitura expirada" : plural(r.edicao_texto.paragrafos, "parágrafo lido", "parágrafos lidos");
   if (r.inspecao) return r.expirado_em ? "relatório expirado" : (r.inspecao.resumo || []).slice(0, 2).map(([k, v]) => `${k}: ${v}`).join(" · ");
+  if (r.verificacao_ia) return r.expirado_em ? "relatório expirado" : resumoVerificacao(r.verificacao_ia);
   if (r.renomeado) return `Renomeado para ${r.renomeado.para}`;
   return "";
+}
+
+/** O que não foi lido nem conferido também aparece: sem isso, um PDF digitalizado pareceria limpo. */
+function resumoVerificacao({ comandos: c, citacoes: j, nao_lido: semLer, revisao: falta }) {
+  const partes = [];
+  if (c) partes.push(c.veredito !== "nada" ? `Comandos para IA: ${(c.alto || 0) + (c.medio || 0) + (c.baixo || 0)}` : semLer ? "Nenhum comando no que foi lido" : "Nenhum comando para IA");
+  if (j) {
+    const conferir = (j.erro || 0) + (j.atencao || 0) + (j.nao_encontrada || 0), certas = j.confere || 0, fora = j.nao_conferida || 0;
+    if (conferir) partes.push(plural(conferir, "citação para conferir", "citações para conferir"));
+    else if (certas) partes.push(plural(certas, "citação confere", "citações conferem"));
+    if (fora) partes.push(conferir || certas ? plural(fora, "não conferida", "não conferidas") : plural(fora, "citação não conferida", "citações não conferidas"));
+    else if (!conferir && !certas) partes.push("nenhuma citação");
+  }
+  if (falta) partes.push(plural(falta, "trecho para revisar", "trechos para revisar"));
+  if (semLer) partes.push("parte do arquivo não foi lida");
+  return partes.join(" · ");
 }
 
 /** Versão de entrada de um trabalho (as entradas podem vir como ids ou objetos). */
@@ -445,6 +491,8 @@ export const vazio = (texto, ic = "info") => el("div", { class: "vazio" }, icone
 // O servidor responde as miniaturas com "no-store"; guardamos o blob na memória da página para não
 // pedir de novo a cada redesenho, e limitamos as requisições simultâneas para não sobrecarregar o núcleo.
 const cacheImagens = new Map(); // caminho -> Promise<string objectURL>
+const pesos = new Map();        // caminho -> bytes, do que já chegou
+const MAX_IMAGENS = 600, MAX_BYTES_IMAGENS = 300 * 1024 * 1024;
 const fila = []; // { caminho, querem: Set<img>, ou null se não foi a rolagem que pediu, iniciar, desistir }
 const DESISTIU = new Error("a imagem saiu da tela");
 let emCurso = 0;
@@ -474,18 +522,31 @@ export function urlImagem(caminho, img = null) {
           r = await fetch(caminho, { credentials: "same-origin" });
         }
         if (!r.ok) { const e = new Error("miniatura indisponível"); e.status = r.status; throw e; }
-        resolver(URL.createObjectURL(await r.blob()));
+        const imagem = await r.blob();
+        pesos.set(caminho, imagem.size || 0);
+        resolver(URL.createObjectURL(imagem));
+        esvaziarCache(caminho);
       } catch (e) { cacheImagens.delete(caminho); rejeitar(e); }
     } });
     proximaDaFila();
   });
   cacheImagens.set(caminho, p);
-  while (cacheImagens.size > 600) {
-    const [k, antiga] = cacheImagens.entries().next().value;
+  esvaziarCache();
+  return p;
+}
+
+/** As páginas ampliadas têm vários MB cada uma: o limite é também de tamanho. As mais antigas saem primeiro. */
+function esvaziarCache(recente = null) {
+  let total = 0;
+  for (const n of pesos.values()) total += n;
+  for (const [k, antiga] of cacheImagens) {
+    const demais = cacheImagens.size > MAX_IMAGENS;
+    if (!demais && total <= MAX_BYTES_IMAGENS) break;
+    if (!demais && (!pesos.has(k) || k === recente)) continue;   // ainda vai para a tela
     cacheImagens.delete(k);
+    total -= pesos.get(k) || 0; pesos.delete(k);
     antiga.then((u) => URL.revokeObjectURL(u), () => {});
   }
-  return p;
 }
 
 // Quem rola um PDF longo passa por centenas de páginas: a que saiu da tela sem ter começado sai também da fila, senão a página em
@@ -522,6 +583,13 @@ function carregarImagem(img) {
     if (observador) observador.unobserve(img);
     img.classList.add("falhou"); img.dispatchEvent(new Event("falhou"));
   });
+}
+
+/** Troca o que a imagem vai carregar. false se ela já começou: aí é preciso outra. */
+export function trocarCaminho(img, caminho) {
+  if (pedidas.has(img)) return false;
+  img.dataset.caminho = caminho;
+  return true;
 }
 
 /** <img> carregada só quando aparece na tela. */

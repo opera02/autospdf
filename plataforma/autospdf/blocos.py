@@ -15,6 +15,7 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject, DictionaryObject, NameObject
 
 from . import ferramentas_pdf, imagem_cor, ocr_blocos, pdf_util
+from .campos import Formulario
 
 PAGINAS = 8          # a imagem de uma página A4 cheia, sem perda, passa de 10 MB
 PAGINAS_EFEITO = 2   # o efeito de digitalização faz todas ao mesmo tempo, com várias imagens de cada: oito esgotaram um Java de 700 MB
@@ -22,6 +23,7 @@ PAGINAS_TEXTO = 40   # páginas que continuam sendo texto
 SEGUNDOS_POR_PAGINA = 10   # teto do total; medido: de 0,3 a 2 s, e o efeito de digitalização, 6,4
 
 EXPORTA_IMAGENS = {"pdf_para_imagens", "pdf_para_cbz", "extrair_imagens", "separar_fotos"}
+TIFF = (b"II*\x00", b"MM\x00*")
 _DA_PAGINA = re.compile(r"_page_(\d+)_(\d+)\.\w+$")
 
 NaoSepara = ocr_blocos.NaoSepara
@@ -29,6 +31,11 @@ NaoSepara = ocr_blocos.NaoSepara
 
 class ResultadoGrande(Exception):
     """As imagens já somam mais do que uma operação pode devolver."""
+
+
+def paginas_por_vez(dpi: int | None) -> int:
+    """`PAGINAS` vale para 300 DPI. Acima disso a imagem cresce com o quadrado da resolução, e cabem menos páginas na mesma memória."""
+    return PAGINAS if not dpi or dpi <= 300 else max(1, int(PAGINAS * (300 / dpi) ** 2))
 
 
 def vira_imagem(op_id: str, params: dict) -> bool:
@@ -41,12 +48,19 @@ def vira_imagem(op_id: str, params: dict) -> bool:
     return op_id in ("marca_dagua", "marca_dagua_imagem", "tarjar_texto") and bool(params.get("rasterizar"))
 
 
+def so_as_paginas(dados: bytes) -> bytes:
+    """As páginas e nada mais: propriedades, formulário, marcadores, anexos e a descrição das figuras ficam de fora."""
+    folhas = Folhas(dados, len(dados))
+    folhas.receber(folhas.paginas, dados)
+    return folhas.terminar()
+
+
 class Folhas:
     """Separa as páginas e monta o resultado com as que voltaram. `so`: as que vão ao núcleo; as outras entram como estão, sem o que
-    levaria ao resto do documento."""
+    levaria ao resto do documento. `comentarios`: ver ocr_blocos._folha."""
 
     @ocr_blocos._so_nao_separa
-    def __init__(self, dados: bytes, maximo: int, so: list[int] | None = None) -> None:
+    def __init__(self, dados: bytes, maximo: int, so: list[int] | None = None, comentarios: bool = False) -> None:
         self._leitor = PdfReader(pdf_util.como_arquivo(dados), strict=False)
         if self._leitor.is_encrypted:
             raise ValueError("PDF protegido")
@@ -55,12 +69,13 @@ class Folhas:
         self._mantem = so is not None
         self._w = ocr_blocos._caderno(self._leitor) if self._mantem else PdfWriter()
         self._feitas = 0   # páginas do documento já postas no resultado
+        self._formulario, self._comentarios = Formulario(self._leitor), comentarios
 
     @ocr_blocos._so_nao_separa
     def bloco(self, paginas: list[int]) -> bytes:
         w = ocr_blocos._caderno(self._leitor)
         for n in paginas:
-            ocr_blocos._folha(w, self._leitor.pages[n - 1])
+            ocr_blocos._folha(w, self._leitor.pages[n - 1], self._formulario, self._comentarios)
         return ocr_blocos._gravar(w)
 
     def receber(self, paginas: list[int], resultado: bytes) -> None:
@@ -88,7 +103,7 @@ class Folhas:
 
     def _completar(self, ate: int) -> None:
         for n in range(self._feitas + 1, ate if self._mantem else 0):
-            ocr_blocos._folha(self._w, self._leitor.pages[n - 1])
+            ocr_blocos._folha(self._w, self._leitor.pages[n - 1], self._formulario)
             self._feitas = n
 
     def _camadas(self, r: PdfReader) -> None:
@@ -119,14 +134,15 @@ class Imagens(Folhas):
     o documento inteiro."""
 
     def __init__(self, dados: bytes, maximo: int, op_id: str, pedidas: str | None) -> None:
-        super().__init__(dados, maximo)
+        super().__init__(dados, maximo, comentarios=True)
         self.paginas, self._op, self._zip, self._vistas = na_ordem(pedidas, self.total), op_id, imagem_cor.ZipDeImagens(), set()
 
     def _juntar(self, paginas: list[int], resultado: bytes) -> None:
         if not resultado:
             return
         if resultado[:2] != b"PK":   # uma imagem só vem sem o ZIP; nenhuma, num ZIP vazio
-            membros = [("entrada_1.png" if resultado.startswith(imagem_cor.PNG) else "entrada_1.jpg", lambda: resultado)]
+            ext = "png" if resultado.startswith(imagem_cor.PNG) else "tiff" if resultado.startswith(TIFF) else "jpg"
+            membros = [(f"entrada_1.{ext}", lambda: resultado)]
         else:
             membros = imagem_cor.membros_zip(resultado, self._maximo)
         if self._op in ("pdf_para_imagens", "pdf_para_cbz") and len(membros) != len(paginas):

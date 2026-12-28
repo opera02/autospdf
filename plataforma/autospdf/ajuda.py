@@ -8,9 +8,9 @@ from __future__ import annotations
 # resultado: o que muda e onde a pessoa vê. quando: um caso de uso. atencao: o que muda a decisão. veja: o que talvez ela procure.
 AJUDA: dict[str, dict] = {
     "unir": {
-        "resultado": "Você recebe um arquivo novo em “Meus arquivos”, com as páginas de um PDF depois das do outro, na ordem que escolheu. Os originais continuam como estavam.",
+        "resultado": "Você recebe um arquivo novo em “Meus arquivos”, com as páginas de um PDF depois das do outro, na ordem que escolheu. Se quiser, ele começa com um índice. Os originais continuam como estavam.",
         "quando": "Juntar petição, procuração e comprovantes para protocolar tudo em um só PDF.",
-        "atencao": "Se algum arquivo estiver assinado digitalmente, a assinatura deixa de valer no arquivo unido. Una primeiro e assine depois.",
+        "atencao": "Se algum arquivo estiver assinado digitalmente, a assinatura deixa de valer no arquivo unido. Una primeiro e assine depois. Arquivos anexados dentro dos PDFs só vão os do primeiro.",
         "veja": ["adicionar_anexos", "criar_portfolio"],
     },
     "verificar_tarjas": {
@@ -20,9 +20,9 @@ AJUDA: dict[str, dict] = {
         "veja": ["tarjar_texto", "tarjar_regioes"],
     },
     "comprimir": {
-        "resultado": "As páginas continuam as mesmas e o arquivo tende a ficar menor. O resultado é salvo como nova versão ou como arquivo novo, e o tamanho aparece nos detalhes do arquivo.",
-        "quando": "Reduzir um PDF digitalizado que passou do limite de envio de um sistema.",
-        "atencao": "Nem todo arquivo encolhe. Confira o tamanho e a nitidez antes de enviar.",
+        "resultado": "As páginas continuam as mesmas, e a tela mostra o tamanho de antes e o de depois. Escolha a qualidade ou diga o tamanho máximo: o programa fica com a melhor qualidade que couber. Se não der para reduzir, nada é salvo, e a tela diz isso.",
+        "quando": "Fazer um PDF digitalizado caber no limite de envio de um sistema, como 5 MB.",
+        "atencao": "Quanto mais forte a compressão, menos nítidas ficam as imagens. Confira carimbos, assinaturas e letra miúda antes de enviar.",
         "veja": ["dividir_tamanho"],
     },
     "girar": {
@@ -37,17 +37,18 @@ AJUDA: dict[str, dict] = {
         "veja": ["remover_em_branco", "reorganizar_paginas", "organizar_paginas"],
     },
     "reorganizar_paginas": {
-        "resultado": "O PDF sai só com as páginas que você listar, na ordem da lista. O que ficar de fora não aparece no resultado. Há também modos prontos, como inverter a ordem.",
+        "resultado": "O PDF sai com as páginas que você listar, na ordem da lista, ou conforme um modo pronto: inverter, juntar frentes e versos escaneados à parte, repetir ou tirar páginas.",
         "quando": "Separar de um processo longo apenas a sentença e a certidão que você precisa enviar.",
         "veja": ["organizar_paginas", "dividir", "remover_paginas"],
     },
     "numerar_paginas": {
-        "resultado": "O número passa a aparecer impresso em cada página, no lugar escolhido. Você pode escrever algo como “{n} de {total}” e definir o número inicial.",
+        "resultado": "O número sai impresso nas páginas escolhidas, no lugar, na fonte e na cor que você definir. Dá para escrever “{n} de {total}” ou o nome do documento, com {arquivo}.",
         "quando": "Numerar as folhas de um conjunto de documentos antes de citá-las na petição.",
+        "atencao": "Se você escolher só algumas páginas, a contagem começa na primeira delas.",
         "veja": ["bates_varios", "cabecalho_rodape"],
     },
     "bates_varios": {
-        "resultado": "Cada PDF vira um arquivo novo, com um código impresso em cada página. A contagem continua de um documento para o outro, e a tela mostra o intervalo de cada um.",
+        "resultado": "Cada PDF vira um arquivo novo, com um código impresso em cada página, no canto, na fonte e no tamanho escolhidos. A contagem continua de um documento para o outro, e a tela mostra o intervalo de cada um.",
         "quando": "Identificar centenas de folhas de prova para citar cada uma por um código único.",
         "atencao": "Até 50 PDFs por vez. Um arquivo protegido por senha interrompe o conjunto inteiro.",
         "veja": ["numerar_paginas"],
@@ -59,19 +60,19 @@ AJUDA: dict[str, dict] = {
         "veja": ["numerar_paginas", "carimbo_texto"],
     },
     "marca_dagua": {
-        "resultado": "O texto aparece em cinza, por cima de todas as páginas, na inclinação e transparência que você escolher.",
+        "resultado": "O texto se repete por cima de todas as páginas, na cor, inclinação, transparência e distância que você escolher. O padrão é cinza.",
         "quando": "Marcar como “MINUTA” um contrato que o cliente ainda vai revisar.",
         "atencao": "A marca pode ser removida por quem tiver um editor de PDF. A opção de converter em imagem dificulta isso, mas o texto deixa de ser selecionável.",
         "veja": ["marca_dagua_imagem", "carimbo_texto"],
     },
     "proteger_senha": {
-        "resultado": "O PDF passa a pedir a senha para abrir, se você definir uma. Também dá para marcar restrições de impressão, cópia e alteração.",
+        "resultado": "O PDF passa a pedir a senha para abrir, se você definir uma. Também dá para restringir impressão, cópia, alteração, páginas, formulário e comentários. As restrições exigem uma senha de permissões, diferente da senha de abrir.",
         "quando": "Enviar por e-mail um documento com dados pessoais do cliente.",
-        "atencao": "Anote a senha: ela não fica guardada. A versão sem senha continua no histórico da plataforma, então envie o resultado.",
+        "atencao": "Anote a senha: ela não fica guardada. As restrições dependem do leitor de PDF, e alguns programas as ignoram. A versão sem senha continua no histórico da plataforma, então envie o resultado.",
         "veja": ["remover_senha"],
     },
     "remover_senha": {
-        "resultado": "O resultado abre sem pedir senha. É preciso informar a senha atual.",
+        "resultado": "O resultado abre sem pedir senha. Com a senha de permissões, saem também as restrições de impressão, cópia e alteração; com a de abrir, elas continuam.",
         "quando": "Preparar um extrato enviado pelo banco com senha, antes de juntá-lo a outros documentos.",
         "atencao": "Não descobre senha esquecida.",
         "veja": ["proteger_senha"],
@@ -83,7 +84,7 @@ AJUDA: dict[str, dict] = {
         "veja": ["remover_informacao_oculta", "informacao_oculta", "metadados"],
     },
     "achatar": {
-        "resultado": "Os campos preenchidos viram parte da página e deixam de ser editáveis. Se você desmarcar “Somente campos de formulário”, cada página inteira vira uma imagem.",
+        "resultado": "Os campos preenchidos viram parte da página e deixam de ser editáveis. Se você desmarcar “Somente campos de formulário”, cada página inteira vira uma imagem, na resolução que você escolher (300 DPI se deixar vazio).",
         "quando": "Fixar um formulário já preenchido antes de enviá-lo, para que ninguém altere os dados com um clique.",
         "atencao": "Ao transformar a página inteira em imagem, o texto deixa de ser selecionável e pesquisável.",
         "veja": ["preencher_formulario"],
@@ -94,27 +95,27 @@ AJUDA: dict[str, dict] = {
         "atencao": "Não há garantia de recuperar um arquivo muito danificado.",
     },
     "remover_em_branco": {
-        "resultado": "O PDF sai sem as páginas que o sistema considerou em branco. Confira no visualizador quais ficaram.",
+        "resultado": "O PDF sai sem as páginas que o sistema considerou em branco, e o resultado diz quais saíram. Se quiser, elas são guardadas em um arquivo à parte.",
         "quando": "Limpar um lote digitalizado em frente e verso, cheio de versos vazios.",
-        "atencao": "Página com quase nada escrito pode ser tomada por vazia, e verso manchado pode permanecer.",
+        "atencao": "Verso manchado pode permanecer. Página só com um traço, um quadro ou uma anotação pode sair como vazia: o resultado avisa quais são.",
         "veja": ["remover_paginas"],
     },
     "metadados": {
-        "resultado": "Muda a ficha do arquivo (título, autor, assunto e palavras-chave), que não aparece nas páginas. Para ver, abra as propriedades no leitor de PDF ou use “Propriedades do PDF”.",
+        "resultado": "Muda a ficha do arquivo (título, autor, assunto, programa de origem e outros campos), que não aparece nas páginas. Com um arquivo só, os campos abrem com os valores atuais: apague o texto para apagar o campo. Para ver depois, use “Propriedades do PDF”.",
         "quando": "Tirar o nome de outro cliente que ficou no título de um documento feito a partir de um modelo.",
-        "atencao": "Campos deixados vazios mantêm o valor antigo. Para apagar tudo, marque a opção de remover todos.",
+        "atencao": "Com vários arquivos, campo vazio mantém o valor de cada um. O PDF pode ter uma segunda cópia da ficha (XMP), que não muda aqui: a tela avisa quando ela guarda outro valor.",
         "veja": ["informacoes_pdf", "remover_informacao_oculta"],
     },
     "converter_pdfa": {
-        "resultado": "Gera uma versão no formato PDF/A, próprio para arquivamento. As páginas parecem as mesmas; para conferir o padrão, use “Verificar PDF/A”.",
+        "resultado": "Gera uma versão no formato PDF/A, próprio para arquivamento. As páginas parecem as mesmas. O resultado é conferido, e o resumo diz se ele passou no padrão pedido.",
         "quando": "Preparar um documento quando o sistema de destino pede PDF/A.",
-        "atencao": "Isso não garante que um tribunal aceite o arquivo.",
+        "atencao": "Passar na conferência não quer dizer que um tribunal vá aceitar o arquivo. Se não passar, ele é entregue com um aviso, a não ser que você peça o contrário. Arquivos anexados ao PDF só continuam no formato PDF/A-3b.",
         "veja": ["verificar_pdfa"],
     },
     "ocr": {
-        "resultado": "A página continua com a mesma cara, mas o texto digitalizado passa a poder ser pesquisado com Ctrl+F, selecionado e copiado.",
+        "resultado": "O texto digitalizado passa a poder ser pesquisado com Ctrl+F, selecionado e copiado. A página continua com a mesma cara, a não ser que você peça para refazer, endireitar ou limpar o arquivo entregue.",
         "quando": "Achar um nome ou uma data dentro de um processo que foi escaneado.",
-        "atencao": "A leitura pode errar, principalmente em digitalização ruim. Confira trechos importantes; a tela avisa as páginas que ficaram sem texto.",
+        "atencao": "A leitura pode errar, principalmente em digitalização ruim. Confira trechos importantes; a tela avisa as páginas que ficaram sem texto. Limpar o arquivo entregue pode apagar pontos e traços finos.",
         "veja": ["ler_ocr", "pdf_para_word"],
     },
     "ler_ocr": {
@@ -130,9 +131,9 @@ AJUDA: dict[str, dict] = {
         "veja": ["ler_ocr", "ocr"],
     },
     "tarjar_texto": {
-        "resultado": "Os termos que você listar são cobertos por tarja preta onde aparecerem como texto. Abra o resultado e confira; a verificação de tarjas roda em seguida.",
+        "resultado": "Retira do texto e cobre de preto os dados que você marcar (CPF, CNPJ, e-mail, telefone, processo, CEP, cartão) e os termos que listar. Depois a plataforma procura tudo de novo e diz em que páginas houve tarja e onde sobrou algo. Abra o resultado e confira.",
         "quando": "Ocultar o CPF ou o nome de um menor em todas as páginas de uma petição.",
-        "atencao": "Pode não achar o que está em foto ou página digitalizada: use “Tarjar áreas”. A versão sem tarja continua no histórico, então envie só o resultado.",
+        "atencao": "Não acha o que está em foto ou página digitalizada: ali, use “Tarjar áreas”. Número escrito de um jeito incomum pode escapar. A versão sem tarja continua no histórico, então envie só o resultado.",
         "veja": ["tarjar_regioes", "verificar_tarjas"],
     },
     "dividir": {
@@ -159,7 +160,7 @@ AJUDA: dict[str, dict] = {
         "veja": ["dividir"],
     },
     "dividir_secoes": {
-        "resultado": "Cada página é cortada em colunas e linhas, e cada pedaço vira uma página. Dá para receber um PDF único ou um arquivo por pedaço.",
+        "resultado": "Cada página escolhida é cortada em colunas e linhas, e cada pedaço vira uma página. As outras ficam inteiras. Dá para receber um PDF único ou um arquivo por pedaço.",
         "quando": "Separar em duas páginas cada folha de um livro de atas digitalizado aberto.",
         "atencao": "O corte só esconde: cada pedaço ainda guarda a página inteira. Para eliminar o resto, marque a opção; o texto deixa de ser selecionável.",
         "veja": ["recortar", "tarjar_regioes"],
@@ -177,13 +178,13 @@ AJUDA: dict[str, dict] = {
         "veja": ["dividir_capitulos"],
     },
     "tarjar_regioes": {
-        "resultado": "As áreas que você desenhar ficam pretas e o conteúdo debaixo é retirado. As páginas do resultado viram imagem, e a verificação de tarjas roda em seguida.",
+        "resultado": "As áreas que você desenhar, e as páginas que indicar por inteiro, ficam pretas e o conteúdo debaixo é retirado. As páginas do resultado viram imagem, e a verificação de tarjas roda em seguida.",
         "quando": "Cobrir uma assinatura, uma foto ou um dado escrito à mão antes de compartilhar.",
         "atencao": "O texto das páginas em imagem deixa de ser pesquisável, e marcadores, campos e anexos podem se perder. A versão sem tarja continua no histórico.",
         "veja": ["tarjar_texto", "verificar_tarjas", "recortar"],
     },
     "recortar": {
-        "resultado": "Só a área que você desenhar fica à mostra, e o mesmo recorte vale para todas as páginas escolhidas.",
+        "resultado": "Só a área que você desenhar fica à mostra, ou as bordas saem nas medidas que você der. O mesmo recorte vale para todas as páginas escolhidas.",
         "quando": "Enquadrar uma página digitalizada com bordas escuras ou sobras da mesa do scanner.",
         "atencao": "O que ficou fora só fica escondido, a não ser que você marque a opção de eliminar. Para sigilo, use “Tarjar áreas”.",
         "veja": ["remover_margens", "tarjar_regioes"],
@@ -195,32 +196,32 @@ AJUDA: dict[str, dict] = {
         "veja": ["recortar"],
     },
     "redimensionar_paginas": {
-        "resultado": "Todas as páginas passam ao tamanho escolhido, sem distorcer o conteúdo. Abaixo de 100% de conteúdo, sobra uma margem em volta.",
+        "resultado": "Todas as páginas passam ao tamanho escolhido, sem distorcer o conteúdo. Abaixo de 100% de conteúdo, sobra uma margem em volta. Se já têm esse tamanho, nada muda.",
         "quando": "Padronizar em A4 documentos de tamanhos diferentes, ou abrir espaço para carimbos.",
-        "atencao": "Links deixam de funcionar, e campos preenchidos e carimbos ficam fixos na página.",
+        "atencao": "Links, marcadores, anexos e o texto dos comentários ficam só no original. Campos preenchidos e carimbos ficam fixos na página.",
         "veja": ["remover_margens"],
     },
     "varias_por_folha": {
-        "resultado": "Sai um PDF novo em que cada folha mostra 2, 4, 9 ou 16 páginas em tamanho reduzido.",
+        "resultado": "Sai um PDF novo em que cada folha A4 mostra várias páginas em tamanho reduzido: 2, 4, 9, 16 ou a grade de linhas e colunas que você escolher.",
         "quando": "Economizar papel ao imprimir um processo longo para leitura.",
-        "atencao": "A letra diminui, links deixam de funcionar e campos preenchidos ficam fixos.",
+        "atencao": "A letra diminui. Links, marcadores e anexos ficam só no original, e campos preenchidos ficam fixos na página.",
         "veja": ["livreto"],
     },
     "livreto": {
-        "resultado": "As páginas são reordenadas, duas por folha. Na tela a ordem parece trocada; ela se acerta depois de imprimir frente e verso e dobrar.",
+        "resultado": "As páginas são reordenadas, duas por folha, e a ordem na tela parece trocada: ela se acerta ao imprimir e dobrar. Dá para gerar só as frentes ou só os versos.",
         "quando": "Montar em formato de caderno um estatuto ou material para reunião com o cliente.",
-        "atencao": "Links deixam de funcionar. Faça um teste de impressão para acertar o lado em que a impressora vira a folha.",
+        "atencao": "Links, marcadores e anexos ficam só no original. Teste antes com poucas folhas: se os versos saírem de cabeça para baixo, marque “Girar os versos”.",
         "veja": ["varias_por_folha"],
     },
     "pagina_unica": {
         "resultado": "Todas as páginas são emendadas em uma só, comprida, para rolar na tela sem quebras.",
         "quando": "Enviar um documento curto para o cliente ler no celular.",
-        "atencao": "Aceita cerca de 17 páginas A4. Links deixam de funcionar; não serve bem para impressão.",
+        "atencao": "Aceita cerca de 17 páginas A4. Links, marcadores e anexos ficam só no original; não serve bem para impressão.",
     },
     "poster": {
         "resultado": "Cada página é ampliada e repartida em várias folhas. Imprima todas e monte lado a lado.",
         "quando": "Imprimir em tamanho grande uma planta, linha do tempo ou quadro para audiência.",
-        "atencao": "Links deixam de funcionar, e campos preenchidos ficam fixos na página.",
+        "atencao": "Links, marcadores e anexos ficam só no original, e campos preenchidos ficam fixos na página.",
         "veja": ["dividir_secoes"],
     },
     "sobrepor": {
@@ -230,9 +231,9 @@ AJUDA: dict[str, dict] = {
         "veja": ["unir", "adicionar_imagem", "marca_dagua"],
     },
     "endireitar_paginas": {
-        "resultado": "As páginas que estão de lado ou de cabeça para baixo são giradas para a posição de leitura. Confira o resultado no visualizador.",
-        "quando": "Acertar um lote digitalizado em que algumas folhas entraram viradas no scanner.",
-        "atencao": "Não corrige pequena inclinação. Para isso, marque “Endireitar páginas tortas” em “Reconhecer texto (OCR)”.",
+        "resultado": "As páginas de lado ou de cabeça para baixo são giradas, e o resultado diz quais foram. A folha digitalizada só gira quando o texto dela sai legível em uma das quatro posições; quando não dá para saber, o resultado aponta a página. Se nenhuma precisar, o arquivo continua como estava.",
+        "quando": "Acertar um lote digitalizado em que algumas folhas entraram viradas no scanner. Cada folha digitalizada leva alguns segundos.",
+        "atencao": "Não corrige pequena inclinação. Para isso, marque “Endireitar páginas tortas” em “Reconhecer texto (OCR)”. Letra de mão e folha borrada não dão para ler: confira essas páginas.",
         "veja": ["girar", "organizar_paginas", "ocr"],
     },
     "preencher_formulario": {
@@ -264,7 +265,7 @@ AJUDA: dict[str, dict] = {
     "adicionar_anexos": {
         "resultado": "Os arquivos ficam guardados dentro do PDF, como anexos de um e-mail. Eles não viram páginas, por isso nada muda ao folhear. Para ver, abra o PDF num leitor como o Adobe Reader e clique no ícone de clipe, ou use “Extrair anexos” aqui.",
         "quando": "Mandar a planilha de cálculo junto com a petição, num arquivo só.",
-        "atencao": "Se o documento precisa aparecer como página, use “Unir PDFs”. Alguns sistemas podem recusar PDF com anexos. Até 20 arquivos e 15 MB por vez.",
+        "atencao": "Se o documento precisa aparecer como página, use “Unir PDFs”. Alguns sistemas recusam PDF com anexos; a opção PDF/A-3b converte o documento no padrão de arquivamento que aceita anexos. Até 20 arquivos e 15 MB por vez.",
         "veja": ["unir", "extrair_anexos", "criar_portfolio"],
     },
     "renomear_anexo": {
@@ -285,7 +286,7 @@ AJUDA: dict[str, dict] = {
         "veja": ["adicionar_anexos", "pdf_para_imagens", "extrair_imagens"],
     },
     "criar_portfolio": {
-        "resultado": "Sai um PDF novo com uma capa que lista os documentos; cada um fica anexado inteiro, sem virar página. Abra em um leitor que mostre anexos.",
+        "resultado": "Sai um PDF novo com uma capa que lista os documentos; cada um fica anexado inteiro, sem virar página. Planilhas, áudios e imagens do computador podem ir junto. Abra em um leitor que mostre anexos.",
         "quando": "Entregar ao cliente o dossiê do caso em um só arquivo, sem misturar os documentos.",
         "atencao": "Quem abrir em leitor simples ou no celular pode ver só a capa. Documentos de até 50 MB, somando 100 MB.",
         "veja": ["unir", "adicionar_anexos", "achatar_portfolio"],
@@ -297,9 +298,9 @@ AJUDA: dict[str, dict] = {
         "veja": ["extrair_anexos", "unir"],
     },
     "comparar": {
-        "resultado": "Mostra na tela, página a página, o que foi retirado e o que foi acrescentado no texto. Nenhum arquivo é alterado.",
+        "resultado": "Mostra na tela, página a página, o que foi retirado e acrescentado no texto e nos campos preenchidos. Com “A aparência das páginas”, põe as duas lado a lado e contorna o que mudou, como carimbo, assinatura ou imagem. Nenhum arquivo é alterado.",
         "quando": "Ver o que a outra parte mudou na nova versão de um contrato.",
-        "atencao": "Compara só o texto: não vê diferenças de imagem, assinatura ou formatação. Página digitalizada precisa de “Reconhecer texto (OCR)” antes.",
+        "atencao": "“Só o texto” não vê imagem, assinatura nem formatação, e página digitalizada precisa de OCR antes. “A aparência das páginas” vai até 500 páginas e pode não ver mudança só de cor.",
         "veja": ["ocr"],
     },
     "validar_assinaturas": {
@@ -326,15 +327,27 @@ AJUDA: dict[str, dict] = {
         "veja": ["extrair_imagens", "dividir_secoes"],
     },
     "adicionar_imagem": {
-        "resultado": "A imagem aparece na posição e no tamanho que você escolher, nas páginas indicadas. Por padrão, vira uma nova versão do arquivo.",
+        "resultado": "A imagem aparece na posição, no tamanho e na inclinação que você escolher, nas páginas indicadas. Por padrão, vira uma nova versão do arquivo.",
         "quando": "Colocar o logotipo do escritório ou um selo digitalizado nas páginas de uma proposta.",
         "atencao": "Para colocar a sua assinatura desenhada ou digitalizada, há uma ferramenta própria.",
         "veja": ["assinatura_visual", "marca_dagua_imagem", "carimbo_texto"],
     },
+    "remover_anotacoes": {
+        "resultado": "As notas, os destaques, os carimbos e os desenhos deixados como comentário saem do arquivo. O resumo diz quantos saíram.",
+        "quando": "Antes de enviar ou protocolar uma peça que passou por revisão com comentários.",
+        "atencao": "Não desfaz o que já foi gravado na própria página, como um carimbo de texto. Links e campos de formulário ficam.",
+        "veja": ["remover_informacao_oculta", "achatar"],
+    },
+    "carimbo_qr": {
+        "resultado": "Desenha um QR Code no canto escolhido de cada página pedida. Quem apontar a câmera do celular lê o conteúdo que você informou.",
+        "quando": "Para levar o leitor do papel a um endereço, ou para pôr um número de protocolo que se lê com a câmera.",
+        "atencao": "O código não protege nem autentica o documento. Teste com a câmera antes de enviar.",
+        "veja": ["carimbo_texto", "adicionar_imagem"],
+    },
     "carimbo_texto": {
-        "resultado": "O texto que você digitar é escrito por cima das páginas escolhidas, na cor e no lugar definidos. Por padrão, vira uma nova versão do arquivo.",
+        "resultado": "O texto é escrito por cima das páginas escolhidas, na cor e no lugar definidos. {data}, {hora}, {pagina}, {total} e {arquivo} são preenchidos na hora, e há textos prontos para escolher.",
         "quando": "Marcar uma cópia como RECEBIDO ou CONFIDENCIAL antes de enviar ao cliente.",
-        "atencao": "Sai exatamente como você escrever: a data não é preenchida sozinha.",
+        "atencao": "Só essas marcas são trocadas; a data e a hora são as de Brasília. Se você marcar o lugar na página, o carimbo é empurrado para dentro quando passaria da borda.",
         "veja": ["desenhar", "marca_dagua", "cabecalho_rodape"],
     },
     "marca_dagua_imagem": {
@@ -346,8 +359,14 @@ AJUDA: dict[str, dict] = {
     "cores": {
         "resultado": "As cores do texto e do fundo mudam em todas as páginas, conforme a opção escolhida. Por padrão, vira uma nova versão do arquivo.",
         "quando": "Gerar uma versão em alto contraste para quem tem dificuldade de leitura.",
-        "atencao": "Na opção de inverter todas as cores, cada página vira imagem e não dá mais para selecionar nem pesquisar o texto.",
+        "atencao": "Inverter todas as cores transforma cada página em imagem, sem texto pesquisável. CMYK é para gráfica: na tela as cores podem mudar um pouco.",
         "veja": ["comprimir"],
+    },
+    "ajustar_imagem": {
+        "resultado": "As folhas digitalizadas ficam com a letra mais escura ou o papel mais limpo. O texto pesquisável, o tamanho e a nitidez não mudam. Por padrão, vira uma nova versão do arquivo.",
+        "quando": "Ler melhor um contrato antigo, com letra apagada ou papel amarelado, antes de juntá-lo.",
+        "atencao": "Um ajuste forte pode apagar carimbo ou anotação clara: compare com o original. Digitalização em preto e branco puro não muda, e alguns leitores de PDF antigos podem mostrar a folha colorida como era.",
+        "veja": ["ocr", "comparar"],
     },
     "efeito_digitalizacao": {
         "resultado": "As páginas ficam com cara de papel passado no scanner, um pouco inclinadas e com ruído. Por padrão, vira uma nova versão do arquivo.",
@@ -381,6 +400,12 @@ AJUDA: dict[str, dict] = {
         "resultado": "O PDF não muda. O relatório conta o que está escondido nele (autor, comentários, anexos, texto invisível) e quantas versões antigas o arquivo guarda. O conteúdo em si não é mostrado.",
         "quando": "Conferir uma petição ou contrato feito sobre um modelo antigo antes de mandar para fora.",
         "veja": ["remover_informacao_oculta", "recuperar_revisao", "informacoes_pdf"],
+    },
+    "verificar_prompts_citacoes": {
+        "resultado": "Nada muda no arquivo. O relatório mostra as ordens dirigidas a programas de IA, inclusive as escondidas, compara súmulas, temas e leis com as tabelas oficiais do programa e aponta sobras de IA, campos vazios e datas impossíveis. O processo só é procurado no tribunal se você marcar a opção.",
+        "quando": "Conferir a petição da outra parte antes de resumi-la com IA, ou a sua antes de protocolar.",
+        "atencao": "“Confere” quer dizer que a citação existe, não que ela serve ao seu caso. A que ficou sem fonte sai como “não conferida”, e o que não pôde ser lido aparece no fim do relatório.",
+        "veja": ["informacao_oculta", "ocr", "verificar_tarjas"],
     },
     "remover_informacao_oculta": {
         "resultado": "Os itens marcados e as versões antigas guardadas dentro do PDF são apagados. Por padrão, vira uma nova versão do arquivo; a aparência das páginas tende a ser a mesma, mas comentários removidos deixam de aparecer.",
@@ -437,13 +462,13 @@ AJUDA: dict[str, dict] = {
         "veja": ["anotar", "remover_informacao_oculta"],
     },
     "anotar": {
-        "resultado": "Marca um trecho ou coloca caixa, retângulo ou nota por cima da página, sem mudar o texto. Por padrão, vira uma nova versão do arquivo; o conteúdo de uma nota aparece ao clicar nela num leitor de PDF.",
+        "resultado": "Marca um trecho ou coloca caixa, retângulo, nota ou link por cima da página, sem mudar o texto. Para marcar só um lugar, selecione o texto no Visualizador. O link abre um endereço ou outra página do PDF. Por padrão, vira uma nova versão do arquivo.",
         "quando": "Destacar o nome do cliente ou uma cláusula em todas as páginas de um contrato.",
         "atencao": "As anotações levam o seu nome, e quem receber o PDF pode ler. Para marcar um trecho, o texto precisa ser pesquisável. Marcar não esconde nada: para sigilo, use a tarja.",
         "veja": ["desenhar", "gravar_comentarios", "tarjar_texto"],
     },
     "desenhar": {
-        "resultado": "Seus traços, formas e carimbos prontos em português ficam por cima da página, onde você desenhar no Visualizador. Por padrão, vira uma nova versão do arquivo.",
+        "resultado": "Seus traços, formas e carimbos prontos em português ficam por cima da página, onde você desenhar no Visualizador. Dá para mudar a opacidade e preencher as formas fechadas. Por padrão, vira uma nova versão do arquivo.",
         "quando": "Circular um ponto de uma planta ou pôr o carimbo CONFERIDO num documento.",
         "atencao": "Os desenhos levam o seu nome e podem ser movidos ou apagados em outros programas. Carimbo não é assinatura.",
         "veja": ["anotar", "carimbo_texto", "achatar"],
@@ -467,7 +492,7 @@ AJUDA: dict[str, dict] = {
         "veja": ["ler_paragrafos", "substituir_texto"],
     },
     "pdf_para_imagens": {
-        "resultado": "O PDF não muda. Você baixa cada página como uma imagem PNG ou JPEG; com várias páginas, elas vêm num arquivo ZIP.",
+        "resultado": "O PDF não muda. Você baixa um ZIP com uma imagem PNG, JPEG ou TIFF por página, ou pede todas numa imagem só, em sequência.",
         "quando": "Colocar a foto de uma página dentro de uma petição ou apresentação.",
         "veja": ["extrair_imagens", "pdf_para_cbz"],
     },
@@ -502,7 +527,7 @@ AJUDA: dict[str, dict] = {
         "veja": ["ocr", "pdf_para_csv"],
     },
     "pdf_para_csv": {
-        "resultado": "O PDF não muda. Você baixa as tabelas em arquivos CSV separados por ponto e vírgula; com mais de uma tabela, vêm num ZIP.",
+        "resultado": "O PDF não muda. Você baixa as tabelas em arquivos CSV separados por ponto e vírgula; com mais de uma, vêm num ZIP ou, se você pedir, num arquivo só.",
         "quando": "Importar os lançamentos de um demonstrativo para um programa de cálculo ou sistema do escritório.",
         "atencao": "Só lê tabelas com texto; PDF digitalizado precisa de OCR antes.",
         "veja": ["pdf_para_excel", "ocr"],
@@ -532,26 +557,26 @@ AJUDA: dict[str, dict] = {
         "veja": ["pdf_para_imagens", "pdf_para_epub"],
     },
     "assinar_certificado": {
-        "resultado": "O PDF é assinado digitalmente com o seu certificado, numa nova versão, com um carimbo na página se você deixar marcado. Confira com “Validar assinaturas”.",
+        "resultado": "O PDF é assinado digitalmente com o seu certificado, numa nova versão, com um carimbo na página se você deixar marcado: num canto, onde você desenhar ou no campo que o PDF já traz. Confira com “Validar assinaturas”.",
         "quando": "Assinar uma petição, procuração ou contrato com o certificado em arquivo que você já cadastrou.",
-        "atencao": "Antes, cadastre o certificado em Conta, Certificados. A conferência é técnica e não afirma validade jurídica nem conformidade com a ICP-Brasil.",
+        "atencao": "Antes, cadastre o certificado em Conta, Certificados. O carimbo mostra o nome do certificado, que no ICP-Brasil costuma trazer o seu CPF; sem carimbo, ele não aparece na página. A conferência é técnica e não afirma validade jurídica nem conformidade com a ICP-Brasil.",
         "veja": ["assinar_token", "assinatura_visual", "validar_assinaturas"],
     },
     "assinar_token": {
         "resultado": "O PDF é assinado com o certificado do token ligado ao servidor, numa nova versão, sem pedir o PIN. Confira com “Validar assinaturas”.",
         "quando": "Assinar com o certificado do escritório sem levar o token de um computador para outro.",
-        "atencao": "Só o titular e quem ele autorizou podem usar. O token ligado ao seu computador não serve aqui. A conferência é técnica e não afirma validade jurídica nem conformidade com a ICP-Brasil.",
+        "atencao": "Só o titular e quem ele autorizou podem usar. O token ligado ao seu computador não serve aqui. O carimbo mostra o nome do certificado, que costuma trazer o CPF. A conferência é técnica e não afirma validade jurídica nem conformidade com a ICP-Brasil.",
         "veja": ["assinar_certificado", "validar_assinaturas"],
     },
     "assinatura_visual": {
-        "resultado": "A figura da sua assinatura ou rubrica aparece na página escolhida. Por padrão, vira uma nova versão do arquivo.",
-        "quando": "Colocar a rubrica numa carta ou recibo em que basta a imagem.",
+        "resultado": "A figura da sua assinatura ou rubrica (desenhada, enviada, digitada ou feita no celular) aparece na página escolhida, ou em todas as que você indicar, no mesmo canto de cada uma. Por padrão, vira uma nova versão do arquivo.",
+        "quando": "Rubricar todas as folhas de um contrato, ou assinar uma carta ou recibo em que basta a imagem.",
         "atencao": "Não é assinatura digital: não identifica quem assinou nem mostra se o arquivo foi alterado depois.",
         "veja": ["assinar_certificado", "assinar_token", "adicionar_imagem"],
     },
     "executar_automacao": {
         "resultado": "Os passos salvos são aplicados um depois do outro e só o resultado final é gravado, por padrão como nova versão. O painel lista o que cada passo fez.",
-        "quando": "Repetir de uma vez a rotina de reconhecer texto, comprimir e numerar os documentos de um cliente.",
+        "quando": "Repetir de uma vez a rotina de reconhecer texto, comprimir e numerar um documento. Há modelos prontos, e a automação pode ser levada em arquivo a outra instalação.",
         "atencao": "Em pasta monitorada, um PDF com assinatura digital só é processado sozinho se você ligar essa opção na automação e aceitar os riscos.",
         "veja": ["executar_proposta_ia"],
     },
@@ -568,9 +593,9 @@ AJUDA: dict[str, dict] = {
         "veja": ["unir", "converter_pdfa"],
     },
     "converter_imagens": {
-        "resultado": "Fotos ou digitalizações arrastadas para a área de envio são reunidas num PDF novo em Meus arquivos, na ordem que você escolher.",
+        "resultado": "Fotos ou digitalizações (PNG, JPEG, TIFF, WebP, GIF ou BMP), soltas ou dentro de um ZIP, arrastadas para a área de envio viram um PDF novo em Meus arquivos, na ordem que você escolher, ou um PDF para cada arquivo.",
         "quando": "Juntar num só PDF as fotos de documentos que o cliente mandou pelo celular.",
-        "atencao": "Para pesquisar o texto depois, passe o PDF por “Reconhecer texto (OCR)”.",
+        "atencao": "Um TIFF de várias páginas entra com todas, até 200 por vez. De um GIF animado entra só o primeiro quadro. Para pesquisar o texto depois, passe o PDF por “Reconhecer texto (OCR)”.",
         "veja": ["ocr", "unir", "comprimir"],
     },
 }

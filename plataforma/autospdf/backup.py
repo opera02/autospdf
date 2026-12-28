@@ -37,7 +37,8 @@ TABELAS = ["organizacoes", "usuarios", "equipes", "membros_equipe", "chaves_api"
 # Fora da cópia: sessões e o que dura minutos ou descreve os servidores no ar.
 FORA_DA_COPIA = {"sessoes", "autorizacoes_nuvem", "ia_propostas", "fluxos_sso", "bilhetes_sso", "assercoes_sso", "falhas_senha", "nos",
                  "transferencias", "notificacoes",   # restaurada em outra máquina, a fila mandaria e-mails de verdade
-                 "conjunto", "esquema_migracoes", "icp_propostas"}
+                 "conjunto", "esquema_migracoes", "icp_propostas",
+                 "assinaturas_do_celular"}   # a rubrica em trânsito não é guardada (ADR 25)
 
 
 # Tabelas criadas por migrações posteriores à primeira entrega: uma cópia antiga pode não tê-las.

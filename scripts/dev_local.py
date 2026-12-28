@@ -12,6 +12,9 @@ Uso:  .venv/Scripts/python scripts/dev_local.py [--novo]
   --icp-simulada  liga a busca da conferência ICP-Brasil com o serviço de verdade e autoridades sintéticas (testes/icp_simulada.py), e
                     grava em build/dev/icp-simulada o pacote de raízes, as LCRs e PDFs assinados para experimentar. As autoridades
                     mudam a cada partida: use com --novo.
+  --consultas-simuladas  liga a conferência de jurisprudência e leis pela internet com o serviço de verdade e sites oficiais sintéticos
+                    (testes/consultas_simuladas.py), e grava em build/dev/verificacao-simulada documentos para experimentar. Falta ligar a
+                    busca em Configurações. Nada sai para a rede.
   --email-simulado  liga as notificações por e-mail com um servidor SMTP simulado (testes/smtp_simulado.py). Nada é entregue: cada mensagem
                     fica em build/dev/emails, em HTML e em texto. Os avisos saem em 10 segundos, em vez de 2 minutos.
   --tsa-simulada  liga o carimbo de tempo com a autoridade simulada dos testes (testes/tsa_simulada.py) em
@@ -46,6 +49,7 @@ def main() -> None:
     ap.add_argument("--ia-simulada", nargs="?", const="local", choices=("local", "externo"))
     ap.add_argument("--pagina-simulada", action="store_true")
     ap.add_argument("--icp-simulada", action="store_true")
+    ap.add_argument("--consultas-simuladas", action="store_true")
     ap.add_argument("--tsa-simulada", action="store_true")
     ap.add_argument("--email-simulado", action="store_true")
     ap.add_argument("--keycloak-teste", action="store_true")
@@ -72,6 +76,8 @@ def main() -> None:
         "AUTOSPDF_URL_NUCLEO": os.environ.get("AUTOSPDF_URL_NUCLEO", "http://127.0.0.1:8180"),
         "AUTOSPDF_PDFCRAFT_MODO": "processo",
         "AUTOSPDF_PDFCRAFT_CLI": str(RAIZ / "build" / "pdfcraft-target" / "release" / exe),
+        "AUTOSPDF_TRACO": os.environ.get("AUTOSPDF_TRACO") or str(RAIZ / "build" / "traco-target" / "release" / exe.replace("pdfcraft-cli", "autospdf-traco")),
+        "AUTOSPDF_QPDF": os.environ.get("AUTOSPDF_QPDF") or "qpdf",   # sem eles, o comprimir só não mostra as opções que os usam
         "AUTOSPDF_URL_PUBLICA": f"http://127.0.0.1:{a.porta}",
         "AUTOSPDF_COOKIE_SEGURO": "false",
         "AUTOSPDF_TRABALHADORES": "2",
@@ -86,6 +92,8 @@ def main() -> None:
         simular_pagina()
     if a.icp_simulada:
         simular_icp(dev / "icp-simulada")
+    if a.consultas_simuladas:
+        simular_consultas(dev / "verificacao-simulada")
     if a.email_simulado:
         simular_email(dev / "emails")
     if a.keycloak_teste:
@@ -281,6 +289,26 @@ def simular_icp(pasta: Path) -> None:
     for s in (repositorio, servico):
         threading.Thread(target=s.serve_forever, daemon=True).start()
     os.environ["AUTOSPDF_URL_ICP"] = f"http://127.0.0.1:{servico.server_address[1]}"
+
+
+def simular_consultas(pasta: Path) -> None:
+    """Serviço de consultas de verdade (ADR 92), com a internet de mentira dos testes no lugar dos sites oficiais."""
+    sys.path.insert(0, str(RAIZ / "plataforma" / "testes"))
+    import threading
+
+    import consultas_simuladas as sim
+    from autospdf.consultas import servico
+    from autospdf.consultas.guarda import Guarda
+
+    internet = sim.Internet()
+    sim.oficiais(internet)
+    pasta.mkdir(parents=True, exist_ok=True)
+    for nome, dados in sim.documentos().items():
+        (pasta / nome).write_bytes(dados)
+    os.environ["AUTOSPDF_CONSULTAS_TOKEN"] = secrets.token_urlsafe(32)
+    s = servico.criar_servidor(0, "127.0.0.1", internet.rede(servico.todas_as_fontes()[1], dormir=lambda s: None), Guarda(None))
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    os.environ["AUTOSPDF_URL_CONSULTAS"] = f"http://127.0.0.1:{s.server_address[1]}"
 
 
 def simular_ia(tipo: str) -> None:

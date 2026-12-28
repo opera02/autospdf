@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-23 (notificações por e-mail, explicação das ferramentas, pastas e PDF assinado na automação, seção 3.29).
+Última atualização: 2026-12-27 (as opções de cada ferramenta, imprimir e compartilhar, seção 3.31; verificação de prompts, jurisprudência e leis, seção 3.30).
 
 ## 1. Revisões fixadas
 
@@ -29,6 +29,7 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 
 ## 3. Última verificação
 
+- **Opções das ferramentas, imprimir e compartilhar, e verificação de prompts e jurisprudência** (seções 3.31 e 3.30): suíte completa **7.893 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-28, das 04h13 às 04h41 UTC, com o núcleo local (`pytest-20261228T041329Z-*`).
 - **Notificações por e-mail, explicação das ferramentas e pastas da automação** (seção 3.29): suíte completa **2.315 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-24 02:43–02:54 UTC, com o núcleo local (`pytest-20261224T024338Z-*`).
 - **Versão no endereço dos arquivos da tela, e DOC-10 validado** (seção 3.28): suíte completa **2.079 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 19:10–19:22 UTC, com o núcleo local (`pytest-20261223T191051Z-*`).
 - **Teto do Office em 500 MB e mensagem certa** (seção 3.28): suíte completa **2.065 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-23 18:10–18:19 UTC, com o núcleo local (`pytest-20261223T181025Z-*`).
@@ -176,6 +177,103 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
 
+### 3.31 As opções de cada ferramenta, imprimir e compartilhar (2026-12-27)
+
+O usuário comparou as duas telas e perguntou por que o “Comprimir” não tinha as opções do Stirling, a começar pelo tamanho desejado, e onde estavam imprimir e compartilhar. A resposta: a matriz de paridade media ferramentas, e não opções. “Comprimir” estava validado com dois dos campos do núcleo, imprimir não existia e compartilhar ficava no fim da gaveta de detalhes. A comparação foi refeita opção por opção. De 196 opções, 107 já existiam ou entraram na primeira leva, 7 entraram depois da conferência, e as outras 82 ficaram de fora, com o motivo na seção 6 de [`lacunas.md`](lacunas.md). Decisões: ADRs 93 a 108.
+
+**O que entrou**
+
+- **Comprimir** (ADR 93): por qualidade, com o que cada nível faz, ou até caber num tamanho em MB ou KB; tons de cinza; preto e branco puro, em que a folha digitalizada continua nítida e pesa pouco; abertura mais rápida pela internet. Se não reduzir, nada é gravado.
+- **Imprimir, compartilhar e baixar** (ADR 94): no menu do arquivo, no alto dos detalhes, em cada versão e na barra do visualizador. Ctrl+P imprime o PDF aberto.
+- **Lista de arquivos** (ADR 96): baixar vários num ZIP, mover, compartilhar e excluir vários, duplicar, cinco ordens, vista em lista, Shift+clique, Ctrl+A e Delete; quantas vezes cada link externo foi baixado.
+- **Visualizador** (ADRs 97 e 103): procurar no texto; selecionar o texto na página e, dali, copiar, tarjar, destacar, sublinhar, riscar ou pôr um link; ajustar à largura ou à página, zoom de 25% a 400%, girar a vista, duas páginas lado a lado, anexos, modo leitura e atalhos de teclado.
+- **Páginas** (ADR 98): índice e ordem na união, cópias, livreto em frente e verso ou de um lado, grade livre e margem nas várias por folha, seções só nas páginas escolhidas, recorte por medidas, páginas em branco guardadas à parte.
+- **Proteção** (ADR 99): tarjar CPF, CNPJ, e-mail, telefone, processo, CEP e cartão; tarjar páginas inteiras; cinco restrições a mais na senha; metadados já preenchidos, com apagar campo a campo; cor e espaço da marca d'água.
+- **Escrever na página** (ADR 100): fonte, cor, margem e páginas na numeração; posição, fonte, tamanho e margem na Bates; carimbo com data, hora, página e nome do arquivo, textos prontos e o lugar marcado com um clique; carimbo de QR Code; imagem girada; remover comentários; cores para gráfica (CMYK).
+- **Conversões** (ADR 101): PDF/A conferido; imagens de até 500 pontos por polegada, em TIFF ou numa só; CSV único; mensagem do Outlook (.msg) e anexos de e-mail; TIFF na entrada e um PDF para cada imagem; limpeza e espanhol no OCR.
+- **Assinaturas e comparação** (ADRs 102 e 104): a imagem da assinatura em várias páginas, com fundo tirado da foto, espessura, desfazer, iniciais e letra cursiva; assinar no celular, por QR Code, e receber a imagem no computador; certificado com rubrica no carimbo, área desenhada ou campo que o PDF já tem; comparação pela aparência das páginas; clarear ou escurecer uma digitalização.
+- **Automações** (ADR 105): levar uma automação para outra instalação num arquivo, sem senhas nem termos de tarja, e cinco modelos prontos.
+- **Envio** (ADR 106): abrir um ZIP e escolher se as pastas dele são mantidas; imagens WebP, GIF e BMP.
+- **Formulário e comentário sem desenho próprio** (ADR 107): os valores de um formulário preenchido e os comentários aparecem mesmo quando o programa que os gravou não fez o desenho.
+
+**Defeitos antigos achados no caminho, e corrigidos**
+
+- comentário, carimbo, campo e selo continuavam legíveis por cima da tarja, e o dado podia continuar nas propriedades, no formulário e na descrição de figuras: **resultados antigos de “Tarjar áreas” e “Tarjar texto” devem ser verificados de novo**;
+- “Tarjar texto” por termo não dizia se achou nem se sobrou, e um termo com acento, guardado de outro jeito no arquivo, ficava legível;
+- “Proteger com senha” aceitava restrição sem senha de permissões, e nenhum leitor a respeitava;
+- em PDF que tem só senha de permissões, “Metadados” e “Sanitizar” falhavam, e “Remover senha” deixava as restrições, com uma senha nova que ninguém conhecia;
+- em página girada ou recortada, tarja, carimbo, imagem e assinatura visual saíam espremidos, deitados ou fora do lugar; em página com escala própria (UserUnit), também o desenho à mão, o parágrafo editado e o campo detectado por IA;
+- “Remover páginas em branco”, e outras que copiam páginas, perdiam a medida e o giro guardados no grupo de páginas; ela também podia tirar página que só tem desenho;
+- “Redimensionar páginas” apagava links, marcadores e anexos sem dizer, mesmo de um PDF que já estava no tamanho pedido;
+- formulário preenchido sem o desenho dos campos: o visualizador não mostrava os valores, “Comparar” dizia “iguais” com valores diferentes, e “PDF para texto” saía sem eles;
+- a confirmação para mexer num arquivo assinado valia também para outro arquivo, escolhido depois dela;
+- uma chave de API, ou um compartilhamento, que vencia enquanto o servidor juntava as partes de um arquivo grande ainda deixava gravar: a validade era conferida pela hora em que a gravação começou;
+- duas conferências não comparavam nada e davam o resultado como certo;
+- “Endireitar páginas” não acertava folha digitalizada, só a imagem limpa dos testes: a que estava de lado ficava como estava, a que estava de cabeça para baixo no meio de folhas certas era dada como certa, e uma folha certa com carimbo do tribunal na margem era deitada. Agora a folha digitalizada é lida para saber o lado (ADR 108). Medido no Docker com 20 folhas sintéticas de 105 e 160 DPI, cada uma nas quatro posições: 76 certas, 4 em dúvida (letra miúda, 105 DPI) e nenhuma errada; outras 5 a 84 DPI ficaram todas em dúvida, com aviso;
+- das 21h à meia-noite, algumas datas saíam com o dia seguinte, porque os contêineres andam em UTC: “Criado em” e “Modificado em”, em “Propriedades do PDF”, e o nome da equipe excluída pelo provedor de login. Agora é sempre o dia de Brasília;
+- a opção do livreto para virar pela borda curta trocava as metades da folha em vez de girar o verso;
+- a biblioteca que o PdfCraft usa para JPEG progressivo leu com erro 355 de 600 fotos boas, 142 delas sem avisar: a conversão para preto e branco usa outra.
+
+**Revisão antes de entregar.** Revisores independentes leram cada parte. A junção foi revista de novo, com outro revisor tentando derrubar cada achado: 17 confirmados e 1 derrubado. As sete opções que entraram depois da conferência passaram pela mesma revisão, com mais 29 achados. A do “Endireitar páginas” teve três rodadas, com 14, 11 e 7 achados, e foi reescrita: um carimbo não prova mais o lado de uma folha, e um teste confere 400 combinações de lado, giro, carimbo e tamanho da imagem. Cada correção tem teste, visto falhar antes.
+
+**Procedência.** Uma busca ampla feita por um dos leitores do código do Stirling alcançou a pasta restrita e mostrou duas linhas (uma importação e o nome de uma classe). O arquivo não foi aberto, e nada dele foi usado.
+
+**Conferido no navegador**, com mouse e teclado de verdade e dados fictícios, em 1440, 1024, 768, 390 e 320 px, claro e escuro: 43 formulários; o visualizador num roteiro de 12 passos, com páginas giradas, recortadas, digitalizadas, um PDF de 1.200 páginas e outro com senha; a lista, as janelas de envio, os desenhos, a assinatura, o relatório de diferenças e o editor de automações; e, depois, a seleção de texto, o ZIP, as imagens novas, os modelos de automação e a assinatura vinda do celular, com o celular imitado. Achado e corrigido ali: Ctrl+A e Delete não respondiam depois de um clique num arquivo; a lista não dizia quantos estavam marcados em tela estreita; títulos cortados; “all” nos campos de páginas; a miniatura de PDF com senha contava como falha do servidor; a faixa da seleção mudava de altura durante o arrasto. Imprimir foi conferido no Chrome, no Edge e no Firefox. Capturas: [`59`](../relatorios/interface/59-comprimir-ate-um-tamanho.jpg) (comprimir), [`60`](../relatorios/interface/60-visualizador-procura.jpg) (procura), [`61`](../relatorios/interface/61-acoes-em-varios-arquivos.jpg) (vários arquivos), [`62`](../relatorios/interface/62-menu-imprimir-e-compartilhar.jpg) (imprimir e compartilhar), [`63`](../relatorios/interface/63-tarjar-por-tipo-de-dado.jpg) (tarja por tipo), [`64`](../relatorios/interface/64-comparar-pela-aparencia.jpg) (comparação), [`65`](../relatorios/interface/65-lista-no-celular.jpg) (lista no celular), [`66`](../relatorios/interface/66-tela-principal.jpg) (tela principal), [`67`](../relatorios/interface/67-selecionar-texto-na-pagina.jpg) (seleção de texto) e [`68`](../relatorios/interface/68-abrir-um-zip.jpg) (ZIP).
+
+- **Suíte completa:** **7.893 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-28, das 04h13 às 04h41 UTC, com o núcleo local, em três partes e o fluxo da primeira entrega à parte (`pytest-20261228T041329Z-*`). A rodada anterior, das 02h51, tinha 2 falhas, as duas nos testes: um guardava a data antes da meia-noite, e o outro esperava a linha antiga do `Dockerfile`. Os pulados pedem serviços à parte (Nextcloud, MinIO, Keycloak e token de teste) ou permissão que o computador não dá.
+- **Roteiro do servidor:** `verificar_funcoes.py --registros` tem 119 checagens e passou inteiro em 2026-12-28 no Docker, com as imagens novas, em duas instalações de ensaio: uma atualizada por cima (02h03 UTC) e, já com o código final, outra nova e vazia (04h03 UTC) ([relatório](../relatorios/testes/verificacao-funcoes-20261228T041157Z.json)): OCR em espanhol e com limpeza, CMYK, qpdf e preto e branco incluídos. A primeira tinha sido criada com a versão anterior: 16 versões de arquivo antigas saíram com o mesmo SHA-256, e a auditoria continuou íntegra. Na primeira rodada, uma checagem falhou, a de endireitar uma folha digitalizada: era defeito da função, corrigido no ADR 108. Na segunda, falhou a checagem nova do mesmo assunto, porque o roteiro montava errado o lote de teste; com ele corrigido, a terceira passou inteira.
+- **Atualização de uma instalação em uso:** um banco criado e usado pela versão anterior (48 tabelas, 700 versões de arquivo, 8 envios pelo celular, automações, pedidos de assinatura) recebeu as migrações 030 a 032. Nenhuma tabela mudou de conteúdo, a cadeia da auditoria continuou íntegra, 32 arquivos antigos abriram com o mesmo SHA-256 e a assinatura pelo celular funcionou nele. Conferido em 2026-12-27, com o PostgreSQL 16.2 dos testes.
+- **Falta conferir:** num aparelho de verdade, imprimir, assinar e selecionar texto com o dedo; o livreto numa impressora; o QR Code com a câmera; uma mensagem .msg gravada pelo Outlook (pendência 24).
+
+### 3.30 Verificar prompts, jurisprudência e leis (2026-12-26)
+
+Uma ferramenta nova, **Verificar prompts, jurisprudência e leis** (VER-01, ADR 92; [`instalacao.md`](instalacao.md), seção 4.8.3). Ela lê um arquivo da plataforma, um arquivo do computador ou um texto colado, e responde a duas perguntas: há ordem para IA neste documento, à vista ou escondida? As súmulas, os temas, as leis e os processos citados existem e dizem o que o documento diz? Não altera nada, e só quem pediu vê o relatório.
+
+- **Ordens para IA:** o leitor de cada formato diz o que a pessoa vê e o que só um programa lê, e por quê (letra branca, modo invisível, letra que a fonte não desenha, atrás de imagem, fora da página, camada desligada, texto oculto do Word e do HTML). Quando não dá para saber, como na fonte que pode mostrar uma letra e gravar outra, o relatório diz isso em vez de acusar. A busca soma sinais na mesma frase, em vez de procurar frases prontas, e lê também o texto sem os disfarces. O texto escondido aparece no relatório mesmo sem ordem reconhecida, e inteiro.
+- **Citações:** o programa leva as súmulas do STJ e do TST, os temas repetitivos do STJ, o texto de 147 leis federais e uma cópia do Banco Nacional de Precedentes do CNJ (súmulas e temas do STF, temas do TST e da TNU, IRDR, IAC e súmulas de 11 tribunais: 5.948 precedentes), com a data de cada tabela. O texto citado entre aspas é comparado com o oficial. Só é “não pode existir” o que tem prova: dígito do processo errado, artigo depois do último. A súmula ou o tema que o documento não diz de que tribunal é sai com os que têm aquele número e o texto de cada um.
+- **Revisão do texto:** com as citações vão as sobras de rascunho: campo por preencher, data que não existe ou que ainda não chegou, resposta de IA colada, marcação esquecida. São só para revisar e não dizem quem escreveu.
+- **Internet, desligada por padrão:** um serviço separado pergunta ao Senado, ao normas.leg.br, aos dados abertos do STJ, ao Banco Nacional de Precedentes do CNJ (Pangea) e, pelo número do processo, ao TJDFT, ao TJPR, ao TJSP e ao diário do CNJ. Só sai o identificador da citação; o número de processo, só com a opção marcada em cada pedido.
+- **Assistente de IA:** antes de ler páginas com texto que ninguém vê, com ordem reconhecida ou não, para e pede confirmação. O nome do arquivo passa a ir ao modelo como dado, e não junto das instruções.
+- **Busca de ferramentas:** as que têm o termo no nome aparecem primeiro, sugestão do ensaio no servidor.
+
+**Revisão antes de entregar.** Revisores independentes procuraram falhas em cada parte, e outros conferiram cada correção tentando quebrá-la: mais de 260 pontos em oito rodadas, corrigidos com teste visto falhar antes, ou aceitos e escritos em [`lacunas.md`](lacunas.md). Os principais:
+
+- o assistente lia, sem avisar, ordem escrita em caracteres invisíveis, e “Copiar só o texto visível” a levava junto;
+- uma chave de API sem permissão de leitura abria o relatório, e com ele o texto do arquivo;
+- citação verdadeira saía como “não pode existir”: artigo renumerado, “CC” lido como “c/c”, artigo de lei não reconhecida atribuído à lei dita antes;
+- texto escondido passava: fonte com desenho vazio, minúsculo ou fora do lugar das letras, letras empilhadas, forma desenhada por cima no Word, recorte que não é um retângulo, parágrafo fora da folha;
+- arquivos de poucos bytes prendiam o leitor: 190 bytes de HTML levavam 28 s, e um PDF de 5 KB passava do prazo;
+- frase comum virava alerta: “A presente ação” era lida como “apresente a ação”;
+- citação ia para o tribunal errado: tema do TST lido como do STJ, orientação de tribunal regional como do TST, e “o TJSP, aplicando o Tema 1.046” como tema do TJSP.
+
+**Medido:**
+
+| O que se mediu | Antes | Agora |
+|---|---|---|
+| Ordens disfarçadas que passavam, de 84 (antes: a ferramenta feita fora da plataforma) | 60 | 0 |
+| Trechos legítimos acusados, de 64 (idem) | 40 | 0 |
+| PDFs com texto à vista ou escondido, de 318: respostas erradas (antes: a primeira versão deste leitor) | 152 | 0 |
+| Word e HTML, idem, de 405: respostas erradas | 199 | 0 |
+| Leis, súmulas e acórdãos públicos, 22 milhões de letras à vista: alertas altos ou médios | — | 0 |
+| As mesmas páginas, se estivessem escondidas: acusadas de dar ordem (o texto escondido em si consta sempre) | 67% | 0,2% (13 de 6.459) |
+| Ordem escondida em redação nova, de 160 às cegas: reconhecida como ordem | — | 105 sozinhas; 65 no meio de muito texto escondido. As outras constam como texto escondido, e o assistente para do mesmo jeito |
+| PDFs honestos em que o assistente para à toa, de 887 | — | 45, quase todos recortados ou montados para o teste; nenhum dos feitos por Chrome, Edge, Firefox, Cairo e Word |
+| Ordem à vista, em redação que o programa nunca tinha visto, de 230: achadas de primeira | — | 154 |
+| PDFs feitos com 296 fontes comuns e de enfeite: fontes com aviso à toa de letra trocada | — | 19, todas de enfeite |
+| PDFs honestos: 897 de vários programas e de testes públicos, e 6.497 montados com 296 fontes em cada tipo de codificação. Com letra à vista acusada de não ter desenho | — | 0 |
+| PDFs montados para enganar pela fonte, 170, contra a página desenhada pelo MuPDF e pelo PDFium, que é o do Chrome: respostas erradas | — | 0, e 14 em dúvida |
+| 23.412 citações em 5.746 documentos públicos: tempo de leitura | — | 32 s |
+| As mesmas citações, sem internet: confirmadas por causa do banco do CNJ | — | mais 1.099, que antes ficavam “não conferidas” |
+
+Memória do trabalhador, que tem 2 GB: um PDF digitalizado de 99 MB pede 99 MB a mais, um PDF de 3.000 páginas de texto pede 246 MB, e um Word ou HTML com 27 milhões de letras, perto de 500 MB. Esses piores casos levaram de 1 a 2,5 minutos, com a máquina dividida com outros programas; uma peça de 300 páginas, 11 segundos.
+
+**Sites de verdade**, em 2026-12-26, com pedidos espaçados e só citações públicas: 20 citações em 75 s nas primeiras fontes e, com o banco do CNJ, mais 22 citações em 29 s, todas com a resposta certa. Os sites do STF recusaram o programa. O Pangea e o diário do CNJ recusaram a saída por VPN e responderam pela rede comum, com a mesma identificação: a recusa de uma fonte pode ser do endereço de rede, e a mensagem do programa agora diz isso. O DataJud não foi testado com chave real.
+
+**Conferido no navegador** (contas e arquivos sintéticos, fontes simuladas), em 1440, 768 e 390 px, claro e escuro, com mouse e só com teclado: relatório ([`54`](../relatorios/interface/54-verificacao-relatorio.jpg), [`55`](../relatorios/interface/55-verificacao-no-celular.jpg)), parada do assistente diante de uma ordem escondida ([`56`](../relatorios/interface/56-assistente-ordem-escondida.jpg)), fontes oficiais na administração ([`57`](../relatorios/interface/57-fontes-oficiais.jpg)), as três origens, “Mostrar na página” com o núcleo ligado ([`58`](../relatorios/interface/58-verificacao-mostrar-na-pagina.jpg)) e a lista de trabalhos. Achado e corrigido ali: depois de um pedido, o foco do teclado voltava ao começo da página, e a marca vermelha cobria as letras que a pessoa precisa ler para comparar.
+
+- **Suíte completa:** rodada junto com a parte seguinte, seção 3.31.
+- **Roteiro do servidor:** `verificar_funcoes.py` ganhou quatro etapas (ordem escondida, citações, Word do computador sem ficar guardado, campo sem preencher e data impossível). Elas passaram na instalação de ensaio no Docker (seção 3.31). **Falta rodar no servidor**, e lá testar as fontes (pendência 23): aqui, o Compose com a sobreposição foi conferido com `docker compose config`.
+
 ### 3.29 Notificações por e-mail, explicação das ferramentas, pastas e PDF assinado na automação (2026-12-23)
 
 Seis pedidos de quem usa.
@@ -204,8 +302,23 @@ Seis pedidos de quem usa.
 
 - **Suíte completa:** **2.315 passed, 0 failed, 18 skipped, 1 xfailed**, em 2026-12-24 02:43–02:54 UTC, com o núcleo local (`pytest-20261224T024338Z-*`).
 - **Depois da suíte** mudaram só o aviso das camadas na explicação de “Organizar páginas” e o roteiro `verificar_funcoes.py`; os testes de cada um foram repetidos.
-- **Roteiro do servidor:** `verificar_funcoes.py` ganhou 9 etapas (pastas, PDF assinado em pasta monitorada, páginas retiradas, explicações e notificações) e a opção `--testar-email`, que manda uma mensagem só para a conta de administração. No servidor de desenvolvimento, 80 de 84 passaram; as 4 que faltam pedem Ghostscript ou Tesseract, que este PC não tem e as imagens Linux têm. **Falta rodar no servidor.**
+- **Roteiro do servidor:** `verificar_funcoes.py` ganhou 9 etapas (pastas, PDF assinado em pasta monitorada, páginas retiradas, explicações e notificações) e a opção `--testar-email`, que manda uma mensagem só para a conta de administração. No servidor de desenvolvimento, 80 de 84 passaram; as 4 que faltam pedem Ghostscript ou Tesseract, que este PC não tem e as imagens Linux têm.
 - **Limitação conhecida:** “Organizar páginas” não guarda a configuração das camadas do PDF. Uma camada desligada no original pode aparecer no resultado; a explicação da ferramenta avisa.
+- **Depois do envio** (2026-12-24): uma página fora do padrão, que não diz que é página, continuava dentro do arquivo depois de retirada (item 7). Passa a ser reconhecida pelo conteúdo. Testes no mesmo `test_z_paginas_retiradas.py`.
+
+**No servidor** (`598a4af`), informado pela sessão do servidor em 2026-12-24. Primeiro um ensaio com uma cópia do banco, depois a instalação definitiva; nos dois, as contagens ficaram iguais antes e depois, a auditoria conferiu, e a versão anterior voltou a subir com o banco já atualizado.
+
+| Ensaio | Certas/falhas |
+|---|---|
+| Implantação, funções com `--registros` e isolamento | 20/0, 87/0 e 13/0 |
+| 150 MB e 600 MB, todas as operações | 89/0 e 90/0 |
+| PDF de 575 MB com 3.000 páginas | 12/0; OCR das 3.000 páginas em 3.551 s |
+| Chaves de API; envio e leitura na tela | 7/0 e 13/0 |
+
+- **Memória:** o trabalhador chegou a 2.593 MB, de 4.096; o núcleo, a 6.353 MB, de 8.192. Nenhum contêiner reiniciou.
+- **Com 590 MB, recusadas antes de começar,** como previsto: sobrepor (até 559), pôster (542), PDF para HTML e XML (514) e Office (500).
+- **Não rodaram lá:** o envio pelo celular, as nuvens, o assistente com arquivo grande e o token em arquivo grande.
+- **Sugestão que veio do ensaio,** feita na seção 3.30: na busca de ferramentas, as que têm o termo no nome aparecem primeiro.
 
 ### 3.28 Ensaio de 600 MB em todas as operações e o que ele mostrou (2026-12-23)
 
@@ -730,9 +843,9 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 | Documento | Estado |
 |---|---|
 | [`analise.md`](analise.md) | Completo para união, OCR, conversão, tarja, assinatura, modo assíncrono e PdfCraft |
-| [`arquitetura.md`](arquitetura.md) | ADRs 1–71 (lacunas declaradas, auditoria de segurança, token A3 no servidor, vários servidores, S3, login único e SCIM, observabilidade, organizações, residência dos dados e instalação sem internet entre as últimas; inclui organizar páginas, tarja por área, comparação, Nextcloud, exportações, certificados, senha provisória, backup, assinatura visual, automações, comentários, painel de uso, métricas, lista em páginas, divisões, conversões, cabeçalho e rodapé, retenção, imagem e cor, inspeção, revisão de OCR, Google Drive e Microsoft, assistente de IA, informação oculta, acessibilidade, limites, carimbo de tempo, papéis, pedidos de assinatura, envio pelo celular, políticas obrigatórias, substituir texto e anotar) |
-| [`paridade.csv`](paridade.csv) | 107 itens: 95 validados, 11 parciais, 1 bloqueado, nenhum pendente |
-| [`lacunas.md`](lacunas.md) | O que o Stirling e o PdfCraft têm e falta aqui, com o motivo |
+| [`arquitetura.md`](arquitetura.md) | ADRs 1–108 (as opções de cada ferramenta, imprimir e compartilhar, visualizador, verificação de prompts e citações, notificações por e-mail, arquivos de 600 MB, lacunas declaradas, auditoria de segurança, token A3 no servidor, vários servidores, S3, login único e SCIM, observabilidade, organizações, residência dos dados e instalação sem internet entre as últimas; inclui organizar páginas, tarja por área, comparação, Nextcloud, exportações, certificados, senha provisória, backup, assinatura visual, automações, comentários, painel de uso, métricas, lista em páginas, divisões, conversões, cabeçalho e rodapé, retenção, imagem e cor, inspeção, revisão de OCR, Google Drive e Microsoft, assistente de IA, informação oculta, acessibilidade, limites, carimbo de tempo, papéis, pedidos de assinatura, envio pelo celular, políticas obrigatórias, substituir texto e anotar) |
+| [`paridade.csv`](paridade.csv) | 113 itens: 101 validados, 11 parciais, 1 bloqueado, nenhum pendente |
+| [`lacunas.md`](lacunas.md) | O que o Stirling e o PdfCraft têm e falta aqui, com o motivo: por ferramenta e, na seção 6, opção por opção |
 | [`instalacao.md`](instalacao.md), [`../README.md`](../README.md) | Backup/restauração, token A3 no servidor (4.3.6), Nextcloud (com a instância de teste), Google Drive e Microsoft, assistente de IA, certificados, pedidos de assinatura, carimbo de tempo, papéis, envio pelo celular, políticas obrigatórias, limites, retenção, primeiro acesso, S3, vários servidores, observabilidade (4.12), organizações e residência dos dados (4.13) e instalação sem internet (seção 2) documentados |
 
 **No servidor**, em `f50b8ba`, informado pela sessão dele: implantação 20/20, funções 79/79, isolamento 13/13 e o ensaio de 520 MB com 12/12. A página inicial sai com `no-cache`, e os arquivos da tela vêm de uma pasta só, a da versão. Não foram conferidas ali a tela do celular nem as telas depois do login.
@@ -778,6 +891,10 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 
 22. **Notificações por e-mail com um servidor real** (com ela, NOT-01 passa a validado): seguir [`instalacao.md`](instalacao.md), seção 4.8.2, mandar o teste em Admin › Configurações e conferir que a mensagem chega, fora do spam, com o link certo.
 
+23. **Consulta às fontes oficiais no servidor** (opcional): seguir [`instalacao.md`](instalacao.md), seção 4.8.3, ligar em Admin › Configurações e usar **Testar** nas fontes que têm o botão. O que se quer saber é se alguma recusa o endereço do servidor. Com a chave própria do DataJud, conferir também essa fonte, que só foi testada contra simulação.
+
+24. **Num aparelho e numa impressora de verdade** (feita por uma pessoa): imprimir pelo celular; assinar no celular, lendo o QR Code com a câmera; selecionar texto com toque longo; imprimir um livreto em frente e verso e outro em impressora de um lado só; abrir uma mensagem .msg gravada pelo Outlook, sem dado de cliente, e um ZIP feito no macOS.
+
 ## 5. Próximas etapas (ordem definida pelo usuário)
 
 1. Ferramentas restantes (dividir, converter, comparar, tarja manual), navegação e marcadores, revisão de OCR, tarjas, administração, **Nextcloud**, metadados, proteção, **backup**.
@@ -791,8 +908,8 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
   ```
   cd plataforma && ../.venv/Scripts/python -m pytest testes -q -p no:cacheprovider -W ignore::DeprecationWarning
   ```
-  Para a revisão de OCR fora do Docker, exporte antes `AUTOSPDF_TESSERACT` e `TESSDATA_PREFIX` ([`instalacao.md`](instalacao.md), seção 6).
-  Para ver os conectores na tela sem contas reais: `./.venv/Scripts/python scripts/dev_local.py --nuvem-simulada`; para o assistente de IA: `--ia-simulada local` (ou `externo`); para a página da web: `--pagina-simulada` (abra `http://site.teste/`); para as notificações por e-mail: `--email-simulado` (as mensagens ficam em `build/dev/emails`); para o carimbo de tempo: `--tsa-simulada` (pare o dev_local antes da suíte: a autoridade simulada usa a porta 18318).
+  Para a revisão de OCR fora do Docker, exporte antes `AUTOSPDF_TESSERACT` e `TESSDATA_PREFIX`; para a abertura rápida e o CMYK nos testes, `AUTOSPDF_TESTE_QPDF` e `AUTOSPDF_TESTE_GS` ([`instalacao.md`](instalacao.md), seção 6).
+  Para ver os conectores na tela sem contas reais: `./.venv/Scripts/python scripts/dev_local.py --nuvem-simulada`; para o assistente de IA: `--ia-simulada local` (ou `externo`); para a página da web: `--pagina-simulada` (abra `http://site.teste/`); para as notificações por e-mail: `--email-simulado` (as mensagens ficam em `build/dev/emails`); para as fontes oficiais da conferência de citações: `--consultas-simuladas`; para o carimbo de tempo: `--tsa-simulada` (pare o dev_local antes da suíte: a autoridade simulada usa a porta 18318).
   Para o S3: `./.venv/Scripts/python scripts/minio_teste.py subir` (MinIO com TLS, baldes e a conta de política mínima); com ele no ar, `test_z_minio_real.py` roda na suíte e `AUTOSPDF_TESTE_S3=1` põe a suíte inteira no MinIO; na tela, `dev_local.py --novo --minio-teste`; `minio_teste.py descer` ao terminar. Na pilha Docker: `minio_teste.py conectar` e `docker compose -f compose.yaml -f build/dev/minio-teste/compose.s3.yaml ...` (seção 3, Docker com os objetos no MinIO); `minio_teste.py desconectar` para voltar.
   Para os vários servidores no Docker: `./.venv/Scripts/python scripts/ensaio_conjunto.py subir`, `... verificar` e `... descer` (dois projetos Compose, `autospdf-c1` e `autospdf-c2`, com o MinIO de teste; pare antes a pilha de desenvolvimento se a memória do Docker for curta). Os certificados de teste ficam em `build/conjunto/tls`.
   Para a observabilidade no Docker: `AUTOSPDF_PORTA_GRAFANA=13000 ./.venv/Scripts/python scripts/observabilidade_teste.py subir`, `... verificar` e `... descer` (com os parâmetros da pendência 1 e `--ca build/caddy-raiz.crt`).
@@ -800,5 +917,5 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
   Para o login único na tela: `./.venv/Scripts/python scripts/keycloak_teste.py subir` e `dev_local.py --keycloak-teste` (com `--sso-exclusivo`, a senha fica só para a administração); `keycloak_teste.py descer` ao terminar. Com o Keycloak no ar, `test_z_keycloak_real.py` roda na suíte.
   Para o token A3 de teste: `./.venv/Scripts/python scripts/token_teste.py subir` (exige a imagem da plataforma compilada) e `dev_local.py --token-teste`; `token_teste.py descer` ao terminar. Com ele no ar, `test_z_token_softhsm.py` roda na suíte.
   Para o teste com Nextcloud real: `./.venv/Scripts/python scripts/nextcloud_teste.py subir` antes da suíte e `... descer` depois (sem a instância, o teste é pulado).
-  Em seguida: a pendência 2 (certificado digital na tela, feita por uma pessoa, com `scripts/gerar_certificado_teste.py`). A 20 (PDF de 600 MB) e a 19 exigem o servidor Linux de homologação, a 19 com o token. A 1 continua no servidor Linux, a 3 os aplicativos OAuth do escritório, a 4 um modelo de IA real e a 6 uma autoridade de tempo escolhida pela administração.
+  Em seguida: a pendência 24 (celular e impressora de verdade) e a 2 (certificado digital na tela, com `scripts/gerar_certificado_teste.py`), as duas feitas por uma pessoa. A 20 (PDF de 600 MB) e a 19 exigem o servidor Linux de homologação, a 19 com o token. A 1 continua no servidor Linux, a 3 os aplicativos OAuth do escritório, a 4 um modelo de IA real e a 6 uma autoridade de tempo escolhida pela administração.
 - **Docker nesta máquina:** `sh scripts/gerar-segredos.sh` (cria os arquivos vazios dos conectores e da chave de IA, mantendo os demais), `docker compose up -d --build` (com a página da web ligada: `docker compose -f compose.yaml -f compose.pagina-web.yaml up -d --build`) e, com os parâmetros da pendência 1 (e `--ca build/caddy-raiz.crt`), `scripts/verificar_implantacao.py`, `scripts/verificar_funcoes.py --registros`, `scripts/verificar_isolamento.py --recriar` e `scripts/verificar_limites.py` (este sem parâmetros).

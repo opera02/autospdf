@@ -273,6 +273,7 @@ services:
     image: ${AUTOSPDF_IMAGEM_NUCLEO:-autospdf/nucleo-stirling:3.6.2-504c5dc}
     read_only: true
     environment:
+      TZ: America/Sao_Paulo   # o núcleo escreve datas sem dizer o fuso, como “Criado em” nas propriedades do PDF
       JAVA_TOOL_OPTIONS: "-XX:+UseG1GC -XX:MaxRAMPercentage=50 -XX:G1PeriodicGCInterval=15000 -XX:TrimNativeHeapInterval=15000 -XX:+ExitOnOutOfMemoryError -Djava.awt.headless=true -Dspring.threads.virtual.enabled=true"
       # Sem isto o núcleo escreve no log os nomes dos anexos, dos documentos do portfólio e dos campos de formulário.
       # E sem vinculação à nuvem do fornecedor: o AutosPDF não usa conta, licença nem créditos da Stirling (USO-01).

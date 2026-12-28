@@ -1,14 +1,19 @@
 // Visualizador (páginas do arquivo, marcadores, destaques de achados e desenho de áreas a tarjar)
 // e editor de páginas (reordenar, girar, excluir e aplicar como nova versão).
 
-import { $, api, app, avisar, botao, confirmarExplicito, el, estado, executarOperacao, imagemPreguicosa, operacao, plural, SITUACAO, vazio } from "./base.js";
+import { $, abrirMenu, api, app, avisar, botao, confirmarExplicito, dialogo, el, estado, executarOperacao, imagemPreguicosa, operacao, paginaPedida, plural, SITUACAO,
+  trocarCaminho, vazio } from "./base.js";
 import { icone } from "./icones.js";
+import { imprimirPdf, saidasDoArquivo } from "./imprimir.js";
+import { criarProcura } from "./procura.js";
+import { comFolga, criarSelecao, emFracoes } from "./selecao_texto.js";
+import { arrastarRetangulo, degrauDoZoom, larguraDaImagem, lerPorcentagem, limitarZoom, linhasDePaginas, paginaNaTela } from "./vista_pdf.js";
 
 const A4 = [595.28, 841.89];
 const infoCache = new Map();
 
 // ------------------------------------------------------------------ informações de página
-/** { paginas, tamanhos: [[l,a]...] | null, real } — usa GET …/paginas quando o servidor oferece. */
+/** { paginas, tamanhos: [[l,a]...] | null, real, fechado } — usa GET …/paginas quando o servidor oferece. `fechado`: o PDF pede senha. */
 export function infoPaginas(versao) {
   if (infoCache.has(versao.id)) return infoCache.get(versao.id);
   const p = (async () => {
@@ -19,6 +24,7 @@ export function infoPaginas(versao) {
       estado.recursos.paginas = true;
       return { paginas: r.paginas, tamanhos: Array.isArray(r.tamanhos) ? r.tamanhos : null, real: true };
     } catch (e) {
+      if (e.codigo === "pdf_protegido") return { ...reserva, fechado: true };
       if (e.indisponivel) estado.recursos.paginas = false;
       infoCache.delete(versao.id);
       return reserva;
@@ -28,7 +34,7 @@ export function infoPaginas(versao) {
   return p;
 }
 
-const larguraPedida = (px) => Math.max(80, Math.min(1200, Math.ceil((px * (window.devicePixelRatio || 1)) / 100) * 100));
+const larguraPedida = (px) => larguraDaImagem(px, window.devicePixelRatio || 1);
 
 function caminhoPagina(versaoId, n, larguraPx) {
   if (estado.recursos.paginas) return `/api/v1/versoes/${versaoId}/paginas/${n}/miniatura?largura=${larguraPedida(larguraPx)}`;
@@ -69,12 +75,29 @@ function caixaPagina(versaoId, n, info, larguraPx, { classe = "" } = {}) {
     });
     img.addEventListener("falhou", () => caixa.append(el("span", { class: "pagina-indisponivel", texto: "Imagem indisponível" })));
     caixa.append(img);
+    caixa.imagem = img; caixa.dataset.imagem = String(larguraPedida(larguraPx));
   } else {
     caixa.append(el("span", { class: "pagina-indisponivel" }, icone("pdf", 26), el("span", { texto: `Página ${n}` }),
       el("span", { class: "sutil", texto: "Pré-visualização indisponível neste servidor" })));
   }
   caixa.append(el("div", { class: "camada" }));
   return caixa;
+}
+
+/** Outro tamanho de página pede outra imagem. A que já está na tela fica até a maior chegar, e uma menor nunca é buscada no lugar dela. */
+function melhorarImagem(caixa, versaoId, n, larguraPx) {
+  const pedir = larguraPedida(larguraPx), tem = Number(caixa.dataset.imagem);
+  if (!caixa.imagem || pedir === tem || !estado.recursos.paginas) return;
+  const caminho = caminhoPagina(versaoId, n, larguraPx);
+  if (trocarCaminho(caixa.nova || caixa.imagem, caminho)) { caixa.dataset.imagem = String(pedir); return; }
+  if (pedir < tem) return;
+  if (caixa.nova) caixa.nova.remove();
+  const nova = imagemPreguicosa(caminho, `Página ${n}`, "pagina-img");
+  nova.addEventListener("carregou", () => { if (caixa.nova !== nova) return; caixa.imagem.remove(); caixa.imagem = nova; caixa.nova = null;
+    for (const x of caixa.querySelectorAll(".pagina-indisponivel")) x.remove(); });
+  nova.addEventListener("falhou", () => { nova.remove(); if (caixa.nova === nova) { caixa.nova = null; caixa.dataset.imagem = String(tem); } });
+  caixa.nova = nova; caixa.dataset.imagem = String(pedir);
+  caixa.imagem.after(nova);
 }
 
 /** Retângulo de achado: [x0, y0, x1, y1] em pontos, origem no canto superior esquerdo da página. */
@@ -129,6 +152,18 @@ app.listaAchados = (versaoId, achados) => {
   return lista;
 };
 
+/** Uma página com os lugares de um achado contornados, para mostrar dentro de um relatório. */
+app.paginaComDestaque = (versaoId, pagina, retangulos, descricao) => {
+  const area = el("div", { class: "pagina-destaque" });
+  infoPaginas({ id: versaoId, paginas: null }).then((info) => {
+    const caixa = caixaPagina(versaoId, pagina, info, 560);
+    area.append(caixa);
+    desenharAchados(caixa, retangulos.map((retangulo) => ({ pagina, retangulo, descricao })));
+    if (caixa.dataset.estimado) area.append(el("span", { class: "sutil bloco", texto: "Posição aproximada." }));
+  });
+  return area;
+};
+
 // ------------------------------------------------------------------ escolha do arquivo ativo
 function arquivoAtivo() {
   let a = estado.ativo && app.arquivo(estado.ativo);
@@ -159,80 +194,552 @@ function semArquivo(conteudo, texto) {
 }
 
 // ------------------------------------------------------------------ visualizador
-let zoom = 1;
+const PREFERENCIAS = "autospdf.visualizador";
+const MODOS = ["auto", "livre", "largura", "pagina"];
+const prefs = { modo: "auto", zoom: 1, dupla: false, capa: true, lateral: true };   // como a pessoa gosta de ver, em qualquer arquivo
+try {
+  const g = JSON.parse(localStorage.getItem(PREFERENCIAS)) || {};
+  if (MODOS.includes(g.modo)) prefs.modo = g.modo;
+  if (Number(g.zoom)) prefs.zoom = limitarZoom(Number(g.zoom));
+  for (const k of ["dupla", "capa", "lateral"]) if (typeof g[k] === "boolean") prefs[k] = g[k];
+} catch { /* nada guardado */ }
+function guardarPreferencias() { try { localStorage.setItem(PREFERENCIAS, JSON.stringify(prefs)); } catch { /* modo privado */ } }
+
 let paginaPendente = null; // página a mostrar assim que o visualizador terminar de abrir
-let vis = null; // { doc, versao, info, rolagem, caixas: Map(n -> caixa) }
+// { doc, versao, info, rolagem, caixas: Map(n -> caixa), linhas, giro, pedida, procura, copia, pintar, … }; `rolagem` é null se o PDF não abre
+let vis = null;
+const protecoes = new Map();       // id da versão -> promessa do que a proteção bloqueia
+const avisosFechados = new Set();  // versões com o aviso de proteção já fechado
+
+const reduzido = () => !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function protecaoDe(versao) {
+  if (!protecoes.has(versao.id)) protecoes.set(versao.id, api("GET", `/api/v1/versoes/${versao.id}/protecao`).catch(() => { protecoes.delete(versao.id); return null; }));
+  return protecoes.get(versao.id);
+}
+
+/** Abre a ferramenta com este arquivo escolhido. */
+function abrirNaFerramenta(a, id, mostrar = true) {
+  sairDaLeitura();
+  if (!(estado.selecao.length === 1 && estado.selecao[0].documento_id === a.id)) { estado.selecao = []; app.alternarSelecao(a); }
+  if (estado.secao !== "ferramentas") app.ir("ferramentas");
+  if (estado.ferramenta !== id || !document.querySelector("#form-ferramenta")) app.abrirFerramenta(id);
+  if (mostrar) app.mostrarArea("painel");
+}
+
+const NA_SELECAO = new Set(["tarjar_regioes", "anotar"]);   // com estas abertas dá para continuar selecionando o texto
+const MAX_REGIOES = 500;                                    // por pedido, no servidor
+
+/** Leva áreas da página para uma ferramenta que trabalha com elas, sem executar. Somam-se às que ela já tem neste arquivo, se a escolha é a mesma. */
+function levarAreas(a, versao, id, areas, valores = {}) {
+  const regioes = estado.regioes || [];
+  // Fechada a ferramenta, as áreas dela continuam guardadas; o tipo da anotação, não.
+  const daqui = estado.regioesDe === id && estado.regioesDoc === a.id && estado.regioesVersao === versao.id
+    && (!valores.tipo || estado.ferramenta === id && app.valorNaFerramenta("tipo") === valores.tipo);
+  const chave = (r) => [r.pagina, r.x, r.y, r.largura, r.altura].join(), ja = new Set(daqui ? regioes.map(chave) : []);
+  const todas = [...(daqui ? regioes : []), ...areas.filter((r) => !ja.has(chave(r)))];
+  const maximo = operacao(id).parametros.find((p) => p.tipo === "regioes").maximo || MAX_REGIOES;
+  if (todas.length > maximo) return { recusa: `Cabem até ${maximo} áreas por vez em “${operacao(id).nome}”. Selecione menos texto, ou execute com as que já estão marcadas.` };
+  const largou = !daqui && regioes.length && estado.regioesDe === id;
+  abrirNaFerramenta(a, id, id !== "tarjar_regioes");
+  app.preencherFerramenta(valores);
+  Object.assign(estado, { regioes: todas, regioesDe: id, regioesDoc: a.id, regioesVersao: versao.id });
+  app.aoMudarRegioes();
+  return { quantas: todas.length, largou: largou ? " As áreas marcadas antes eram de outro arquivo, de outra versão ou de outra anotação, e saíram." : "" };
+}
+
+const NAO_E_A_ATUAL = "Esta é uma versão anterior do arquivo. Volte para a versão atual para mudar o arquivo.";
+/** Tarja o que está nestas áreas: elas entram em “Tarjar áreas”, e a pessoa confere antes de executar. */
+function tarjarAreas(a, versao, areas) {
+  const r = levarAreas(a, versao, "tarjar_regioes", areas);
+  return r.recusa ? r : { recado: `Somado a “Tarjar áreas”: ${plural(r.quantas, "área marcada", "áreas marcadas")}. `
+    + `Confira na página se a tarja cobre tudo e clique em Executar. ${r.largou}`,
+    botao: estreita() ? botao("Ver a ferramenta", { classe: "secundario pequeno", onclick: () => app.mostrarArea("painel") }) : null };
+}
+
+/** Os botões do trecho selecionado. */
+function acoesDoTrecho(a, versao) {
+  const recusa = versao.id === a.versao_atual.id ? null : NAO_E_A_ATUAL;
+  const anotar = (rotulo, ic, tipo, titulo) => operacao("anotar") && { rotulo, icone: ic, titulo, recusa, agir: (areas) => {
+    const r = levarAreas(a, versao, "anotar", areas, { tipo, procurar: "" });
+    return r.recusa ? r : { recado: `${tipo === "link" ? "Diga no painel o que o link abre" : "Confira no painel"} e clique em Executar: `
+      + `${plural(r.quantas, "área marcada", "áreas marcadas")}.${r.largou}` };
+  } };
+  return [operacao("tarjar_regioes") && { rotulo: "Tarjar", icone: "tarjar", folga: true, recusa, titulo: "Somar às áreas de “Tarjar áreas”",
+    agir: (areas) => tarjarAreas(a, versao, areas) },
+    anotar("Destacar", "destaque", "destacar"), anotar("Sublinhar", "sublinhar", "sublinhar"), anotar("Riscar", "riscar", "riscar"),
+    anotar("Link", "link", "link", "Pôr um link no trecho")].filter(Boolean);
+}
+
+/** Os botões da procura. Vendo uma versão anterior, eles não aparecem: as ferramentas mudariam outra. */
+function acoesDaProcura(a, versao) {
+  if (versao.id !== a.versao_atual.id) return [];
+  const acentos = (nome, ignorou) => (ignorou ? ` “${nome}” diferencia os acentos e a procura não: se o termo aparece escrito de outro jeito, trate cada um.` : "");
+  return [operacao("tarjar_regioes") && { rotulo: "Tarjar esta", icone: "tarjar-area", umaSo: true, agir: (o) => {
+      const [L, A] = medidas(vis.caixas.get(o.pagina));
+      const r = tarjarAreas(a, versao, o.retangulos.map((x) => emFracoes(comFolga(x), L, A)).filter(Boolean).map((f) => ({ pagina: o.pagina, ...f })));
+      return r.recusa || r.recado;
+    } },
+    operacao("tarjar_texto") && { rotulo: "Tarjar todas", icone: "tarjar", agir: (termo, ignorou) => {
+      const tinha = estado.ferramenta === "tarjar_texto" ? (app.valorNaFerramenta("termos") || "").split("\n").filter((x) => x.trim()) : [];
+      abrirNaFerramenta(a, "tarjar_texto");
+      app.preencherFerramenta({ termos: [...tinha.filter((x) => x !== termo), termo].join("\n") });
+      return `O termo está em “Tarjar texto”. Confira as opções e clique em Executar.${acentos("Tarjar texto", ignorou)}`;
+    } },
+    operacao("anotar") && { rotulo: "Destacar todas", icone: "destaque", agir: (termo, ignorou) => {
+      const tinha = estado.regioesDe === "anotar" && estado.regioes.length > 0;
+      abrirNaFerramenta(a, "anotar");
+      app.preencherFerramenta({ tipo: "destacar", procurar: termo, paginas: "" });
+      if (estado.regioesDe === "anotar" && estado.regioes.length) { estado.regioes = []; app.aoMudarRegioes(); }   // com um trecho a procurar, elas não valem
+      return `O termo está em “Anotar e destacar”. Confira as opções e clique em Executar.${acentos("Anotar e destacar", ignorou)}`
+        + (tinha ? " As áreas que estavam marcadas nela saíram: ela marca o termo ou as áreas, e não os dois." : "");
+    } }].filter(Boolean);
+}
+
+/** As ferramentas trabalham na versão atual: vendo uma anterior, elas mudariam outra coisa. */
+const ferramentaPara = (a, versao, id) => (operacao(id) && versao.id === a.versao_atual.id ? () => abrirNaFerramenta(a, id) : null);
+
+/** O PDF pede senha para abrir: a explicação fica no lugar das páginas. */
+function pdfFechado(a, versao) {
+  const remover = ferramentaPara(a, versao, "remover_senha");
+  return el("div", { class: "vazio-grande" }, icone("cadeado", 32), el("h2", { texto: "Este PDF pede senha para abrir" }),
+    el("p", { texto: "Sem a senha não dá para mostrar as páginas aqui. Se você sabe a senha, retire-a e o arquivo abre. Ou baixe e abra no leitor de PDF do computador." }),
+    el("div", { class: "linha-botoes" }, remover ? botao("Remover senha", { icone: "cadeado-aberto", classe: "primario", onclick: remover }) : null,
+      saidasDoArquivo(a, versao).filter((s) => s.rotulo === "Baixar").map((s) => botao(s.rotulo, { icone: s.icone, classe: "secundario", onclick: s.acao }))));
+}
+
+function faixaProtecao(a, versao, protecao) {
+  const nao = [[protecao.imprimir, "imprimir"], [protecao.copiar, "copiar o texto"], [protecao.alterar, "alterar"]].filter(([pode]) => !pode).map(([, x]) => x);
+  if (protecao.pede_senha || !nao.length || avisosFechados.has(versao.id)) return null;
+  const remover = ferramentaPara(a, versao, "remover_senha");
+  const lista = nao.length > 1 ? `${nao.slice(0, -1).join(", ")} nem ${nao.at(-1)}` : nao[0];
+  const faixa = el("div", { class: "faixa-vista", role: "status" }, icone("cadeado", 16),
+    el("span", { class: "faixa-texto", texto: `Quem protegeu este PDF não deixa ${lista}.${remover ? " Com a senha de permissões, você retira a proteção." : ""}` }),
+    remover ? botao("Remover senha", { classe: "secundario pequeno", onclick: remover }) : null,
+    botao("Fechar o aviso", { icone: "fechar", soIcone: true, classe: "fantasma pequeno", onclick: () => { avisosFechados.add(versao.id); faixa.remove(); } }));
+  return faixa;
+}
 
 app.vistaVisualizador = async (conteudo) => {
   const a = arquivoAtivo();
-  if (!a) { vis = null; semArquivo(conteudo, "Selecione um arquivo na vista Arquivos ou escolha abaixo."); return; }
+  if (!a) { vis = null; sairDaLeitura(); semArquivo(conteudo, "Selecione um arquivo na vista Arquivos ou escolha abaixo."); return; }
   const versao = (estado.versaoVisualizada && estado.versaoVisualizada.doc === a.id) ? estado.versaoVisualizada.versao : a.versao_atual;
   conteudo.replaceChildren(el("div", { class: "carregando" }, el("span", { class: "girando" }), el("span", { texto: "Abrindo…" })));
   const info = await infoPaginas(versao);
   if (conteudo.dataset.vista !== "visualizador") return;
-  const anterior = vis && vis.doc === a.id && vis.versao.id === versao.id ? vis.rolagemTopo : 0;
-  vis = { doc: a.id, versao, info, caixas: new Map(), rolagemTopo: anterior };
+  const antes = vis && vis.doc === a.id && vis.versao.id === versao.id ? vis : null;
+  if (vis && vis.observador) vis.observador.disconnect();
+  if (vis && !antes) for (const x of [vis.procura, vis.copia]) if (x) (x.encerrar || x.fechar)();
+  vis = { doc: a.id, versao, info, caixas: new Map(), rolagem: null, linhas: [], giro: antes ? antes.giro : 0, rolagemTopo: antes ? antes.rolagemTopo : 0,
+    pedida: antes ? antes.pedida : null, procura: antes ? antes.procura : null, copia: antes ? antes.copia : null };
+  const eu = vis;
+  const anterior = eu.rolagemTopo;
+  const trocar = () => { estado.versaoVisualizada = null; app.vistaVisualizador(conteudo); };
+  const arquivo = el("div", { class: "grupo-barra grupo-arquivo" }, seletorArquivo(a, trocar));
+  const velha = versao.id !== a.versao_atual.id ? el("span", { class: "selo selo-nao_verificada" }, `Versão v${versao.numero} (anterior) `,
+    botao("Voltar para a versão atual", { classe: "link", onclick: trocar })) : null;
+  if (info.fechado) {
+    sairDaLeitura();
+    conteudo.replaceChildren(el("div", { class: "visualizador" }, el("div", { class: "visualizador-barra" }, arquivo, velha), pdfFechado(a, versao)));
+    return;
+  }
 
-  const indicador = el("span", { class: "indicador-pagina", "aria-live": "polite", texto: `Página 1 de ${info.paginas}` });
-  const irPara = el("input", { type: "number", min: "1", max: String(info.paginas), value: "1", class: "ir-para", "aria-label": "Ir para a página" });
-  irPara.addEventListener("change", () => rolarPara(Number(irPara.value)));
-  const barra = el("div", { class: "visualizador-barra" },
-    seletorArquivo(a, () => { estado.versaoVisualizada = null; app.vistaVisualizador(conteudo); }),
-    versao.id !== a.versao_atual.id ? el("span", { class: "selo selo-nao_verificada" }, `Versão v${versao.numero} (anterior) `,
-      botao("Voltar para a versão atual", { classe: "link", onclick: () => { estado.versaoVisualizada = null; app.vistaVisualizador(conteudo); } })) : null,
-    el("span", { class: "separador" }),
-    botao("Página anterior", { icone: "cima", soIcone: true, classe: "fantasma", onclick: () => rolarPara(paginaAtual() - 1) }),
-    irPara, el("span", { class: "sutil", texto: `de ${info.paginas}` }),
-    botao("Próxima página", { icone: "baixo", soIcone: true, classe: "fantasma", onclick: () => rolarPara(paginaAtual() + 1) }),
-    el("span", { class: "separador" }),
-    botao("Diminuir zoom", { icone: "zoom-menos", soIcone: true, classe: "fantasma", onclick: () => mudarZoom(-0.25) }),
-    el("span", { class: "zoom-valor", texto: `${Math.round(zoom * 100)}%` }),
-    botao("Aumentar zoom", { icone: "zoom-mais", soIcone: true, classe: "fantasma", onclick: () => mudarZoom(0.25) }),
-    operacao("ler_paragrafos") && app.editarTextoDaPagina
-      ? botao("Editar texto desta página", { icone: "texto", soIcone: true, classe: "fantasma", onclick: () => app.editarTextoDaPagina(versao.id, paginaAtual()) }) : null,
-    botao("Comentários", { icone: "comentario", soIcone: true, classe: "fantasma", onclick: () => app.abrirComentarios(a.id) }),
-    estado.ia && estado.ia.habilitado ? botao("Assistente de IA", { icone: "assistente", soIcone: true, classe: "fantasma", onclick: () => app.abrirAssistente(a.id) }) : null,
-    botao("Detalhes do arquivo", { icone: "painel", soIcone: true, classe: "fantasma", onclick: () => app.abrirDetalhes(a.id) }));
   const livre = app.modoDesenhoLivre();
   const desenhando = livre || app.modoDesenho();
   const posicionando = !desenhando && !!(app.posicaoAssinatura && app.posicaoAssinatura());
-  const aviso = desenhando ? el("div", { class: "faixa-desenho", role: "status" }, icone(desenhando.icone, 16), el("span", { texto: desenhando.texto }))
-    : posicionando ? el("div", { class: "faixa-desenho", role: "status" }, icone("assinatura", 16),
-      el("span", { texto: "Clique na página onde a assinatura deve ficar. Página, x e y são preenchidos no painel da ferramenta (a prévia é aproximada)." })) : null;
+  eu.marcando = !!(desenhando || posicionando);   // o que se marca vai para o arquivo: a vista fica como a página é, e o arrastar é da ferramenta
+  const semSelecao = eu.marcando && !NA_SELECAO.has(estado.ferramenta);
+  if (eu.marcando) eu.giro = 0;
+  if (semSelecao && eu.copia) { eu.copia.encerrar(); eu.copia = null; }
+
+  const indicador = el("span", { class: "indicador-pagina", "aria-live": "polite", texto: `Página 1 de ${info.paginas}` });
   if (!info.real) indicador.title = "O servidor ainda não informa o tamanho de cada página; a visualização é aproximada.";
+  const irPara = el("input", { type: "number", min: "1", max: String(info.paginas), value: "1", class: "ir-para", "aria-label": "Ir para a página" });
+  irPara.addEventListener("change", () => rolarPara(Number(irPara.value)));
+  const porcentagem = el("input", { type: "text", inputmode: "numeric", class: "zoom-valor", autocomplete: "off", "aria-label": "Zoom em porcentagem",
+    title: "Zoom: de 25% a 400%" });
+  const escreverZoom = () => { porcentagem.value = `${Math.round(zoomDaPagina(paginaAtual()) * 100)}%`; };
+  porcentagem.addEventListener("change", () => {
+    const z = lerPorcentagem(porcentagem.value);
+    if (z) mudarZoom("livre", z);
+    escreverZoom();   // o que vale, que pode não ser o que foi digitado
+    if (document.activeElement === porcentagem && porcentagem.select) porcentagem.select();
+  });
+  porcentagem.addEventListener("focus", () => porcentagem.select && porcentagem.select());
+
+  // `recolhe`: em que largura o botão sai da barra e passa para o menu "Mais" (ver estilo.css); 1 sai antes de 2
+  const recolhidos = [];
+  const bt = (rotulo, ic, acao, { recolhe, ...resto } = {}) => {
+    const b = botao(rotulo, { icone: ic, soIcone: true, classe: "fantasma" + (recolhe ? ` recolhe-${recolhe}` : ""), onclick: acao, ...resto });
+    if (recolhe) recolhidos.push({ b, item: { rotulo, icone: ic, acao: () => { if (!b.disabled) acao(); else if (b.title !== rotulo) avisar(b.title, "info"); } } });
+    return b;
+  };
+  const grupo = (rotulo, ...itens) => el("div", { class: "grupo-barra", role: "group", "aria-label": rotulo }, itens);
+  const largura = bt("Ajustar à largura", "ajustar-largura", () => mudarZoom("largura"), { recolhe: 2 });
+  const inteira = bt("Ajustar à página", "ajustar-pagina", () => mudarZoom("pagina"), { recolhe: 2 });
+  const copiarTexto = bt("Selecionar texto", "selecionar-texto", () => alternarCopia(a), { recolhe: 2, desativado: semSelecao,
+    titulo: semSelecao ? "Feche a ferramenta de marcação para selecionar o texto." : "Selecionar texto: copiar, tarjar, destacar ou pôr link" });
+  const girarVista = bt("Girar a vista", "girar", () => girar(90), { recolhe: 1, desativado: eu.marcando,
+    titulo: eu.marcando ? "Feche a ferramenta de marcação para girar a vista." : "Girar a vista (o arquivo não muda)" });
+  const barra = el("div", { class: "visualizador-barra" }, arquivo, velha,
+    grupo("Páginas", bt("Primeira página", "primeira", () => rolarPara(1), { recolhe: 1 }), bt("Página anterior", "cima", () => passarPagina(-1), { recolhe: 2 }),
+      irPara, el("span", { class: "sutil total-paginas", texto: `de ${info.paginas}` }),
+      bt("Próxima página", "baixo", () => passarPagina(1), { recolhe: 2 }), bt("Última página", "ultima", () => rolarPara(info.paginas), { recolhe: 1 })),
+    grupo("Zoom", bt("Diminuir zoom", "zoom-menos", () => passarZoom(-1)), porcentagem, bt("Aumentar zoom", "zoom-mais", () => passarZoom(1)), largura, inteira),
+    grupo("Texto", bt("Procurar no texto", "busca", () => abrirProcura(a), { titulo: "Procurar no texto (Ctrl+F)" }), copiarTexto),
+    grupo("Arquivo", ...saidasDoArquivo(a, versao).map((s) => bt(s.rotulo, s.icone, s.acao, { recolhe: ["Baixar", "Imprimir"].includes(s.rotulo) ? 0 : 2 }))),
+    grupo("Mais", girarVista,
+      operacao("ler_paragrafos") && app.editarTextoDaPagina
+        ? bt("Editar texto desta página", "texto", () => app.editarTextoDaPagina(versao.id, paginaAtual()), { recolhe: 1 }) : null,
+      bt("Comentários", "comentario", () => app.abrirComentarios(a.id), { recolhe: 2 }),
+      estado.ia && estado.ia.habilitado ? bt("Assistente de IA", "assistente", () => app.abrirAssistente(a.id), { recolhe: 1 }) : null,
+      bt("Detalhes do arquivo", "painel", () => app.abrirDetalhes(a.id), { recolhe: 2 }),
+      botao("Mais ações", { icone: "mais-opcoes", soIcone: true, classe: "fantasma", "aria-haspopup": "menu", "aria-expanded": "false",
+        onclick: (ev) => abrirMenu(ev.currentTarget || ev.target, itensDoMenu(recolhidos), { rotulo: "Mais ações do visualizador" }) })));
+  eu.avisar = () => aviso.replaceChildren(...(eu.copia ? [icone("selecionar-texto", 16),
+    el("span", { texto: "Arrastar está selecionando o texto. Para marcar uma área à mão, use “Desenhar áreas”." }),
+    botao("Desenhar áreas", { classe: "secundario pequeno", onclick: fecharCopia })] : [icone(desenhando.icone, 16), el("span", { texto: desenhando.texto })]));
+  const aviso = desenhando ? el("div", { class: "faixa-desenho", role: "status" })
+    : posicionando ? el("div", { class: "faixa-desenho", role: "status" }, icone("assinatura", 16),
+      el("span", { texto: app.posicaoAssinatura().carimbo ? "Clique na página onde o carimbo deve ficar. x e y são preenchidos no painel da ferramenta (a prévia é aproximada)."
+        : "Clique na página onde a assinatura deve ficar. Página, x e y são preenchidos no painel da ferramenta (a prévia é aproximada)." })) : null;
+  if (desenhando) eu.avisar();
+  const lugar = () => el("div", { class: "lugar-faixa" });
+  eu.lugares = { protecao: lugar(), giro: lugar(), procura: lugar(), copia: lugar() };
 
   const lateral = el("aside", { class: "visualizador-lateral", "aria-label": "Navegação do documento" });
   const rolagem = el("div", { class: "visualizador-paginas", tabindex: "0", "aria-label": `Páginas de ${a.nome}` });
-  const largura = Math.round(760 * zoom);
   for (let n = 1; n <= info.paginas; n++) {
-    const caixa = caixaPagina(versao.id, n, info, largura, { classe: desenhando ? "desenhavel" : posicionando ? "posicionavel" : "" });
-    caixa.style.width = `${largura}px`;
-    vis.caixas.set(n, caixa);
-    rolagem.append(el("div", { class: "pagina-vis" }, caixa, el("span", { class: "numero-pagina", texto: String(n) })));
-    if (livre) app.habilitarDesenhoLivre(caixa, n, a.id, vis.versao.id);
-    else if (desenhando) habilitarDesenho(caixa, n, a.id, vis.versao.id);
-    if (posicionando) habilitarPosicao(caixa, n, a.id);
+    const caixa = caixaPagina(versao.id, n, info, 760, { classe: desenhando ? "desenhavel" : posicionando ? "posicionavel" : "" });
+    eu.caixas.set(n, caixa);
+    const folha = el("div", { class: "folha-vista" }, caixa);
+    folha.linha = el("div", { class: "pagina-vis" }, folha, el("span", { class: "numero-pagina", texto: String(n) }));
+    caixa.addEventListener("redimensionou", () => { if (vis === eu) medirPagina(n, areaLivre()); });
+    if (livre) app.habilitarDesenhoLivre(caixa, n, a.id, versao.id);
+    else if (desenhando) habilitarDesenho(caixa, n, a.id, versao.id);
+    else if (posicionando) habilitarPosicao(caixa, n, a.id);
   }
-  rolagem.addEventListener("scroll", () => {
-    vis.rolagemTopo = rolagem.scrollTop;
+  let marcada = 0;
+  eu.pintar = () => {
     const n = paginaAtual();
-    indicador.textContent = `Página ${n} de ${info.paginas}`;
     if (document.activeElement !== irPara) irPara.value = String(n);
+    if (document.activeElement !== porcentagem) escreverZoom();
+    largura.setAttribute("aria-pressed", String(prefs.modo === "largura")); inteira.setAttribute("aria-pressed", String(prefs.modo === "pagina"));
+    copiarTexto.setAttribute("aria-pressed", String(!!eu.copia));
+    if (n === marcada) return;
+    marcada = n;
+    indicador.textContent = `Página ${n} de ${info.paginas}`;
     for (const b of lateral.querySelectorAll(".miniatura-nav")) b.classList.toggle("ativo", Number(b.dataset.pagina) === n);
+  };
+  rolagem.addEventListener("scroll", () => {
+    if (vis !== eu) return;
+    eu.rolagemTopo = rolagem.scrollTop;
+    if (eu.pedida && Date.now() - eu.pedidaEm > 1000 && !naVista(eu.pedida)) eu.pedida = null;   // saiu da tela por outro caminho
+    eu.pintar();
   }, { passive: true });
-  vis.rolagem = rolagem;
+  for (const tipo of ["wheel", "touchmove"]) rolagem.addEventListener(tipo, soltarPedida, { passive: true });
+  rolagem.addEventListener("keydown", (ev) => { if (ev.key === " ") soltarPedida(); });
+  rolagem.addEventListener("pointerdown", (ev) => {
+    if (ev.target === rolagem) soltarPedida();   // a barra de rolagem
+    recolherLateral();   // na tela estreita ela cobre as páginas
+  });
+  eu.rolagem = rolagem;
+  eu.visualizador = el("div", { class: "visualizador" + (prefs.lateral ? "" : " sem-lateral") }, barra, aviso, eu.lugares.protecao, eu.lugares.giro,
+    eu.lugares.procura, eu.lugares.copia,
+    el("div", { class: "visualizador-corpo" }, lateral, rolagem), el("div", { class: "sr-only" }, indicador),
+    botao("Sair da leitura", { icone: "fechar", classe: "secundario sair-leitura", titulo: "Sair da leitura (Esc)", onclick: () => sairDaLeitura() }));
 
-  conteudo.replaceChildren(el("div", { class: "visualizador" }, barra, aviso, el("div", { class: "visualizador-corpo" }, lateral, rolagem), el("div", { class: "sr-only" }, indicador)));
+  montarLinhas();
+  conteudo.replaceChildren(eu.visualizador);
+  ajustarTamanhos();
+  if (typeof ResizeObserver === "function") {   // a janela, o painel ou a gaveta mudaram: o ajuste acompanha
+    let quadro = 0;
+    eu.observador = new ResizeObserver(() => { cancelAnimationFrame(quadro);
+      quadro = requestAnimationFrame(() => { if (vis === eu && rolagem.isConnected && prefs.modo !== "livre") manterLugar(ajustarTamanhos); }); });
+    eu.observador.observe(rolagem);
+  }
   desenharLateral(lateral, a, versao, info);
   app.desenharSobreposicoes();
+  desenharFaixaGiro();
+  if (eu.procura) { eu.lugares.procura.append(eu.procura.no); desenharProcura(); }
+  if (eu.copia) ligarCopia();
   if (anterior) rolagem.scrollTop = anterior;
   if (paginaPendente) { const n = paginaPendente; paginaPendente = null; rolarPara(n, "instant"); }
+  eu.pintar();
+  const protecao = await protecaoDe(versao);
+  if (vis !== eu || !protecao) return;
+  eu.protecao = protecao;
+  const faixa = faixaProtecao(a, versao, protecao);
+  if (faixa) eu.lugares.protecao.append(faixa);
 };
+
+function itensDoMenu(recolhidos) {
+  const fora = recolhidos.filter((x) => x.b.offsetParent === null).map((x) => x.item);
+  return [...fora, fora.length ? "-" : null,
+    { rotulo: prefs.dupla ? "Uma página por vez" : "Duas páginas lado a lado", icone: prefs.dupla ? "pagina-unica" : "livreto", acao: () => mudarColunas({ dupla: !prefs.dupla }) },
+    prefs.dupla ? { rotulo: prefs.capa ? "Juntar a primeira página à segunda" : "Deixar a primeira página sozinha", icone: "pagina-unica",
+      acao: () => mudarColunas({ capa: !prefs.capa }) } : null,
+    { rotulo: lateralAberta() ? "Esconder a navegação lateral" : "Mostrar a navegação lateral", icone: "lista", acao: alternarLateral },
+    { rotulo: "Modo leitura", icone: "livro", acao: entrarNaLeitura },
+    "-", { rotulo: "Atalhos do teclado", icone: "teclado", acao: mostrarAtalhos }];
+}
+
+// ---- tamanho das páginas
+const giroDaVista = () => (vis ? vis.giro : 0);
+const medidas = (caixa) => [Number(caixa.dataset.largura), Number(caixa.dataset.altura)];
+
+function areaLivre() {
+  const r = vis.rolagem, e = typeof getComputedStyle === "function" ? getComputedStyle(r) : null;
+  const dentro = (total, a, b) => (total || 0) - (e ? parseFloat(e[a]) + parseFloat(e[b]) : 40);
+  // sem medida (fora da tela), uma largura comum; na altura, desconta o número embaixo da página
+  return { largura: r.clientWidth ? Math.max(80, dentro(r.clientWidth, "paddingLeft", "paddingRight")) : 760,
+    altura: r.clientHeight ? Math.max(80, dentro(r.clientHeight, "paddingTop", "paddingBottom") - 24) : 900 };
+}
+
+const vistaAtual = () => ({ modo: prefs.modo, zoom: prefs.zoom, giro: vis.giro, colunas: prefs.dupla ? 2 : 1 });
+const zoomDaPagina = (n) => paginaNaTela(medidas(vis.caixas.get(n)), vistaAtual(), areaLivre()).zoom;
+
+function medirPagina(n, area) {
+  const caixa = vis.caixas.get(n), folha = caixa.parentElement, deitada = vis.giro % 180;
+  const t = paginaNaTela(medidas(caixa), vistaAtual(), area);
+  folha.className = "folha-vista" + (vis.giro ? ` vista-${vis.giro}` : "");
+  folha.style.width = `${deitada ? t.altura : t.largura}px`; folha.style.height = `${deitada ? t.largura : t.altura}px`;
+  caixa.style.width = `${t.largura}px`; caixa.style.height = `${t.altura}px`;
+  if (vis.copia) vis.copia.medir(n);
+  melhorarImagem(caixa, vis.versao.id, n, t.largura);
+}
+
+function ajustarTamanhos() {
+  const area = areaLivre();
+  for (const n of vis.caixas.keys()) medirPagina(n, area);
+}
+
+/** Muda o tamanho ou a disposição das páginas sem tirar do lugar o ponto que a pessoa está vendo. */
+function manterLugar(mudar) {
+  const r = vis.rolagem, n = paginaAtual(), folha = vis.caixas.get(n).parentElement;
+  const alto = () => folha.getBoundingClientRect(), tela = r.getBoundingClientRect();
+  const antes = alto();
+  const fx = antes.width ? (tela.left + r.clientWidth / 2 - antes.left) / antes.width : 0.5, fy = antes.height ? (tela.top - antes.top) / antes.height : 0;
+  mudar();
+  const depois = alto();
+  // acima da página há só um vão, que não cresce com o zoom
+  r.scrollTop += depois.top - tela.top + (fy > 0 ? fy * depois.height : fy * (antes.height || 0));
+  r.scrollLeft += depois.left - tela.left + fx * depois.width - r.clientWidth / 2;
+  vis.rolagemTopo = r.scrollTop;
+  vis.pintar();
+}
+
+function mudarZoom(modo, zoom) {
+  if (!vis || !vis.rolagem) return;
+  prefs.modo = modo;
+  if (zoom) prefs.zoom = limitarZoom(zoom);
+  guardarPreferencias();
+  manterLugar(ajustarTamanhos);
+}
+const passarZoom = (sentido) => mudarZoom("livre", degrauDoZoom(zoomDaPagina(paginaAtual()), sentido));
+
+function montarLinhas() {
+  vis.linhas = linhasDePaginas(vis.info.paginas, prefs);
+  vis.rolagem.replaceChildren(...vis.linhas.map((ns) => el("div", { class: "linha-paginas" }, ns.map((n) => vis.caixas.get(n).parentElement.linha))));
+}
+
+function mudarColunas(novo) {
+  Object.assign(prefs, novo);
+  guardarPreferencias();
+  const n = paginaAtual();
+  montarLinhas(); ajustarTamanhos();
+  rolarPara(n, "instant");
+  vis.pintar();
+}
+
+function girar(graus) {
+  if (!vis || !vis.rolagem || vis.marcando) return;
+  vis.giro = graus ? (vis.giro + graus) % 360 : 0;
+  const n = paginaAtual();
+  ajustarTamanhos();
+  rolarPara(n, "instant");
+  desenharFaixaGiro(); vis.pintar();
+}
+
+function desenharFaixaGiro() {
+  vis.lugares.giro.replaceChildren(...(vis.giro ? [el("div", { class: "faixa-vista", role: "status" }, icone("girar", 16),
+    el("span", { class: "faixa-texto", texto: "A vista está girada só na tela. O arquivo não muda. Para girar de verdade, use “Páginas”." }),
+    botao("Voltar ao normal", { classe: "secundario pequeno", onclick: () => girar(0) }),
+    botao("Abrir Páginas", { classe: "fantasma pequeno", onclick: () => { sairDaLeitura(); estado.vista = "paginas"; app.desenharBarra($("#barra-bancada"));
+      app.desenharVista($("#conteudo")); } }))] : []));
+}
+
+// ---- navegação lateral e leitura
+const estreita = () => !!window.matchMedia && window.matchMedia("(max-width: 960px)").matches;
+const lateralAberta = () => (estreita() ? vis.visualizador.className.includes("com-lateral") : prefs.lateral);
+
+/** Na tela estreita a navegação abre por cima das páginas e não fica guardada. */
+function alternarLateral() {
+  const abrir = !lateralAberta();
+  if (!estreita()) { prefs.lateral = abrir; guardarPreferencias(); }
+  vis.visualizador.className = "visualizador" + (abrir ? estreita() ? " com-lateral" : "" : " sem-lateral");
+}
+function recolherLateral() { if (vis && vis.visualizador && estreita() && lateralAberta()) alternarLateral(); }
+
+const lendo = () => { const m = $("#app"); return !!m && m.dataset.leitura === "1"; };
+function entrarNaLeitura() {
+  if (vis.marcando) { avisar("Feche a ferramenta de marcação para usar o modo leitura.", "info"); return; }
+  if (estado.gaveta) app.fecharDetalhes();
+  $("#app").dataset.leitura = "1";
+  vis.rolagem.focus();
+}
+function sairDaLeitura() {
+  if (!lendo()) return false;
+  delete $("#app").dataset.leitura;
+  if (vis && vis.rolagem) vis.rolagem.focus();
+  return true;
+}
+
+// ---- procurar
+function abrirProcura(a) {
+  const eu = vis;
+  if (!eu.procura) {
+    eu.procura = criarProcura({ versaoId: eu.versao.id, paginaAtual, aoMarcar: () => { if (vis && vis.procura) desenharProcura(); }, aoIr: irParaOcorrencia,
+      acoes: acoesDaProcura(a, eu.versao),
+      ocr: ferramentaPara(a, eu.versao, "ocr"), aoFechar: () => { if (!vis || !vis.procura) return; vis.procura.no.remove(); vis.procura = null;
+        if (vis.rolagem) vis.rolagem.focus(); } });
+    eu.lugares.procura.append(eu.procura.no);
+  }
+  eu.procura.focar();
+}
+
+function desenharProcura() {
+  const { ocorrencias, atual } = vis.procura;
+  if (vis.marcadas !== ocorrencias || vis.quantas !== ocorrencias.length) {
+    for (const x of vis.marcasProcura || []) for (const m of x) m.remove();
+    vis.marcasProcura = ocorrencias.map((o) => {
+      const caixa = vis.caixas.get(o.pagina);
+      return caixa ? o.retangulos.map((r) => { const m = el("div", { class: "marca-procura" }); posicionarAchado(caixa, r, m);
+        caixa.querySelector(".camada").append(m); return m; }) : [];
+    });
+    vis.marcadas = ocorrencias; vis.quantas = ocorrencias.length; vis.atualMarcada = -1;
+  }
+  for (const [i, classe] of [[vis.atualMarcada, "marca-procura"], [atual, "marca-procura atual"]]) for (const m of vis.marcasProcura[i] || []) m.className = classe;
+  vis.atualMarcada = atual;
+}
+
+/** Só rola se a ocorrência estiver fora da vista. Sem o lugar dela, vai à página. */
+function irParaOcorrencia(o) {
+  const m = (vis.marcasProcura[vis.procura.atual] || [])[0];
+  if (!m) { rolarPara(o.pagina); return; }
+  pedir(o.pagina);
+  const r = vis.rolagem, a = m.getBoundingClientRect(), t = r.getBoundingClientRect(), baixo = t.top + r.clientHeight, direita = t.left + r.clientWidth;
+  const top = a.top < t.top + 8 || a.bottom > baixo - 8 ? a.top - t.top - r.clientHeight / 3 : 0;
+  const left = a.left < t.left + 8 || a.right > direita - 8 ? a.left - t.left - r.clientWidth / 3 : 0;
+  if (top || left) r.scrollBy({ top, left, behavior: reduzido() || Math.abs(top) > 3 * r.clientHeight ? "instant" : "smooth" });
+}
+
+// ---- selecionar o texto
+/** As páginas que aparecem na tela, a partir da atual. */
+function paginasNaVista() {
+  if (!vis || !vis.rolagem) return [];
+  const i = Math.max(0, vis.linhas.findIndex((ns) => ns.includes(paginaAtual()))), visivel = (ns) => ns && ns.some(naVista);
+  let de = i, ate = i;
+  while (visivel(vis.linhas[de - 1])) de--;
+  while (visivel(vis.linhas[ate + 1])) ate++;
+  return vis.linhas.slice(de, ate + 1).flat().filter(naVista);
+}
+
+function alternarCopia(a) {
+  const eu = vis;
+  if (eu.marcando && !NA_SELECAO.has(estado.ferramenta)) return;
+  if (eu.copia) { fecharCopia(); return; }
+  if (eu.protecao && !eu.protecao.copiar) {
+    avisar("Quem protegeu este PDF bloqueou a cópia do texto. Se você tem a senha de permissões, retire a proteção na ferramenta “Remover senha”.", "erro");
+    return;
+  }
+  if (!eu.info.tamanhos) { avisar("Não foi possível saber o tamanho das páginas deste PDF, e sem ele não dá para selecionar o texto.", "erro"); return; }
+  eu.copia = criarSelecao({ versaoId: eu.versao.id, pagina: paginaAtual, naVista: paginasNaVista, giro: giroDaVista, aoSair: fecharCopia,
+    ocr: ferramentaPara(a, eu.versao, "ocr"), acoes: acoesDoTrecho(a, eu.versao) });
+  ligarCopia();
+  if (!estreita()) eu.rolagem.focus({ preventScroll: true });   // Ctrl+A e Ctrl+C já valem
+}
+function ligarCopia() {
+  vis.lugares.copia.append(vis.copia.no);
+  vis.rolagem.classList.add("selecionavel");
+  vis.copia.ligar(vis.caixas, vis.rolagem);
+  if (vis.avisar && vis.marcando) vis.avisar();
+  vis.pintar();
+}
+function fecharCopia() {
+  if (!vis || !vis.copia) return;
+  vis.copia.encerrar(); vis.copia.no.remove(); vis.copia = null;
+  vis.rolagem.classList.remove("selecionavel");
+  if (vis.marcando) vis.avisar();
+  vis.pintar(); vis.rolagem.focus();
+}
+
+// ---- teclado
+const ATALHOS = [["Ctrl+F", "Procurar no texto"], ["Enter e Shift+Enter", "Próxima ocorrência e a anterior, no campo da procura"],
+  ["Ctrl e +, Ctrl e -", "Aumentar e diminuir o zoom"],
+  ["Ctrl+0", "Tamanho do papel (100%)"], ["Home e End", "Primeira e última página"], ["PageUp e PageDown", "Uma tela para cima ou para baixo"],
+  ["Setas para cima e para baixo", "Rolar um pouco"], ["Setas para os lados", "Página anterior e próxima, ou rolar para os lados com zoom grande"],
+    ["Ctrl+P", "Imprimir o arquivo"],
+  ["Ctrl+A e Ctrl+C", "A página inteira e copiar, com “Selecionar texto” ligado"], ["Esc", "Fechar a procura, a seleção de texto ou o modo leitura"], ["?", "Esta lista"]];
+function mostrarAtalhos() {
+  dialogo("Atalhos do teclado", (corpo) => corpo.append(el("dl", { class: "lista-atalhos" },
+    ATALHOS.map(([t, d]) => el("div", {}, el("dt", {}, el("kbd", { texto: t })), el("dd", { texto: d })))),
+    el("p", { class: "ajuda", texto: "No Mac, use Cmd no lugar de Ctrl." })));
+}
+
+const CAMPO = "input, textarea, select, [contenteditable]";
+/** O que a tecla faz no visualizador, ou null se ela é de outro. Um campo de texto, uma caixa ou um menu aberto ficam com as teclas deles. */
+export function acaoDaTecla(ev) {
+  if (!vis || !vis.rolagem || app.paginaVisualizada(vis.doc) == null || document.querySelector("dialog[open], .menu-suspenso")) return null;
+  const alvo = ev.target && ev.target.closest ? ev.target : null, r = vis.rolagem;
+  const noCampo = !!(alvo && alvo.closest(CAMPO)), naFaixa = !!(alvo && alvo.closest(".faixa-procura")), a = app.arquivo(vis.doc);
+  if (ev.key === "Escape") {
+    if (ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || (app.desenhoAberto && app.desenhoAberto()) || (noCampo && !alvo.closest(".visualizador"))) return null;
+    return naFaixa || (vis.procura && !vis.copia) ? () => vis.procura.fechar() : vis.copia ? fecharCopia : lendo() ? sairDaLeitura
+      : estreita() && lateralAberta() ? recolherLateral : null;
+  }
+  if (ev.altKey) return null;
+  if (ev.ctrlKey || ev.metaKey) {
+    const tecla = ev.key.toLowerCase();
+    if (tecla === "p" && !ev.shiftKey && a) return () => imprimirPdf(vis.versao.id, a.nome);
+    if (noCampo && !naFaixa) return null;
+    if (tecla === "a" && !ev.shiftKey && !noCampo && vis.copia) return () => vis.copia.selecionarPagina(paginaAtual());
+    if (tecla === "f" && !ev.shiftKey) return () => abrirProcura(a);
+    if (tecla === "+" || tecla === "=") return () => passarZoom(1);
+    if (tecla === "-" || tecla === "_") return () => passarZoom(-1);
+    return tecla === "0" ? () => mudarZoom("livre", 1) : null;
+  }
+  if (noCampo) return null;
+  if (ev.key === "?") return mostrarAtalhos;
+  if (ev.shiftKey || !(alvo === null || alvo === document.body || alvo.id === "principal" || alvo.closest(".visualizador")) || (alvo && alvo.closest(".visualizador-lateral"))) return null;
+  const rolar = (top, left = 0) => () => { soltarPedida(); r.scrollBy({ top, left, behavior: "instant" }); }, sobra = r.scrollWidth > r.clientWidth + 1;
+  switch (ev.key) {
+    case "Home": return () => rolarPara(1);
+    case "End": return () => rolarPara(vis.info.paginas);
+    case "PageUp": return rolar(-r.clientHeight * 0.9);
+    case "PageDown": return rolar(r.clientHeight * 0.9);
+    case "ArrowUp": return rolar(-60);
+    case "ArrowDown": return rolar(60);
+    case "ArrowLeft": return sobra ? rolar(0, -60) : () => passarPagina(-1);
+    case "ArrowRight": return sobra ? rolar(0, 60) : () => passarPagina(1);
+    default: return null;
+  }
+}
+
+// Ctrl+P com o arquivo aberto imprime o arquivo; a página da plataforma, com as miniaturas, não serve para nada no papel.
+document.addEventListener("keydown", (ev) => {
+  if (ev.defaultPrevented || ev.isComposing) return;
+  const acao = acaoDaTecla(ev);
+  if (!acao) return;
+  ev.preventDefault();
+  ev.stopImmediatePropagation();   // o Esc que fecha a procura não fecha também a gaveta
+  acao();
+});
 
 /** Página e zoom do visualizador aberto; com `nova`, é onde ele vai abrir (depois de recarregar a página). */
 app.leitura = (nova) => {
-  if (nova) { paginaPendente = Number(nova.pagina) || null; zoom = Math.max(0.5, Math.min(2, Number(nova.zoom) || 1)); }
-  return estado.vista === "visualizador" && vis ? { pagina: paginaAtual(), zoom } : null;
+  if (nova) paginaPendente = Number(nova.pagina) || null;   // o zoom é uma preferência, guardada à parte
+  return estado.vista === "visualizador" && vis ? { pagina: paginaAtual(), zoom: prefs.zoom } : null;
 };
 
 /** Página em exibição se `docId` estiver aberto no visualizador; senão, null. */
@@ -247,33 +754,48 @@ app.irParaPagina = (d, versao, n) => {
   app.desenharVista($("#conteudo"));
 };
 
+/** A página pedida pela pessoa, até ela rolar: com várias na tela, ou no fim do documento, a posição sozinha diria outra. */
+function pedir(n) { vis.pedida = n; vis.pedidaEm = Date.now(); vis.pintar(); }
+function soltarPedida() { if (vis && vis.pedida) { vis.pedida = null; vis.pintar(); } }
+function naVista(n) {
+  const p = vis.caixas.get(n).getBoundingClientRect(), t = vis.rolagem.getBoundingClientRect();
+  return p.bottom > t.top && p.top < t.top + vis.rolagem.clientHeight;
+}
+
+/** A página pedida ou, depois de rolar, a primeira da linha que está no terço de cima da tela; no fim do documento, a última linha. */
 function paginaAtual() {
-  if (!vis || !vis.rolagem) return 1;
-  const topo = vis.rolagem.getBoundingClientRect().top + vis.rolagem.clientHeight / 3;
-  let atual = 1;
-  for (const [n, c] of vis.caixas) { if (c.getBoundingClientRect().top <= topo) atual = n; else break; }
-  return atual;
+  if (!vis || !vis.rolagem || !vis.linhas.length) return 1;
+  if (vis.pedida) return vis.pedida;
+  const r = vis.rolagem, topo = r.getBoundingClientRect().top + r.clientHeight / 3;
+  if (r.scrollTop > 0 && r.scrollTop + r.clientHeight >= r.scrollHeight - 2) return vis.linhas.at(-1)[0];
+  let de = 0, ate = vis.linhas.length - 1;
+  while (de < ate) {
+    const meio = Math.ceil((de + ate) / 2);
+    if (vis.caixas.get(vis.linhas[meio][0]).getBoundingClientRect().top <= topo) de = meio; else ate = meio - 1;
+  }
+  return vis.linhas[de][0];
+}
+
+function passarPagina(d) {
+  const i = vis.linhas.findIndex((ns) => ns.includes(paginaAtual()));
+  rolarPara((vis.linhas[i + d] || vis.linhas[i])[0]);
 }
 
 /** Perto, a rolagem mostra o caminho; longe, passar por centenas de páginas só atrasaria a que foi pedida. */
 function rolarPara(n, behavior) {
-  if (!vis) return;
+  if (!vis || !vis.rolagem) return;
   n = Math.max(1, Math.min(vis.info.paginas, n || 1));
-  behavior ||= Math.abs(n - paginaAtual()) > 3 ? "instant" : "smooth";
-  const c = vis.caixas.get(n);
-  if (c) c.parentElement.scrollIntoView({ block: "start", behavior });
-}
-
-function mudarZoom(d) {
-  zoom = Math.max(0.5, Math.min(2, Math.round((zoom + d) * 100) / 100));
-  app.vistaVisualizador($("#conteudo"));
+  behavior ||= reduzido() || Math.abs(n - paginaAtual()) > 3 ? "instant" : "smooth";
+  pedir(n);
+  vis.caixas.get(n).parentElement.scrollIntoView({ block: "start", behavior });
 }
 
 async function desenharLateral(lateral, a, versao, info) {
   const abas = el("div", { class: "abas-laterais", role: "tablist", "aria-label": "Navegação" });
   const corpo = el("div", { class: "lateral-corpo" });
   lateral.append(abas, corpo);
-  let marcadores = null;
+  let marcadores = null, anexos = null;
+  const lerAnexos = api("GET", `/api/v1/versoes/${versao.id}/anexos`).catch(() => null);
   try {
     const r = await api("GET", `/api/v1/versoes/${versao.id}/marcadores`);
     estado.recursos.marcadores = true;
@@ -282,13 +804,15 @@ async function desenharLateral(lateral, a, versao, info) {
   const mostrar = (qual) => {
     for (const b of abas.children) { const on = b.dataset.aba === qual; b.classList.toggle("ativo", on); b.setAttribute("aria-selected", on ? "true" : "false"); }
     corpo.replaceChildren();
-    if (qual === "marcadores") {
+    if (qual === "anexos") corpo.append(...app.listaDeAnexos(versao.id, anexos));
+    else if (qual === "marcadores") {
       if (!marcadores.length) corpo.append(el("p", { class: "ajuda", texto: "Este arquivo não tem marcadores." }));
       else corpo.append(arvoreMarcadores(marcadores));
     } else {
       const lista = el("div", { class: "lista-miniaturas" });
       for (let n = 1; n <= info.paginas; n++) {
-        const b = el("button", { type: "button", class: "miniatura-nav" + (n === paginaAtual() ? " ativo" : ""), dados: { pagina: String(n) }, "aria-label": `Ir para a página ${n}`, onclick: () => rolarPara(n) });
+        const b = el("button", { type: "button", class: "miniatura-nav" + (n === paginaAtual() ? " ativo" : ""), dados: { pagina: String(n) },
+          "aria-label": `Ir para a página ${n}`, onclick: () => { recolherLateral(); rolarPara(n); } });
         const caminho = caminhoPagina(versao.id, n, 110);
         if (caminho) b.append(imagemPreguicosa(caminho, "", "miniatura-nav-img"));
         else b.append(el("span", { class: "miniatura-nav-vazia" }, icone("pdf", 18)));
@@ -302,12 +826,15 @@ async function desenharLateral(lateral, a, versao, info) {
   abas.append(aba("paginas", "Páginas"));
   if (marcadores && marcadores.length) abas.append(aba("marcadores", "Marcadores"));
   mostrar(marcadores && marcadores.length ? "marcadores" : "paginas");
+  anexos = await lerAnexos;
+  if (anexos && anexos.anexos.length) abas.append(aba("anexos", `Anexos (${anexos.anexos.length})`));
 }
 
 function arvoreMarcadores(itens) {
   const ul = el("ul", { class: "arvore-nav" });
   for (const m of itens) {
-    const li = el("li", {}, el("button", { type: "button", class: "marcador-nav", title: `${m.titulo} — página ${m.pagina}`, onclick: () => rolarPara(Number(m.pagina)) },
+    const li = el("li", {}, el("button", { type: "button", class: "marcador-nav", title: `${m.titulo} — página ${m.pagina}`,
+      onclick: () => { recolherLateral(); rolarPara(Number(m.pagina)); } },
       el("span", { class: "marcador-titulo", texto: m.titulo || "(sem título)" }), el("span", { class: "sutil", texto: String(m.pagina ?? "") })));
     if (m.filhos && m.filhos.length) li.append(arvoreMarcadores(m.filhos));
     ul.append(li);
@@ -330,7 +857,7 @@ app.desenharSobreposicoes = () => {
     if (desta.length && !caixa.dataset.achados) { caixa.dataset.achados = "1"; desenharAchados(caixa, desta); }
     for (const x of camada.querySelectorAll(".area-assinatura")) x.remove();
     const pos = app.posicaoAssinatura && app.posicaoAssinatura();
-    if (pos && pos.x != null && pos.y != null && (pos.pagina || vis.info.paginas) === n) camada.append(caixaAssinatura(caixa, pos));
+    if (pos && pos.x != null && pos.y != null && (pos.paginas ? paginaPedida(pos.paginas, n) : (pos.pagina || vis.info.paginas) === n)) camada.append(caixaAssinatura(caixa, pos));
     if (modo && estado.regioesDoc === vis.doc && estado.regioesVersao === vis.versao.id) {
       estado.regioes.forEach((r, i) => {
         if (r.pagina !== n) return;
@@ -350,7 +877,7 @@ function caixaAssinatura(caixa, pos) {
   const L = Number(caixa.dataset.largura), A = Number(caixa.dataset.altura);
   const altura = Math.min(pos.altura || 50, A);
   const largura = Math.min(altura * ((pos.previa && pos.previa.proporcao) || 3), L);
-  const d = el("div", { class: "area-assinatura", title: `Assinatura: x ${Math.round(pos.x)} pt, y ${Math.round(pos.y)} pt` });
+  const d = el("div", { class: "area-assinatura", title: `${pos.carimbo ? "Carimbo" : "Assinatura"}: x ${Math.round(pos.x)} pt, y ${Math.round(pos.y)} pt` });
   if (pos.previa && pos.previa.url) d.append(el("img", { src: pos.previa.url, alt: "" }));
   d.style.left = `${(pos.x / L) * 100}%`;
   d.style.top = `${((A - pos.y - altura) / A) * 100}%`;
@@ -383,46 +910,19 @@ function habilitarPosicao(caixa, n, docId) {
 }
 
 function habilitarDesenho(caixa, n, docId, versaoId) {
-  const camada = caixa.querySelector(".camada");
-  let inicio = null, rascunho = null;
-  const ponto = (ev) => {
-    const r = camada.getBoundingClientRect();
-    return { x: Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height)) };
-  };
-  camada.addEventListener("pointerdown", (ev) => {
-    if (ev.button !== 0 || ev.target.closest(".remover-area")) return;
-    ev.preventDefault();
-    camada.setPointerCapture(ev.pointerId);
-    inicio = ponto(ev);
-    rascunho = el("div", { class: "area-desenhada rascunho" });
-    camada.append(rascunho);
-  });
-  camada.addEventListener("pointermove", (ev) => {
-    if (!inicio) return;
-    const p = ponto(ev);
-    rascunho.style.left = `${Math.min(inicio.x, p.x) * 100}%`; rascunho.style.top = `${Math.min(inicio.y, p.y) * 100}%`;
-    rascunho.style.width = `${Math.abs(p.x - inicio.x) * 100}%`; rascunho.style.height = `${Math.abs(p.y - inicio.y) * 100}%`;
-  });
-  const terminar = (ev) => {
-    if (!inicio) return;
-    const p = ponto(ev);
-    const r = { pagina: n, x: Math.min(inicio.x, p.x), y: Math.min(inicio.y, p.y), largura: Math.abs(p.x - inicio.x), altura: Math.abs(p.y - inicio.y) };
-    inicio = null; rascunho.remove(); rascunho = null;
-    if (r.largura < 0.005 || r.altura < 0.003) return;
+  arrastarRetangulo(caixa.querySelector(".camada"), { aceita: (ev) => !(vis && vis.copia) && !ev.target.closest(".remover-area"), aoMarcar: (area) => {
     const outras = estado.regioesDoc !== docId || estado.regioesVersao !== versaoId; // a posição só vale na versão em que foi marcada
     if (outras && estado.regioes.length) avisar("As áreas marcadas em outro arquivo ou em outra versão foram descartadas.", "info");
     if (outras || (app.modoDesenho() || {}).unica) estado.regioes = [];
     estado.regioesDoc = docId; estado.regioesVersao = versaoId;
-    estado.regioes.push(r);
+    estado.regioes.push({ pagina: n, ...area });
     const sel = estado.selecao;
     if (!(sel.length === 1 && sel[0].documento_id === docId)) {
       const a = app.arquivo(docId);
       if (a) { estado.selecao = []; app.alternarSelecao(a); }
     }
     app.aoMudarRegioes();
-  };
-  camada.addEventListener("pointerup", terminar);
-  camada.addEventListener("pointercancel", () => { inicio = null; if (rascunho) rascunho.remove(); rascunho = null; });
+  } });
 }
 
 app.aoMudarFerramenta = () => { if (estado.vista === "visualizador") app.vistaVisualizador($("#conteudo")); };

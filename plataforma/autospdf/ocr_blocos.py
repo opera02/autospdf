@@ -18,6 +18,7 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NullObject, NumberObject, PdfObject
 
 from . import ferramentas_pdf, pdf_util
+from .campos import Formulario
 
 PAGINAS_POR_BLOCO = 20
 PRAZO_SEM_TEXTO_S = 20   # por bloco; medido: menos de 1 s em 20 páginas cheias
@@ -28,6 +29,11 @@ _CAIXAS = ("/MediaBox", "/CropBox", "/BleedBox", "/TrimBox", "/ArtBox")
 _DA_PAGINA = (*_CAIXAS, "/Rotate", "/UserUnit", "/Group", "/Resources", "/Contents")
 _DA_ANOTACAO = ("/Rect", "/F", "/AP", "/AS", "/Border", "/BS", "/C", "/CA", "/QuadPoints", "/OC")
 _OCULTA = 2 | 32   # Hidden, NoView
+# O núcleo desenha sozinho estes comentários quando o arquivo não traz o desenho deles, e precisa destas chaves.
+_DESENHA_O_NUCLEO = {"/Caret", "/Circle", "/FileAttachment", "/FreeText", "/Highlight", "/Ink", "/Line", "/PolyLine", "/Polygon", "/Square", "/Squiggly",
+                     "/StrikeOut", "/Text", "/Underline"}
+_DO_COMENTARIO = (*_DA_ANOTACAO, "/Contents", "/DA", "/DS", "/Q", "/RD", "/IC", "/BE", "/InkList", "/L", "/LE", "/LL", "/LLE", "/LLO", "/Cap", "/CP", "/CO",
+                  "/Vertices", "/CL", "/IT", "/Name", "/Sy")
 
 
 class NaoSepara(Exception):
@@ -70,9 +76,9 @@ class Blocos:
 
     @_so_nao_separa
     def bloco(self, inicio: int, quantas: int = PAGINAS_POR_BLOCO) -> bytes:
-        w = _caderno(self._leitor)
+        w, formulario = _caderno(self._leitor), Formulario(self._leitor)
         for n in range(inicio, min(inicio + quantas, self.total)):
-            nova = _folha(w, self._leitor.pages[n])
+            nova = _folha(w, self._leitor.pages[n], formulario)
             nova[NameObject(_MARCA)] = NumberObject(n + 1)
             nova["/Annots"].append(w._add_object(_sonda(self._leitor.pages[n])))
         return _gravar(w)
@@ -170,26 +176,26 @@ class Blocos:
             pagina[NameObject("/Annots")] = restantes
 
 
-def recortar_paginas(pdf, paginas, onde: list[list[int]] | None = None) -> bytes:
+def recortar_paginas(pdf, paginas, onde: list[list[int]] | None = None, comentarios: bool = False) -> bytes:
     """Um PDF só com essas páginas, para desenhar ou ler: mandar um arquivo de centenas de MB ao núcleo a cada tela
     não é viável (ADR 79). `pdf`: bytes ou arquivo de acesso direto. Com `onde` (ferramentas_pdf.info_paginas), só se lê o que
-    estas páginas usam; sem ele, a busca de uma página passa por todas as outras."""
+    estas páginas usam; sem ele, a busca de uma página passa por todas as outras. `comentarios`: ver _folha."""
     if onde is not None:
         try:
             leitor = ferramentas_pdf.abrir_sem_conferir(pdf)
             if not leitor.is_encrypted:
-                w = _caderno(leitor)
+                w, formulario = _caderno(leitor), Formulario(leitor)
                 for n in paginas:
-                    _folha(w, ferramentas_pdf.pagina_em(leitor, onde[n - 1]))
+                    _folha(w, ferramentas_pdf.pagina_em(leitor, onde[n - 1]), formulario, comentarios)
                 return _gravar(w)
         except Exception:   # defeito que só a leitura tolerante contorna
             pass
     leitor = PdfReader(pdf_util.como_arquivo(pdf), strict=False)
     if leitor.is_encrypted:
         raise ValueError("PDF protegido")
-    w = _caderno(leitor)
+    w, formulario = _caderno(leitor), Formulario(leitor)
     for n in paginas:
-        _folha(w, leitor.pages[n - 1])
+        _folha(w, leitor.pages[n - 1], formulario, comentarios)
     return _gravar(w)
 
 
@@ -201,15 +207,19 @@ def _caderno(leitor: PdfReader) -> PdfWriter:
     return w
 
 
-def _folha(w: PdfWriter, origem):
-    """Só o que é da página, sem o que levaria ao resto do documento."""
+def _folha(w: PdfWriter, origem, formulario: Formulario | None = None, comentarios: bool = False):
+    """Só o que é da página, sem o que levaria ao resto do documento. `formulario`, o do documento de `origem`: desenha o campo que veio sem desenho.
+    `comentarios`: vão também os que não trazem o próprio desenho, para o núcleo desenhar. Quem tarja ou lê o texto não pede: a tarja não os
+    alcança, e quem procura no texto não os vê."""
     nova = w.add_blank_page(1, 1)
     for chave in _DA_PAGINA:
         valor = _cru(origem, chave)
         if valor is not None:
             nova[NameObject(chave)] = valor.clone(w)
-    nova[NameObject("/Annots")] = ArrayObject(
-        [w._add_object(_so_aparencia(a, w)) for _, a in _anotacoes(origem) if _desenhada(a) or a.get("/Subtype") == "/Link"])
+    anotacoes = [a if formulario is None else formulario.pronta(w, a) for _, a in _anotacoes(origem)]
+    nova[NameObject("/Annots")] = ArrayObject([
+        w._add_object(_so_aparencia(a, w, not _desenhada(a))) for a in anotacoes if _desenhada(a) or a.get("/Subtype") == "/Link"
+        or comentarios and a.get("/Subtype") in _DESENHA_O_NUCLEO and not oculta(a)])
     return nova
 
 
@@ -258,18 +268,21 @@ def _anotacoes(pagina) -> list[tuple[PdfObject, DictionaryObject]]:
 
 def _desenhada(a: DictionaryObject) -> bool:
     """Tem aparência própria e aparece na página: quem transforma a página em imagem a desenha."""
+    return "/N" in _dic(a.get("/AP")) and not oculta(a) and a.get("/Subtype") != "/Popup"
+
+
+def oculta(a: DictionaryObject) -> bool:
     try:
-        bandeiras = int(a.get("/F", 0))
+        return bool(int(a.get("/F", 0)) & _OCULTA)
     except (TypeError, ValueError):
-        bandeiras = 0
-    return "/N" in _dic(a.get("/AP")) and not bandeiras & _OCULTA and a.get("/Subtype") != "/Popup"
+        return False
 
 
-def _so_aparencia(a: DictionaryObject, w: PdfWriter) -> DictionaryObject:
+def _so_aparencia(a: DictionaryObject, w: PdfWriter, sem_desenho: bool = False) -> DictionaryObject:
     """Sem destino, ação, campo nem página: qualquer um deles traria o documento inteiro para dentro do bloco."""
-    tipo = "/Link" if a.get("/Subtype") == "/Link" else "/Stamp"
+    tipo = str(a["/Subtype"]) if sem_desenho or a.get("/Subtype") == "/Link" else "/Stamp"
     nova = DictionaryObject({NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject(tipo)})
-    for chave in _DA_ANOTACAO:
+    for chave in _DO_COMENTARIO if sem_desenho and tipo != "/Link" else _DA_ANOTACAO:
         valor = _cru(a, chave)
         if valor is not None:
             nova[NameObject(chave)] = valor.clone(w)

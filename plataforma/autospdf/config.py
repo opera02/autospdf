@@ -127,6 +127,8 @@ class Config:
     url_coletor: str = ""
     # Conferência ICP-Brasil (SIG-07, ADR 84): o serviço que busca LCRs e raízes na internet; vazio = só com o que está guardado.
     url_icp: str = ""
+    # Conferência de jurisprudência e leis (VER-01, ADR 92): o serviço que consulta as fontes oficiais; vazio = só com as tabelas do pacote.
+    url_consultas: str = ""
     # Token A3 ligado ao servidor (SIG-06, ADR 65): o serviço assinador, numa rede interna; vazio = função desligada.
     url_assinador: str = ""
     timeout_assinador_s: int = 90      # inclui a espera na fila do token (uma assinatura de cada vez)
@@ -135,6 +137,8 @@ class Config:
     tesseract: str = ""                 # programa do Tesseract usado pela revisão de OCR (vazio = procurar no PATH)
     tessdata: str = ""                  # pasta dos idiomas do Tesseract (vazio = a padrão do programa)
     timeout_ocr_s: int = 600            # leitura ou aplicação de uma revisão de OCR
+    qpdf: str = ""                      # comprimir (ADR 93): abertura rápida e recompressão sem perda; vazio = sem essa opção
+    traco: str = ""                     # idem, para preto e branco (plataforma/traco)
     # Google Drive e Microsoft (OneDrive e SharePoint): desligados enquanto o identificador do aplicativo OAuth estiver vazio.
     google_client_id: str = ""
     google_client_secret: str = ""      # segredo em arquivo (AUTOSPDF_GOOGLE_CLIENT_SECRET_ARQUIVO)
@@ -317,6 +321,7 @@ def carregar() -> Config:
         tsa_url=_env("TSA_URL", "").strip(),
         url_coletor=(_env("URL_COLETOR", "") or "").strip().rstrip("/"),
         url_icp=(_env("URL_ICP", "") or "").strip().rstrip("/"),
+        url_consultas=(_env("URL_CONSULTAS", "") or "").strip().rstrip("/"),
         url_assinador=(_env("URL_ASSINADOR", "") or "").strip().rstrip("/"),
         timeout_assinador_s=max(5, int(_env("TIMEOUT_ASSINADOR_S", "90"))),
         retencao_resultados_dias=max(0, int(_env("RETENCAO_RESULTADOS_DIAS", "30"))),
@@ -324,6 +329,8 @@ def carregar() -> Config:
         tesseract=_env("TESSERACT", ""),
         tessdata=_env("TESSDATA", ""),
         timeout_ocr_s=max(30, int(_env("TIMEOUT_OCR_S", "600"))),
+        qpdf=_env("QPDF", ""),
+        traco=_env("TRACO", ""),
         google_client_id=_env("GOOGLE_CLIENT_ID", ""),
         google_client_secret=_segredo("GOOGLE_CLIENT_SECRET") or "",
         google_exportar=_bool("GOOGLE_EXPORTAR", False),
@@ -391,5 +398,6 @@ def carregar() -> Config:
             "token_assinador": _segredo("ASSINADOR_TOKEN") or "",
             "token_coletor": _segredo("COLETOR_TOKEN") or "",
             "token_icp": _segredo("ICP_TOKEN") or "",
+            "token_consultas": _segredo("CONSULTAS_TOKEN") or "",
         },
     )

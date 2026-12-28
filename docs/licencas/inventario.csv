@@ -2,6 +2,7 @@ componente,ecossistema,nome,versao,licenca,fonte,purl
 nucleo,github,Stirling-PDF (somente código MIT),3.6.2,MIT,LICENSE na revisão 504c5dc; diretórios restritos excluídos e conferidos no build,pkg:github/Stirling-Tools/Stirling-PDF@504c5dcb0b158356baaacbe57f36be1817730341
 verificador,github,PdfCraft (pdfcraft-cli sem MCP),0.23.1,MIT OR Apache-2.0,"LICENSE-MIT, LICENSE-APACHE e NOTICE na revisão 191fa21",pkg:github/storytold/pdfcraft@191fa21bd3d35fa2d14e20da9a86fcddbd205493
 plataforma,local,autospdf,0.1.0,AGPL-3.0-only,plataforma/pyproject.toml,pkg:generic/autospdf@0.1.0
+verificador,local,autospdf-traco,1.0.0,AGPL-3.0-only,plataforma/traco/Cargo.toml,pkg:generic/autospdf-traco@1.0.0
 plataforma,pypi,aiohappyeyeballs,2.7.1,PSF-2.0,metadados do pacote instalado,pkg:pypi/aiohappyeyeballs@2.7.1
 plataforma,pypi,aiohttp,3.14.5,Apache-2.0 AND MIT,metadados do pacote instalado,pkg:pypi/aiohttp@3.14.5
 plataforma,pypi,aiosignal,1.4.0,Apache 2.0,metadados do pacote instalado,pkg:pypi/aiosignal@1.4.0

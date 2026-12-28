@@ -9,6 +9,7 @@ import datetime as dt
 import re
 
 from . import carimbos
+from .adaptadores.pdfcraft import FORMAS_PREENCHIVEIS
 from .cabecalhos import BRASILIA
 
 MAX_DESENHOS = 200
@@ -18,9 +19,10 @@ MAX_COMENTARIO = 2000
 _COR = re.compile(r"^#[0-9a-fA-F]{6}$")
 TRACO = ("tinta", "marca_texto")
 #          forma      mínimo e máximo de pontos
-PONTOS = {"linha": (2, 2), "seta": (2, 2), "elipse": (2, 2), "poligono": (3, 500), "nuvem": (3, 500)}
+PONTOS = {"linha": (2, 2), "seta": (2, 2), "elipse": (2, 2), "retangulo": (2, 2), "poligono": (3, 500), "nuvem": (3, 500),
+          "linha_quebrada": (2, 500)}
 FORMAS = {"tinta": "Caneta", "marca_texto": "Marca-texto livre", "linha": "Linha", "seta": "Seta", "poligono": "Polígono", "nuvem": "Nuvem",
-          "elipse": "Elipse", "carimbo": "Carimbo"}
+          "elipse": "Elipse", "retangulo": "Retângulo", "linha_quebrada": "Linha quebrada", "carimbo": "Carimbo"}
 
 
 class DesenhoInvalido(ValueError):
@@ -55,7 +57,8 @@ def _validar_um(d) -> dict:
         return {"tipo": tipo, "pagina": pagina, "modelo": d["modelo"], "x": _fracao(d.get("x")), "y": _fracao(d.get("y")),
                 "largura": _fracao(d.get("largura"), 0.02), "assinar": d.get("assinar", False)}
     geometria = "tracos" if tipo in TRACO else "pontos"
-    if set(d) - {"tipo", "pagina", geometria, "cor", "espessura", "comentario"}:
+    preenchivel = {"preenchimento"} if tipo in FORMAS_PREENCHIVEIS else set()
+    if set(d) - {"tipo", "pagina", geometria, "cor", "espessura", "comentario", "opacidade"} - preenchivel:
         raise DesenhoInvalido("há um campo que esta forma não usa.")
     cor, espessura, comentario = d.get("cor"), d.get("espessura", 2), d.get("comentario", "")
     if not isinstance(cor, str) or not _COR.match(cor):
@@ -65,6 +68,14 @@ def _validar_um(d) -> dict:
     if not isinstance(comentario, str) or len(comentario) > MAX_COMENTARIO or any(ord(c) < 32 and c not in "\n\t" for c in comentario):
         raise DesenhoInvalido(f"o comentário tem até {MAX_COMENTARIO} caracteres.")
     saida = {"tipo": tipo, "pagina": pagina, "cor": cor.upper(), "espessura": float(espessura), "comentario": comentario}
+    if "opacidade" in d:
+        if type(d["opacidade"]) not in (int, float) or not 0.05 <= d["opacidade"] <= 1:
+            raise DesenhoInvalido("a opacidade vai de 0,05 a 1.")
+        saida["opacidade"] = float(d["opacidade"])
+    if "preenchimento" in d:
+        if not isinstance(d["preenchimento"], str) or not _COR.match(d["preenchimento"]):
+            raise DesenhoInvalido("cor de preenchimento inválida.")
+        saida["preenchimento"] = d["preenchimento"].upper()
     if tipo in TRACO:
         tracos = d.get("tracos")
         if not isinstance(tracos, list) or not 1 <= len(tracos) <= 500:
@@ -95,7 +106,7 @@ def pedido(desenhos: list[dict], info: dict, autor: str, agora: dt.datetime | No
     for d in desenhos:
         if d["pagina"] > info["paginas"]:
             raise DesenhoInvalido(f"O documento tem {info['paginas']} página(s); o desenho da página {d['pagina']} não tem onde ficar.")
-        w, h = info["tamanhos"][d["pagina"] - 1]
+        w, h = (v * info.get("unidades", {}).get(d["pagina"], 1) for v in info["tamanhos"][d["pagina"] - 1])   # o componente mede em pontos
 
         def pt(p: list[float]) -> list[float]:
             return [round(p[0] * w, 2), round(p[1] * h, 2)]
@@ -109,12 +120,14 @@ def pedido(desenhos: list[dict], info: dict, autor: str, agora: dt.datetime | No
                           "retangulo": [round(x, 2), round(y, 2), round(x + larg, 2), round(y + alt, 2)]})
             continue
         novo = {k: d[k] for k in ("tipo", "pagina", "cor", "espessura", "comentario")}
-        novo["opacidade"] = 1.0
+        novo["opacidade"] = d.get("opacidade", 1.0)
+        if "preenchimento" in d:
+            novo["preenchimento"] = d["preenchimento"]
         if d["tipo"] in TRACO:
             novo["tracos"] = [[pt(p) for p in t] for t in d["tracos"]]
         else:
             novo["pontos"] = [pt(p) for p in d["pontos"]]
-            if d["tipo"] == "elipse":
+            if d["tipo"] in ("elipse", "retangulo"):
                 (a, b), (c, e) = novo["pontos"]
                 novo["pontos"] = [[min(a, c), min(b, e)], [max(a, c, min(a, c) + 1), max(b, e, min(b, e) + 1)]]
         saida.append(novo)

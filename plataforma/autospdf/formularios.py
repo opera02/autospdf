@@ -13,7 +13,7 @@ import json
 from typing import Any
 
 from pypdf import PageObject, PdfWriter
-from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NumberObject, StreamObject
+from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NullObject, NumberObject, StreamObject
 
 from .adaptadores.stirling import ErroNucleo, Stirling
 from .ferramentas_pdf import ErroPdf, _caixa, _leitor, _leitor_direto, _para_pagina_sem_rotacao, _rotacao, pagina_em
@@ -24,6 +24,7 @@ _DO_NUCLEO = {**{v: k for k, v in TIPOS.items()}, "button": "botao"}
 _COM_OPCOES = ("lista", "opcoes", "lista_multipla")
 _PREENCHIVEIS = ("texto", "caixa", "lista", "opcoes", "lista_multipla")
 MAX_CAMPOS = 2000
+MAX_NOS_FORMULARIO = 50_000
 
 
 class ValorInvalido(Exception):
@@ -225,6 +226,58 @@ def _valor(tipo: str, bruto: str | None) -> Any:
     return (bruto or "").replace("\r\n", "\n").replace("\r", "\n")
 
 
+def campos_de_assinatura(leitor) -> list[dict]:
+    """Campos de assinatura do PDF, na ordem do formulário: nome completo, se já foi assinado, e o lugar dele (página e retângulo, na página
+    sem giro), que falta quando o campo não aparece. A árvore vem do documento: nada de seguir ciclos nem listas sem fim."""
+    acro = _objeto(leitor.trailer["/Root"].get_object().get("/AcroForm"))
+    onde: dict[int, int] = {}
+    achados, fila, vistos = [], [], set()
+    if isinstance(acro, DictionaryObject):
+        fila = [(x, "", None, 0) for x in reversed(_lista(acro.get("/Fields")))]
+    while fila and len(vistos) < MAX_NOS_FORMULARIO and len(achados) < MAX_CAMPOS:
+        ref, pai, tipo, nivel = fila.pop()
+        campo, marca = _objeto(ref), getattr(ref, "idnum", None) or id(ref)
+        if marca in vistos or not isinstance(campo, DictionaryObject) or nivel > 50:
+            continue
+        vistos.add(marca)
+        parte = campo.get("/T")
+        nome = ".".join(x for x in (pai, str(parte) if parte is not None else "") if x)
+        tipo = campo.get("/FT") or tipo
+        filhos = _lista(campo.get("/Kids"))
+        com_nome = [k for k in filhos if isinstance(_objeto(k), DictionaryObject) and "/T" in _objeto(k)]
+        if com_nome:
+            fila += [(k, nome, tipo, nivel + 1) for k in reversed(com_nome)]
+            continue
+        if tipo != "/Sig":
+            continue
+        if not onde:   # a página não vem escrita em todo campo: vale a lista de anotações de cada uma
+            for n, p in enumerate(leitor.pages, 1):
+                for a in _lista(p.get("/Annots")):
+                    onde.setdefault(getattr(a, "idnum", None) or id(a), n)
+        item = {"nome": nome, "assinado": _objeto(campo.get("/V")) is not None}
+        for w in filhos or [ref]:
+            r, n = _lista((_objeto(w) or {}).get("/Rect")), onde.get(getattr(w, "idnum", None) or id(w))
+            try:
+                r = [float(v) for v in r]
+            except (TypeError, ValueError):
+                continue
+            if n and len(r) == 4 and abs(r[2] - r[0]) > 0 and abs(r[3] - r[1]) > 0:
+                item.update(pagina=n, retangulo=[min(r[0], r[2]), min(r[1], r[3]), max(r[0], r[2]), max(r[1], r[3])])
+                break
+        achados.append(item)
+    return achados
+
+
+def _objeto(v):
+    v = v.get_object() if v is not None else None
+    return None if isinstance(v, NullObject) else v
+
+
+def _lista(v) -> list:
+    v = _objeto(v)
+    return list(v) if isinstance(v, ArrayObject) else []
+
+
 def ler(stirling: Stirling, dados: bytes) -> dict:
     """Campos do formulário, com tipo, valor, opções e posição. `xfa` avisa que há também um formulário XFA."""
     leitor = _leitor(dados)
@@ -235,6 +288,7 @@ def ler(stirling: Stirling, dados: bytes) -> dict:
         return {"campos": [], "xfa": False}
     r = stirling.chamar("/api/v1/form/fields-with-coordinates", [("entrada.pdf", dados)], nome_campo="file")
     paginas = [(_rotacao(p), _caixa(p)) for p in leitor.pages]
+    assinados = {c["nome"]: c["assinado"] for c in campos_de_assinatura(leitor)}
     campos = []
     for c in json.loads(r.conteudo)[:MAX_CAMPOS]:
         tipo = _DO_NUCLEO.get(c.get("type"), "outro")
@@ -253,7 +307,8 @@ def ler(stirling: Stirling, dados: bytes) -> dict:
         campos.append({"nome": c["name"], "rotulo": c.get("label") or c["name"], "tipo": tipo, "valor": _valor(tipo, c.get("value")),
                        "opcoes": [{"valor": a, "rotulo": b} for a, b in zip(opcoes, rotulos)], "obrigatorio": bool(c.get("required")),
                        "somente_leitura": bool(c.get("readOnly")), "multipla": bool(c.get("multiSelect")),
-                       "multilinha": bool(c.get("multiline")), "maximo": c.get("maxLength"), "posicoes": posicoes})
+                       "multilinha": bool(c.get("multiline")), "maximo": c.get("maxLength"), "posicoes": posicoes,
+                       **({"assinado": assinados.get(c["name"], False)} if tipo == "assinatura" else {})})
     return {"campos": campos, "xfa": "/XFA" in acro}
 
 

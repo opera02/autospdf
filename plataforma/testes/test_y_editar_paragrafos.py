@@ -14,7 +14,7 @@ import uuid
 
 import pytest
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import ContentStream
+from pypdf.generic import ContentStream, FloatObject, NameObject
 
 from autospdf import catalogo, paragrafos, sinteticos
 from autospdf.adaptadores import pdfcraft
@@ -339,6 +339,17 @@ def test_pagina_girada_move_na_direcao_da_tela(contas, executor, rotacao):
     depois = _paragrafo(_relatorio(ana, _ler(ana, executor, nova, paginas="2")), 2, "citacao")["caixa"]
     antes = alvo["caixa"]
     assert abs(depois[0] - (antes[0] + 20)) < 1 and abs(depois[1] - (antes[1] + 30)) < 1, (rotacao, antes, depois)
+
+
+def test_na_pagina_com_escala_propria_a_caixa_e_a_folha_usam_a_mesma_medida(contas, executor):
+    """UserUnit: a tela põe a caixa pela proporção com a folha, e o componente responde em pontos já multiplicados por ela."""
+    ana, w, b = contas["ana"], PdfWriter(clone_from=io.BytesIO(_doc())), io.BytesIO()
+    w.pages[0][NameObject("/UserUnit")] = FloatObject(2)
+    w.write(b)
+    rel = _relatorio(ana, _ler(ana, executor, _enviar(ana, "Escala.pdf", b.getvalue())["versao_atual"]["id"]))
+    folha, x = rel["paginas"][0], _paragrafo(rel, 1, "Outro paragrafo")
+    assert [x["caixa"][0] / folha["largura"], (x["caixa"][1] + x["caixa"][3]) / folha["altura"]] == pytest.approx([72 / 595, (842 - 650) / 842], abs=0.01)
+    assert (rel["paginas"][1]["largura"], rel["paginas"][1]["altura"]) == (595, 842)
 
 
 def test_leitura_divergente_descarta_o_resultado(contas, executor, monkeypatch):

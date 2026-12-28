@@ -4,6 +4,8 @@ build/
 .venv/
 dados/
 !plataforma/testes/dados/
+!plataforma/autospdf/verificacao/dados/
+!plataforma/traco/tests/dados/
 segredos/
 .env
 implantacao/certificados/*.pem

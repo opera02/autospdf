@@ -5,6 +5,9 @@ Variáveis:
   AUTOSPDF_TESTE_PDFCRAFT  caminho do pdfcraft-cli (padrão build/pdfcraft-target/release/pdfcraft-cli[.exe])
   AUTOSPDF_TESTE_PGDIR     diretório de dados do PostgreSQL de teste (padrão build/pgdata-teste)
   AUTOSPDF_TESTE_TESSERACT programa tesseract da revisão de OCR (padrão: o do PATH ou C:/Program Files/Tesseract-OCR)
+  AUTOSPDF_TESTE_QPDF      programa qpdf da abertura rápida (padrão: o do PATH; sem ele, os testes com o de verdade são pulados)
+  AUTOSPDF_TESTE_GS        Ghostscript da conversão para CMYK (padrão: o do PATH; sem ele, o teste com o de verdade é pulado)
+  AUTOSPDF_TESTE_TRACO     conversor para preto e branco (padrão build/traco-target/release/autospdf-traco[.exe])
   AUTOSPDF_TESTE_S3=1      a sessão inteira guarda os objetos no MinIO de teste (scripts/minio_teste.py subir), com a
                            conta de política mínima e um prefixo novo por sessão (ADR 59)
 Cada sessão de testes cria um banco NOVO e vazio e um diretório de dados novo.
@@ -71,6 +74,9 @@ def _tesseract() -> str:
 
 
 TESSERACT = _tesseract()
+QPDF = os.environ.get("AUTOSPDF_TESTE_QPDF") or shutil.which("qpdf") or ""
+TRACO = next((c for c in (os.environ.get("AUTOSPDF_TESTE_TRACO"), str(RAIZ / "build" / "traco-target" / "release" / ("autospdf-traco" + ".exe" * (sys.platform == "win32"))))
+              if c and Path(c).is_file()), "")
 
 
 def nucleo_ativo() -> bool:
@@ -104,7 +110,7 @@ def config(url_banco, tmp_path_factory) -> Config:
         url_nucleo=URL_NUCLEO, pdfcraft_modo="processo", pdfcraft_cli=PDFCRAFT, url_verificador="http://127.0.0.1:1",
         url_publica="http://testserver", cookie_seguro=False, max_upload_mb=20, timeout_nucleo_s=120, timeout_pdfcraft_s=30,
         memoria_pdfcraft_mb=1024, trabalhadores=0, lease_s=60, sessao_horas=2, exigir_verificacao_link=True,
-        dir_temp=dados / "tmp", tesseract=TESSERACT, extras={"admin_email": "admin@teste.local", "admin_senha": SENHA_ADMIN, "token_verificador": ""},
+        dir_temp=dados / "tmp", tesseract=TESSERACT, qpdf=QPDF, traco=TRACO, extras={"admin_email": "admin@teste.local", "admin_senha": SENHA_ADMIN, "token_verificador": ""},
         **_armazenamento_da_sessao(),
     )
 

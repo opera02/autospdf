@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 
+from autospdf import scim as scim_do_app
 from conftest import Usuario
 
 USUARIO = "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -289,12 +291,13 @@ def test_grupo_nao_aceita_administracao_nem_conta_desconhecida(app, estado, scim
     _erro(scim.post("/Groups", {"schemas": [GRUPO], "displayName": nome, "members": [{"value": str(uuid.uuid4())}]}), 400, "invalidValue")
 
 
-def test_excluir_grupo_tira_os_membros_e_preserva_a_equipe(app, estado, scim):
+def test_excluir_grupo_tira_os_membros_e_preserva_a_equipe(app, estado, scim, monkeypatch):
+    monkeypatch.setattr(scim_do_app, "hoje", lambda: date(2026, 11, 5))   # o dia de Brasília: às 21h o do contêiner já é outro
     u = scim.post("/Users", _novo(_email("joana"))).json()
     nome = "Societário " + uuid.uuid4().hex[:6]
     g = scim.post("/Groups", {"schemas": [GRUPO], "displayName": nome, "members": [{"value": u["id"]}]}).json()
     assert scim.delete(f"/Groups/{g['id']}").status_code == 204
     _erro(scim.get(f"/Groups/{g['id']}"), 404)
     with estado.banco.conexao() as c:
-        assert c.execute("SELECT 1 FROM equipes WHERE id = %s", (g["id"],)).fetchone() is not None
+        assert c.execute("SELECT nome FROM equipes WHERE id = %s", (g["id"],)).fetchone()["nome"] == f"{nome} (removida pelo provedor em 2026-11-05, {g['id'][:8]})"
         assert c.execute("SELECT count(*) AS n FROM membros_equipe WHERE equipe_id = %s", (g["id"],)).fetchone()["n"] == 0

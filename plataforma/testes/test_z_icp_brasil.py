@@ -31,7 +31,6 @@ from autospdf import coletor, icp_brasil, icp_guarda, icp_rede, sinteticos
 from autospdf.app import criar_app
 from autospdf.desenhos import BRASILIA
 
-HOJE = AGORA.astimezone(BRASILIA).strftime("%d/%m/%Y")
 PUBLICO = "93.184.215.14"
 RAIZ = Path(__file__).resolve().parents[2]
 
@@ -100,11 +99,13 @@ def motivo(a, item):
 
 # ------------------------------------------------------------------ motor: uma assinatura
 def test_assinatura_boa_tem_tudo_confirmado_e_a_conclusao_em_uma_frase(mundo, assinado):
+    hoje = lambda: dt.datetime.now(BRASILIA).strftime("%d/%m/%Y")  # noqa: E731
+    antes = hoje()
     a = um(assinado, mundo)
     assert a["resultado"] == "icp_brasil"
     e = estados(a)
     assert {k: v for k, v in e.items() if k != "politica"} == {k: "confirmado" for k in ("integridade", "alteracoes", "cadeia", "tipo", "titular", "validade", "revogacao")} | {"data": "nao_conferido"}
-    assert a["conclusao"] == f"Assinatura íntegra, feita com certificado ICP-Brasil do tipo A3, válido e não revogado em {HOJE}."
+    assert a["conclusao"] in {f"Assinatura íntegra, feita com certificado ICP-Brasil do tipo A3, válido e não revogado em {d}." for d in (antes, hoje())}
     assert a["tipo_certificado"] == "A3" and a["cadeia"][-1].startswith("Autoridade Certificadora Raiz Brasileira")
     assert "declarada" in motivo(a, "data")
     assert "juridic" not in json.dumps(a, ensure_ascii=False).lower() and "jurídic" not in json.dumps(a, ensure_ascii=False).lower()

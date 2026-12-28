@@ -1,0 +1,67 @@
+# Internet da conferência de jurisprudência e leis (VER-01, ADR 92): sobreposição opcional, desligada por padrão. Use junto do compose.yaml:
+#
+#   docker compose -f compose.yaml -f compose.consultas-oficiais.yaml up -d
+#
+# Antes, em instalação que já existia, rode ./scripts/gerar-segredos.sh de novo: ele cria só o que falta (consultas_token.txt).
+# Depois, ligue a consulta em Administração > Configurações: subir o serviço não basta.
+#
+# Este serviço pergunta às fontes oficiais (Senado, normas.leg.br, dados abertos do STJ, Banco Nacional de Precedentes do CNJ, TJDFT, TJPR,
+# TJSP e DJEN) se a lei, a súmula, o tema ou o julgado citado existe. Ele recebe só o identificador da citação, nunca o documento, e roda
+# separado: sem banco, sem arquivos e sem os segredos dos outros. Só abre os endereços e caminhos dessas fontes, por https, e só ele fica
+# na rede "saida_consultas", com acesso à internet. O volume "consultas_dados" guarda o que já foi baixado das fontes (dado público); pode
+# ser apagado sem perda. No firewall do servidor, a saída só precisa de DNS e da porta 443; a lista dos endereços está em docs/instalacao.md.
+
+services:
+  consultas:
+    image: ${AUTOSPDF_IMAGEM_PLATAFORMA:-autospdf/plataforma:0.1.0}
+    command: ["consultas", "--porta", "8098"]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    read_only: true
+    logging:
+      driver: local
+      options: { max-size: "10m", max-file: "5" }
+    environment:
+      AUTOSPDF_CONSULTAS_TOKEN_ARQUIVO: /run/secrets/consultas_token
+      AUTOSPDF_CONSULTAS_PASTA: /consultas
+      AUTOSPDF_DATAJUD_CHAVE: ${AUTOSPDF_DATAJUD_CHAVE:-}
+    secrets: [consultas_token]
+    volumes: ["consultas_dados:/consultas"]
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    mem_limit: ${AUTOSPDF_MEMORIA_CONSULTAS:-768m}
+    memswap_limit: ${AUTOSPDF_MEMORIA_CONSULTAS:-768m}
+    cpus: ${AUTOSPDF_CPUS_CONSULTAS:-0.5}
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "autospdf", "saude", "--url", "http://127.0.0.1:8098/saude"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    networks: [consultas, saida_consultas]
+
+  plataforma:
+    environment:
+      AUTOSPDF_URL_CONSULTAS: http://consultas:8098
+      AUTOSPDF_CONSULTAS_TOKEN_ARQUIVO: /run/secrets/consultas_token
+    secrets: [consultas_token]
+    networks: [borda, interna, motor, isolada, consultas]
+
+  trabalhador:
+    environment:
+      AUTOSPDF_URL_CONSULTAS: http://consultas:8098
+      AUTOSPDF_CONSULTAS_TOKEN_ARQUIVO: /run/secrets/consultas_token
+    secrets: [consultas_token]
+    networks: [interna, motor, isolada, consultas]
+
+networks:
+  consultas: { internal: true }
+  saida_consultas: {}
+
+volumes:
+  consultas_dados: {}
+
+secrets:
+  consultas_token:
+    file: ${AUTOSPDF_DIR_SEGREDOS:-./segredos}/consultas_token.txt

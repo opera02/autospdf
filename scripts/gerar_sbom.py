@@ -2,7 +2,8 @@
 
 Fontes, todas locais e conferíveis:
   plataforma   ambiente Python testado (.venv) restrito ao fechamento de plataforma/restricoes.txt
-  verificador  `cargo tree -p pdfcraft-cli --no-default-features -e normal` em upstream/pdfcraft (alvo do host)
+  verificador  `cargo tree -p pdfcraft-cli --no-default-features -e normal` em upstream/pdfcraft e `cargo tree -e normal` em
+               plataforma/traco (alvo do host)
   núcleo       JARs em BOOT-INF/lib do JAR compilado do Stirling (pom.properties/pom.xml embutidos)
 
 Saídas: docs/licencas/inventario.csv e relatorios/sbom/autospdf.cdx.json
@@ -28,6 +29,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 JAR = RAIZ / "build" / "nucleo-src" / "app" / "core" / "build" / "libs" / "stirling-pdf-3.6.2.jar"
+TRACO = re.search(r'^version = "(.+)"', (RAIZ / "plataforma" / "traco" / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
 LOCK = dict(l.split("=", 1) for l in (RAIZ / "upstream.lock").read_text(encoding="utf-8").splitlines() if "=" in l and not l.startswith("#"))
 
 
@@ -63,10 +65,10 @@ def python() -> list[dict]:
 
 def rust() -> list[dict]:
     env = {**os.environ, "PATH": str(Path.home() / ".cargo" / "bin") + os.pathsep + os.environ.get("PATH", "")}
-    saida = subprocess.run(["cargo", "tree", "-p", "pdfcraft-cli", "--no-default-features", "-e", "normal", "--prefix", "none",
-                            "--format", "{p}|{l}", "--offline"], cwd=RAIZ / "upstream" / "pdfcraft", env=env,
-                           capture_output=True, text=True, check=True).stdout
-    vistos, itens = set(), []
+    saida = "".join(subprocess.run(["cargo", "tree", *alvo, "-e", "normal", "--prefix", "none", "--format", "{p}|{l}", "--offline"], cwd=RAIZ / pasta,
+                                   env=env, capture_output=True, text=True, check=True).stdout
+                    for pasta, alvo in (("upstream/pdfcraft", ("-p", "pdfcraft-cli", "--no-default-features")), ("plataforma/traco", ())))
+    vistos, itens = {("autospdf-traco", TRACO)}, []   # o nosso está em principais()
     for linha in saida.splitlines():
         linha = linha.replace(" (*)", "").strip()
         if not linha or "|" not in linha:
@@ -186,6 +188,8 @@ def principais() -> list[dict]:
          "purl": f"pkg:github/storytold/pdfcraft@{LOCK['PDFCRAFT_REV']}"},
         {"componente": "plataforma", "ecossistema": "local", "nome": "autospdf", "versao": "0.1.0", "licenca": "AGPL-3.0-only",
          "fonte": "plataforma/pyproject.toml", "purl": "pkg:generic/autospdf@0.1.0"},
+        {"componente": "verificador", "ecossistema": "local", "nome": "autospdf-traco", "versao": TRACO, "licenca": "AGPL-3.0-only",
+         "fonte": "plataforma/traco/Cargo.toml", "purl": f"pkg:generic/autospdf-traco@{TRACO}"},
     ]
 
 

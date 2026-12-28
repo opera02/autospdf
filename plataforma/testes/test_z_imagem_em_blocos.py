@@ -39,6 +39,7 @@ def _com_marcadores_e_anexo(pdf: bytes) -> bytes:
 @pytest.fixture()
 def recebidos(executor, monkeypatch):
     """Quantas páginas foram ao núcleo em cada chamada que pode virar imagem."""
+    executor.executar_pendentes()   # o que outro teste deixou na fila não entra na conta
     lista, original = [], executor.stirling.chamar
 
     def chamar(endpoint, arquivos, *a, **k):
@@ -58,6 +59,7 @@ def test_efeito_de_digitalizacao_vai_de_duas_em_duas_paginas(contas, executor, m
     """O núcleo faz até o dobro de páginas que tem de processadores ao mesmo tempo, com várias imagens da folha para cada uma: oito
     páginas digitalizadas esgotavam um Java de 700 MB."""
     foram, ana, original = [], contas["ana"], executor.stirling.chamar
+    executor.executar_pendentes()   # o que outro teste deixou na fila não entra na conta
     monkeypatch.setattr(executor.stirling, "chamar", lambda endpoint, arquivos, *a, **k: (
         foram.append(len(PdfReader(io.BytesIO(arquivos[0][1])).pages)), original(endpoint, arquivos, *a, **k))[1])
     vid = ana.enviar("Autos.pdf", _folhas(5)).json()["versao_atual"]["id"]
@@ -114,7 +116,8 @@ def _com_tarja(pdf: bytes) -> list[int]:
 def test_o_nucleo_recebe_poucas_paginas_de_cada_vez(contas, executor, recebidos, op, parametros):
     pdf, _ = _fazer(contas["ana"], executor, op, _folhas(5), **parametros)
     leitor = PdfReader(io.BytesIO(pdf))
-    assert recebidos == [2, 2, 1] and len(leitor.pages) == 5
+    antes = [5] if op == "tarjar_texto" else []   # o texto é tarjado primeiro, no arquivo inteiro: isso não desenha página nenhuma
+    assert recebidos == antes + [2, 2, 1] and len(leitor.pages) == 5
     assert all(imagem_cor.imagens_da_pagina(p) == 1 and not p.extract_text().strip() for p in leitor.pages)
 
 

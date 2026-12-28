@@ -1,0 +1,106 @@
+{
+ "status": "success",
+ "message": "Sucesso",
+ "count": 3,
+ "items": [
+  {
+   "id": 1,
+   "data_disponibilizacao": "2026-11-20",
+   "siglaTribunal": "TJRJ",
+   "tipoComunicacao": "Intimação",
+   "nomeOrgao": "99ª Câmara Cível",
+   "idOrgao": 1,
+   "texto": "Intimação de Autora Fictícia da Silva.",
+   "numero_processo": "08001235420238190001",
+   "meio": "D",
+   "link": "https://exemplo.invalid/",
+   "nomeClasse": "APELAçãO CíVEL",
+   "codigoClasse": "198",
+   "numeroprocessocommascara": "0800123-54.2023.8.19.0001",
+   "destinatarios": [
+    {
+     "comunicacao_id": 1,
+     "nome": "Autora Fictícia da Silva",
+     "polo": "A"
+    }
+   ],
+   "destinatarioadvogados": [
+    {
+     "id": 1,
+     "advogado": {
+      "id": 1,
+      "nome": "Advogado Fictício",
+      "numero_oab": "0",
+      "uf_oab": "RJ"
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "data_disponibilizacao": "2026-11-26",
+   "siglaTribunal": "TJRJ",
+   "tipoComunicacao": "Intimação",
+   "nomeOrgao": "99ª Câmara Cível",
+   "idOrgao": 1,
+   "texto": "Intimação de Autora Fictícia da Silva.",
+   "numero_processo": "08001235420238190001",
+   "meio": "D",
+   "link": "https://exemplo.invalid/",
+   "nomeClasse": "APELAçãO CíVEL",
+   "codigoClasse": "198",
+   "numeroprocessocommascara": "0800123-54.2023.8.19.0001",
+   "destinatarios": [
+    {
+     "comunicacao_id": 2,
+     "nome": "Autora Fictícia da Silva",
+     "polo": "A"
+    }
+   ],
+   "destinatarioadvogados": [
+    {
+     "id": 1,
+     "advogado": {
+      "id": 1,
+      "nome": "Advogado Fictício",
+      "numero_oab": "0",
+      "uf_oab": "RJ"
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "data_disponibilizacao": "2025-02-03",
+   "siglaTribunal": "TJRJ",
+   "tipoComunicacao": "Intimação",
+   "nomeOrgao": "9ª Vara Cível",
+   "idOrgao": 1,
+   "texto": "Intimação de Autora Fictícia da Silva.",
+   "numero_processo": "08001235420238190001",
+   "meio": "D",
+   "link": "https://exemplo.invalid/",
+   "nomeClasse": "APELAçãO CíVEL",
+   "codigoClasse": "198",
+   "numeroprocessocommascara": "0800123-54.2023.8.19.0001",
+   "destinatarios": [
+    {
+     "comunicacao_id": 3,
+     "nome": "Autora Fictícia da Silva",
+     "polo": "A"
+    }
+   ],
+   "destinatarioadvogados": [
+    {
+     "id": 1,
+     "advogado": {
+      "id": 1,
+      "nome": "Advogado Fictício",
+      "numero_oab": "0",
+      "uf_oab": "RJ"
+     }
+    }
+   ]
+  }
+ ]
+}

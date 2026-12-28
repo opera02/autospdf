@@ -9,9 +9,10 @@ from __future__ import annotations
 import io
 
 from pypdf import PdfWriter
-from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, RectangleObject, StreamObject
+from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject, RectangleObject, StreamObject
 
-from .ferramentas_pdf import ErroPdf, _caixa, _leitor, _para_pagina_sem_rotacao, _rotacao, info_paginas
+from .campos import CamposDemais, Formulario
+from .ferramentas_pdf import ErroPdf, _caixa, _cantos, _leitor, _para_pagina_sem_rotacao, _rotacao, info_paginas
 
 MAX_ALTURA_PAGINA = 14_400  # em pontos; leitores comuns não abrem páginas maiores
 MAX_ANOTACOES = 300_000  # anotações somadas de todas as páginas ao fixá-las; a mesma anotação conta em cada página
@@ -20,6 +21,44 @@ MAX_COPIAS = 5_000_000  # itens de recursos e de conteúdo copiados para as pág
 _OCULTA = 2 | 32  # sinalizadores Hidden e NoView de uma anotação
 _CAIXAS_EXTRAS = ("/BleedBox", "/TrimBox", "/ArtBox")
 Area = tuple[float, float, float, float]  # x, y, largura, altura em frações da página exibida, a partir do topo esquerdo
+_MM = 72 / 25.4
+_PAPEIS = {"A0": (841, 1189), "A1": (594, 841), "A2": (420, 594), "A3": (297, 420), "A4": (210, 297), "A5": (148, 210), "A6": (105, 148),
+           "LETTER": (215.9, 279.4), "LEGAL": (215.9, 355.6)}  # em milímetros
+
+
+def ja_no_tamanho(info: dict, params: dict) -> bool:
+    """Se "Mudar tamanho da página" não mudaria nada. O núcleo refaz o documento do zero: sem isto, um PDF em A4 perderia links, marcadores,
+    comentários e anexos para continuar em A4."""
+    if float(params["escala"]) != 100 or info["unidades"]:
+        return False
+    if params["tamanho"] == "KEEP":
+        return True
+    livre = params["tamanho"] == "CUSTOM"
+    menor, maior = (v * _MM for v in ((params["largura"], params["altura"]) if livre else _PAPEIS[params["tamanho"]]))
+    for medidas in info["tamanhos"]:
+        if not livre and params["orientacao"] != "PORTRAIT":
+            medidas = sorted(medidas) if params["orientacao"] == "auto" else medidas[::-1]
+        if abs(medidas[0] - menor) > 1 or abs(medidas[1] - maior) > 1:   # há quem grave A4 como 595 x 842
+            return False
+    return True
+
+
+def expandir_paginas(texto: str, n: int) -> str:
+    """Troca "pares", "impares" e "8-" (da 8 até o fim) por números, na ordem em que estão. O núcleo descarta em silêncio o que não entende."""
+    partes: list[str] = []
+    for parte in texto.split(","):
+        if parte in ("pares", "impares"):
+            numeros = range(2 if parte == "pares" else 1, n + 1, 2)
+            if not numeros:
+                raise ErroPdf("pagina_inexistente", "O PDF tem uma página só: não há páginas pares.")
+            partes += map(str, numeros)
+        elif parte.endswith("-"):
+            if not 1 <= int(parte[:-1]) <= n:
+                raise ErroPdf("pagina_inexistente", f"A página {int(parte[:-1])} não existe: o PDF tem {n} página(s).")
+            partes.append(f"{parte}{n}")
+        else:
+            partes.append(parte)
+    return ",".join(partes)
 
 
 def lista_paginas(texto: str | None, n: int) -> list[int]:
@@ -27,7 +66,7 @@ def lista_paginas(texto: str | None, n: int) -> list[int]:
     if not texto or texto.strip().lower() == "all":
         return list(range(1, n + 1))
     paginas: set[int] = set()
-    for parte in texto.split(","):
+    for parte in expandir_paginas(texto, n).split(","):
         a, _, b = parte.partition("-")
         ini, fim = sorted((int(a), int(b or a)))
         if ini < 1 or fim > n:
@@ -46,13 +85,17 @@ def _editar(dados: bytes, acao, mensagem: str) -> bytes:
     """Aplica `acao(escritor)` a uma cópia do documento inteiro (marcadores, formulário e anexos continuam)."""
     leitor = _leitor(dados)
     try:
-        escritor = PdfWriter(clone_from=leitor)
-        acao(escritor)
-        return _gravar(escritor)
+        return _gravar(_com(leitor, acao))
     except ErroPdf:
         raise
     except Exception:
         raise ErroPdf("pdf_ilegivel", mensagem) from None
+
+
+def _com(leitor, acao) -> PdfWriter:
+    escritor = PdfWriter(clone_from=leitor)
+    acao(escritor)
+    return escritor
 
 
 def altura_total(dados: bytes) -> float:
@@ -84,6 +127,22 @@ def recortar(dados: bytes, areas: dict[int, Area]) -> bytes:
     return _editar(dados, acao, "Não foi possível recortar as páginas deste PDF.")
 
 
+def areas_por_medidas(tamanhos: list[list[float]], paginas: list[int], cortar: tuple[float, float, float, float],
+                      unidades: dict[int, float] | None = None) -> dict[int, Area]:
+    """A área que fica em cada página depois de cortar (em cima, embaixo, à esquerda, à direita), em pontos e como a página aparece. `unidades`: quantos
+    pontos vale cada unidade, nas páginas em que não é um."""
+    cima, baixo, esquerda, direita = cortar
+    areas: dict[int, Area] = {}
+    for n in paginas:
+        largura, altura = (v * (unidades or {}).get(n, 1) for v in tamanhos[n - 1])
+        fica_l, fica_a = largura - esquerda - direita, altura - cima - baixo
+        if fica_l < 10 or fica_a < 10:
+            raise ErroPdf("medidas_demais", f"Na página {n}, que mede {largura * 25.4 / 72:.0f} x {altura * 25.4 / 72:.0f} mm, essas medidas "
+                                            "não deixam nada. Diminua o que será cortado.")
+        areas[n] = (esquerda / largura, cima / altura, fica_l / largura, fica_a / altura)
+    return areas
+
+
 def areas_de_conteudo(fixado: bytes, recortado: bytes, folga: float) -> dict[int, Area]:
     """Compara as páginas fixadas com as recortadas automaticamente pelo núcleo e devolve a área de cada uma, com folga em
     pontos. Páginas sem conteúdo detectado ficam de fora."""
@@ -101,17 +160,42 @@ def areas_de_conteudo(fixado: bytes, recortado: bytes, folga: float) -> dict[int
 
 # ---------------------------------------------------------------------------- páginas fixadas
 def tem_campos(dados: bytes) -> bool:
-    leitor = _leitor(dados)
+    return Formulario(_leitor(dados)).tem
+
+
+def com_desenho(dados: bytes) -> bytes:
+    """Desenha o campo preenchido que não traz o próprio desenho (campos.py), para o valor não sumir quando a página é desenhada. Se não falta nenhum, ou o
+    arquivo não abre sem senha, devolve os mesmos bytes."""
+    def acao(w: PdfWriter) -> None:
+        formulario = Formulario(w)
+        for p in w.pages:
+            lista = p.get("/Annots")
+            lista = lista.get_object() if lista is not None else None
+            for a in (x.get_object() for x in lista) if isinstance(lista, ArrayObject) else ():
+                if isinstance(a, DictionaryObject) and (pronta := formulario.pronta(w, a)) is not a:
+                    a.update(pronta)
+
     try:
-        formulario = leitor.trailer["/Root"].get_object().get("/AcroForm")
-        return bool(formulario is not None and formulario.get_object().get("/Fields"))
+        try:
+            leitor = _leitor(dados)
+            formulario = Formulario(leitor)
+            if not formulario.tem or not any(map(formulario.falta_desenho, leitor.pages)):
+                return dados
+        except CamposDemais:
+            raise
+        except Exception:   # o pypdf lança de tudo num PDF estranho, e quem pediu tem a própria mensagem para ele
+            return dados
+        return _gravar(_com(leitor, acao))
+    except CamposDemais:
+        raise ErroPdf("campos_demais", "Este PDF tem campos de formulário demais para mostrar o que está preenchido neles. Divida o arquivo e tente com uma "
+                                       "parte.") from None
     except Exception:
-        return False
+        raise ErroPdf("pdf_ilegivel", "Não foi possível preparar os campos de formulário deste PDF.") from None
 
 
-def _aparencia(anotacao) -> StreamObject | None:
-    """Desenho normal (/AP /N) de uma anotação visível."""
-    if not isinstance(anotacao, DictionaryObject) or anotacao.get("/Subtype") == "/Popup" or int(anotacao.get("/F", 0)) & _OCULTA:
+def _aparencia(anotacao, ocultas: bool = False) -> StreamObject | None:
+    """Desenho normal (/AP /N) de uma anotação visível; com `ocultas`, o da que a tela não mostra também."""
+    if not isinstance(anotacao, DictionaryObject) or anotacao.get("/Subtype") == "/Popup" or not ocultas and int(anotacao.get("/F", 0)) & _OCULTA:
         return None
     ap = anotacao.get("/AP")
     n = ap.get_object().get("/N") if ap is not None else None
@@ -120,6 +204,19 @@ def _aparencia(anotacao) -> StreamObject | None:
         n = n.get(anotacao.get("/AS"))
         n = n.get_object() if n is not None else None
     return n if isinstance(n, StreamObject) and "/BBox" in n and "/Rect" in anotacao else None
+
+
+def tem_anotacao_visivel(pagina) -> bool:
+    """Se há comentário, carimbo, traço ou campo à vista. Link não conta, nem a janela de uma nota."""
+    lista = pagina.get("/Annots")
+    lista = lista.get_object() if lista is not None else None
+    for item in lista if isinstance(lista, ArrayObject) else ():
+        a = item.get_object()
+        if _aparencia(a) is not None:
+            return True
+        if isinstance(a, DictionaryObject) and a.get("/Subtype") not in (None, "/Link", "/Popup", "/Widget") and not int(a.get("/F", 0)) & _OCULTA:
+            return True   # sem desenho próprio, cada leitor desenha o seu
+    return False
 
 
 def _matriz_da_anotacao(aparencia: StreamObject, retangulo) -> tuple[float, ...] | None:
@@ -209,11 +306,17 @@ def _fixar_pagina(w: PdfWriter, p, em_pe: bool, contagem: _Contagem) -> bool:
             partes = list(bruto) if isinstance(bruto, ArrayObject) else [p.raw_get("/Contents")]
         p[NameObject("/Contents")] = ArrayObject(
             [_fluxo(w, b"q " + _cm(m) + b"q\n"), *partes, _fluxo(w, b"\nQ\n" + b"".join(desenhos) + b"Q\n")])
-    for nome in ("/Rotate", *_CAIXAS_EXTRAS):
+    for nome in _CAIXAS_EXTRAS:
         p.pop(nome, None)
+    p[NameObject("/Rotate")] = NumberObject(0)   # escrito, e não tirado: o grupo de páginas pode ter outro para ela herdar
     p[NameObject("/MediaBox")] = RectangleObject((0, 0, *vista))
     p[NameObject("/CropBox")] = RectangleObject((0, 0, *vista))
     return virar
+
+
+def vista_diferente(dados: bytes) -> bool:
+    """Alguma página aparece de um jeito e está gravada de outro: girada, ou só com uma parte à mostra."""
+    return any(_rotacao(p) or _caixa(p) != (x0, y0, x1 - x0, y1 - y0) for p in _leitor(dados).pages for x0, y0, x1, y1 in (_cantos(p.mediabox),))
 
 
 def fixar_paginas(dados: bytes, em_pe: bool = False) -> tuple[bytes, list[int]]:
@@ -227,6 +330,116 @@ def fixar_paginas(dados: bytes, em_pe: bool = False) -> tuple[bytes, list[int]]:
         viradas.extend(n for n, p in enumerate(w.pages, 1) if _fixar_pagina(w, p, em_pe, contagem))
 
     return _editar(dados, acao, "Não foi possível preparar as páginas deste PDF."), viradas
+
+
+def fundir_anotacoes(dados: bytes, quais: dict[int, set[int]]) -> tuple[bytes, bool]:
+    """O desenho das anotações indicadas (página → posições em /Annots) passa a ser conteúdo da página; as outras, o giro e as caixas ficam como estão.
+    Elas saem do arquivo com tudo o que guardavam: o texto da nota, o valor do campo, a assinatura. Devolve também se saiu alguma assinatura."""
+    assinaturas: list[bool] = []
+
+    def acao(w: PdfWriter) -> None:
+        contagem = _Contagem()
+        for n, posicoes in quais.items():
+            p = w.pages[n - 1]
+            lista = p["/Annots"].get_object()
+            contagem.somar_anotacoes(len(lista))
+            xobjetos, desenhos, saem = _xobjetos(p, contagem), [], []
+            for j in sorted(posicoes):
+                anotacao = lista[j].get_object()
+                desenho = _aparencia(anotacao)
+                matriz = _matriz_da_anotacao(desenho, anotacao["/Rect"]) if desenho is not None else None
+                if matriz is not None:
+                    desenho[NameObject("/Type")], desenho[NameObject("/Subtype")] = NameObject("/XObject"), NameObject("/Form")
+                    xobjetos[NameObject(f"/AutosPDFAn{j}")] = desenho.indirect_reference or w._add_object(desenho)
+                    desenhos.append(b"q " + _cm(matriz) + f"/AutosPDFAn{j} Do Q\n".encode("ascii"))
+                saem.append(anotacao)
+            bruto = p.raw_get("/Contents") if "/Contents" in p else None
+            partes = list(bruto.get_object()) if bruto is not None and isinstance(bruto.get_object(), ArrayObject) else [bruto] if bruto is not None else []
+            contagem.somar_copias(len(partes))
+            p[NameObject("/Contents")] = ArrayObject([_fluxo(w, b"q\n"), *partes, _fluxo(w, b"\nQ\n" + b"".join(desenhos))])
+            fora = {id(a) for a in saem}
+            for item in lista:   # a janela da nota e a resposta a ela apontam para o que sai
+                outra = item.get_object()
+                if isinstance(outra, DictionaryObject) and outra.get("/Subtype") == "/Popup" and _qual(outra.get("/Parent")) in fora:
+                    saem.append(outra)
+                elif isinstance(outra, DictionaryObject) and _qual(outra.get("/IRT")) in fora:
+                    outra.pop("/IRT")
+            fora = {id(a) for a in saem}
+            p[NameObject("/Annots")] = ArrayObject([x for x in lista if _qual(x) not in fora])
+            for a in saem:
+                if a.get("/Subtype") == "/Widget":
+                    _tirar_campo(w, a, assinaturas)
+                a.clear()   # quem ainda aponta para ela, como a estrutura de acessibilidade, encontra um objeto vazio
+        if any(assinaturas):
+            for chave in ("/Perms", "/DSS"):   # as permissões e os certificados da assinatura que saiu
+                w.root_object.pop(chave, None)
+
+    return _editar(dados, acao, "Não foi possível preparar os carimbos e campos deste PDF."), any(assinaturas)
+
+
+def _qual(valor) -> int | None:
+    return id(valor.get_object()) if valor is not None else None
+
+
+def _tirar_campo(w: PdfWriter, parte: DictionaryObject, assinaturas: list[bool]) -> None:
+    """Tira do formulário o desenho e, se era o último do campo, o campo: o valor dele continuaria no arquivo."""
+    formulario = w.root_object.get("/AcroForm")
+    formulario = formulario.get_object() if formulario is not None else DictionaryObject()
+    formulario.pop("/XFA", None)   # a mesma ficha em outro formato, com os valores
+    for _ in range(32):
+        valor = parte.get("/V")
+        valor = valor.get_object() if valor is not None else None
+        if isinstance(valor, DictionaryObject) and "/ByteRange" in valor:
+            assinaturas.append(True)
+            formulario.pop("/SigFlags", None)
+            valor.clear()
+        dono = parte.get("/Parent")
+        dono = dono.get_object() if dono is not None else None
+        lista = dono.get("/Kids") if dono is not None else formulario.get("/Fields")
+        lista = lista.get_object() if lista is not None else ArrayObject()
+        for i in reversed([i for i, x in enumerate(lista) if x.get_object() is parte]):
+            del lista[i]
+        parte.clear()
+        if dono is None or len(lista):
+            return
+        parte = dono
+
+
+# ---------------------------------------------------------------------------- imagem que ocupa a página
+A4 = (595.27563, 841.8898)   # a medida do núcleo
+MAX_LADO_PAGINA = 14_400
+# Para onde vai cada ponto (u, v) da imagem gravada, com a origem embaixo à esquerda, conforme o campo Orientation do TIFF: (x, y) no lugar dela
+_ORIENTACAO = {1: ("u", "v"), 2: ("-u", "v"), 3: ("-u", "-v"), 4: ("u", "-v"), 5: ("-v", "-u"), 6: ("v", "-u"), 7: ("v", "u"), 8: ("-v", "u")}
+
+
+def assentar_imagens(dados: bytes, quadros: list, ajuste: str, deitar: bool) -> bytes:
+    """Cada página é uma imagem que o núcleo pôs como estava gravada. As que têm orientação ou pontos não quadrados (`imagens.Quadro`) são desenhadas de novo,
+    com a mesma regra de medida e de lugar. None: a página fica como está."""
+    def acao(w: PdfWriter) -> None:
+        if len(w.pages) != len(quadros):
+            raise ErroPdf("pdf_ilegivel", "")
+        for p, q in zip(w.pages, quadros):
+            if q is None or q.como_esta:
+                continue
+            nome, = (k for k, x in p["/Resources"]["/XObject"].get_object().items() if x.get_object().get("/Subtype") == "/Image")
+            largura, altura = q.vista
+            if ajuste == "fitDocumentToImage":
+                vezes = min(1.0, MAX_LADO_PAGINA / max(largura, altura))
+                folha = (largura * vezes, altura * vezes)
+            else:
+                folha = A4[::-1] if deitar and largura > altura else A4
+            vezes = min(folha[0] / largura, folha[1] / altura)
+            w1, h1 = (largura * vezes, altura * vezes) if ajuste == "maintainAspectRatio" else folha
+            x0, y0 = (folha[0] - w1) / 2, (folha[1] - h1) / 2
+            em_x, em_y = _ORIENTACAO[q.orientacao]
+            sinal_x, sinal_y = -1 if em_x[0] == "-" else 1, -1 if em_y[0] == "-" else 1
+            a, c = (sinal_x * w1, 0) if em_x[-1] == "u" else (0, sinal_x * w1)
+            b, d = (sinal_y * h1, 0) if em_y[-1] == "u" else (0, sinal_y * h1)
+            matriz = (a, b, c, d, x0 + (w1 if sinal_x < 0 else 0), y0 + (h1 if sinal_y < 0 else 0))
+            p[NameObject("/Contents")] = _fluxo(w, b"q " + _cm(matriz) + f"{nome} Do Q".encode("ascii"))
+            p.mediabox = p.cropbox = RectangleObject((0, 0, *folha))
+
+    return _editar(dados, acao, "Não foi possível acertar a posição das imagens do TIFF.")
 
 
 # ---------------------------------------------------------------------------- sobreposição

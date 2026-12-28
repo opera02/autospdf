@@ -5,6 +5,9 @@
 !plataforma/restricoes.txt
 !plataforma/autospdf
 !plataforma/ajustar-pdfcraft.sh
+!plataforma/traco
+plataforma/traco/target
+plataforma/traco/tests
 !upstream/pdfcraft
 upstream/pdfcraft/.git
 upstream/pdfcraft/target

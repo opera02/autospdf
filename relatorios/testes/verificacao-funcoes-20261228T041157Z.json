@@ -1,0 +1,1012 @@
+{
+  "quando": "20261228T041157Z",
+  "url": "https://localhost:9443",
+  "etapas": [
+    {
+      "etapa": "exportar para Word (DOCX baixado como anexo)",
+      "ok": true,
+      "fim": "2026-12-28T04:03:26+00:00"
+    },
+    {
+      "etapa": "certificado de teste cadastrado (PKCS#12 selado)",
+      "ok": true,
+      "fim": "2026-12-28T04:03:27+00:00",
+      "status": 201
+    },
+    {
+      "etapa": "assinatura digital conferida pelo validador do núcleo",
+      "ok": true,
+      "fim": "2026-12-28T04:03:29+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "alterar PDF assinado exige confirmação",
+      "ok": true,
+      "fim": "2026-12-28T04:03:29+00:00",
+      "status": 409
+    },
+    {
+      "etapa": "assinatura digital removida com confirmação e conferida",
+      "ok": true,
+      "fim": "2026-12-28T04:03:30+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "assinatura visual na última página, conferida",
+      "ok": true,
+      "fim": "2026-12-28T04:03:30+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "duas imagens viram um PDF de 2 páginas",
+      "ok": true,
+      "fim": "2026-12-28T04:03:31+00:00",
+      "status": 201,
+      "paginas": 2
+    },
+    {
+      "etapa": "automação tarja e numera (termo some do texto)",
+      "ok": true,
+      "fim": "2026-12-28T04:03:43+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "pasta monitorada dispara a automação no envio",
+      "ok": true,
+      "fim": "2026-12-28T04:03:44+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "lote de 3 arquivos concluído",
+      "ok": true,
+      "fim": "2026-12-28T04:03:46+00:00",
+      "por_estado": {
+        "concluido": 3
+      }
+    },
+    {
+      "etapa": "comentário criado e lido",
+      "ok": true,
+      "fim": "2026-12-28T04:03:46+00:00"
+    },
+    {
+      "etapa": "Word, Excel, PowerPoint e OpenDocument viram PDF com o texto",
+      "ok": true,
+      "fim": "2026-12-28T04:03:49+00:00",
+      "formatos": {
+        "docx": true,
+        "xlsx": true,
+        "pptx": true,
+        "odt": true,
+        "ods": true,
+        "odp": true
+      }
+    },
+    {
+      "etapa": "Word, Excel e PowerPoint de 97-2003 viram PDF com o texto",
+      "ok": true,
+      "fim": "2026-12-28T04:03:50+00:00",
+      "formatos": {
+        "doc": true,
+        "xls": true,
+        "ppt": true
+      }
+    },
+    {
+      "etapa": "arquivo antigo do Office quebrado recusado com explicação",
+      "ok": true,
+      "fim": "2026-12-28T04:03:50+00:00",
+      "status": 422
+    },
+    {
+      "etapa": "recortar, margens, tamanho, N por folha, livreto, página única e pôster",
+      "ok": true,
+      "fim": "2026-12-28T04:03:58+00:00",
+      "paginas": {
+        "recortar": 5,
+        "remover_margens": 5,
+        "redimensionar_paginas": 5,
+        "varias_por_folha": 2,
+        "livreto": 4,
+        "pagina_unica": 1,
+        "poster": 20
+      }
+    },
+    {
+      "etapa": "sobrepor timbre em todas as páginas",
+      "ok": true,
+      "fim": "2026-12-28T04:03:59+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "endireitar páginas (reconhecimento de orientação no núcleo)",
+      "ok": true,
+      "fim": "2026-12-28T04:04:01+00:00",
+      "giros": [
+        0,
+        0
+      ],
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "criar campos de formulário",
+      "ok": true,
+      "fim": "2026-12-28T04:04:01+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "preencher formulário, com valores conferidos",
+      "ok": true,
+      "fim": "2026-12-28T04:04:02+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "editar campos (exclusão de um campo)",
+      "ok": true,
+      "fim": "2026-12-28T04:04:03+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "exportar os dados do formulário em CSV",
+      "ok": true,
+      "fim": "2026-12-28T04:04:05+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "anexar arquivo e baixar o mesmo conteúdo",
+      "ok": true,
+      "fim": "2026-12-28T04:04:06+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "criar portfólio com dois documentos",
+      "ok": true,
+      "fim": "2026-12-28T04:04:07+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "desfazer portfólio (os documentos continuam como anexos)",
+      "ok": true,
+      "fim": "2026-12-28T04:04:08+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "numeração Bates contínua em dois documentos, conferida",
+      "ok": true,
+      "fim": "2026-12-28T04:04:10+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "dividir por quantidade de páginas, conferido",
+      "ok": true,
+      "fim": "2026-12-28T04:04:12+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "dividir por tamanho: nenhuma parte passa do limite",
+      "ok": true,
+      "fim": "2026-12-28T04:04:14+00:00",
+      "tamanhos": [
+        326228,
+        326220,
+        326222
+      ],
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "dividir por capítulos, com o título no nome e o início preservado",
+      "ok": true,
+      "fim": "2026-12-28T04:04:15+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "dividir páginas em seções",
+      "ok": true,
+      "fim": "2026-12-28T04:04:16+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "dividir na folha separadora com QR Code, que é retirada",
+      "ok": true,
+      "fim": "2026-12-28T04:04:18+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "HTML, Markdown, e-mail, SVG, EPUB e CBZ viram PDF sem buscar nada fora do arquivo",
+      "ok": true,
+      "fim": "2026-12-28T04:04:33+00:00",
+      "formatos": {
+        "html": true,
+        "md": true,
+        "eml": true,
+        "svg": true,
+        "epub": true,
+        "cbz": true
+      }
+    },
+    {
+      "etapa": "formato desconhecido recusado com explicação",
+      "ok": true,
+      "fim": "2026-12-28T04:04:33+00:00",
+      "status": 422
+    },
+    {
+      "etapa": "PDF para PowerPoint, Excel, CSV, HTML, XML, EPUB e CBZ, conferidos",
+      "ok": true,
+      "fim": "2026-12-28T04:04:42+00:00",
+      "formatos": {
+        "powerpoint": true,
+        "excel": true,
+        "csv": true,
+        "html": true,
+        "xml": true,
+        "epub": true,
+        "cbz": true
+      }
+    },
+    {
+      "etapa": "cabeçalho e rodapé só nas páginas pedidas, com o número real, conferidos",
+      "ok": true,
+      "fim": "2026-12-28T04:04:43+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "lacunas de um formulário impresso são detectadas e viram campos",
+      "ok": true,
+      "fim": "2026-12-28T04:04:44+00:00",
+      "status": 200,
+      "detectados": 2,
+      "criados": 2
+    },
+    {
+      "etapa": "ordem para IA escondida na página encontrada",
+      "ok": true,
+      "fim": "2026-12-28T04:04:45+00:00",
+      "comandos": {
+        "alto": 1,
+        "baixo": 0,
+        "medio": 0,
+        "a_mais": 0,
+        "veredito": "risco",
+        "escondidos": 1
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "súmula conferida e artigo que não existe apontado",
+      "ok": true,
+      "fim": "2026-12-28T04:04:45+00:00",
+      "citacoes": {
+        "Art. 5.000 do CPC": "erro",
+        "Súmula 7 do STJ": "confere"
+      },
+      "internet": "nao_instalada"
+    },
+    {
+      "etapa": "Word do computador verificado sem ficar guardado",
+      "ok": true,
+      "fim": "2026-12-28T04:04:46+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "campo sem preencher e data impossível apontados",
+      "ok": true,
+      "fim": "2026-12-28T04:04:46+00:00",
+      "revisao": 2,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "substituir cores (alto contraste) mantém o texto pesquisável",
+      "ok": true,
+      "fim": "2026-12-28T04:04:47+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "inverter todas as cores vira imagem e avisa",
+      "ok": true,
+      "fim": "2026-12-28T04:04:54+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "efeito de digitalização: uma imagem por página, sem texto",
+      "ok": true,
+      "fim": "2026-12-28T04:04:58+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "remover imagens preserva o texto",
+      "ok": true,
+      "fim": "2026-12-28T04:04:59+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "extrair imagens em ZIP com nomes neutros",
+      "ok": true,
+      "fim": "2026-12-28T04:05:00+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "separar fotos digitalizadas",
+      "ok": true,
+      "fim": "2026-12-28T04:05:09+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "adicionar imagem só na página pedida",
+      "ok": true,
+      "fim": "2026-12-28T04:05:10+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "carimbo de texto literal na página pedida",
+      "ok": true,
+      "fim": "2026-12-28T04:05:12+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "marca d'água com imagem em todas as páginas",
+      "ok": true,
+      "fim": "2026-12-28T04:05:13+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "comprimir até um tamanho: o arquivo cabe no que foi pedido",
+      "ok": true,
+      "fim": "2026-12-28T04:06:03+00:00",
+      "antes": 6510736,
+      "limite": 3906000,
+      "depois": 70316,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "comprimir oferece o preto e branco puro e a abertura rápida",
+      "ok": true,
+      "fim": "2026-12-28T04:06:03+00:00",
+      "faltam": []
+    },
+    {
+      "etapa": "comprimir em preto e branco: as três folhas passam a 1 bit por ponto",
+      "ok": true,
+      "fim": "2026-12-28T04:06:05+00:00",
+      "antes": 6510736,
+      "depois": 6434,
+      "bits": [
+        1,
+        1,
+        1
+      ],
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "comprimir com abertura rápida: o arquivo sai linearizado",
+      "ok": true,
+      "fim": "2026-12-28T04:06:07+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "comprimir o que já está compacto não cria versão",
+      "ok": true,
+      "fim": "2026-12-28T04:06:10+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "imprimir: o PDF vai inteiro para o leitor, só em página da plataforma e sem o nome do arquivo",
+      "ok": true,
+      "fim": "2026-12-28T04:06:11+00:00",
+      "status": 200,
+      "cabecalhos": {
+        "content-disposition": "inline",
+        "x-frame-options": "SAMEORIGIN",
+        "content-security-policy": "frame-ancestors 'self'"
+      }
+    },
+    {
+      "etapa": "a página da plataforma continua fora de quadros",
+      "ok": true,
+      "fim": "2026-12-28T04:06:11+00:00",
+      "x_frame_options": "DENY"
+    },
+    {
+      "etapa": "imprimir o arquivo de outra pessoa é recusado",
+      "ok": true,
+      "fim": "2026-12-28T04:06:13+00:00"
+    },
+    {
+      "etapa": "imprimir PDF que pede senha explica o motivo",
+      "ok": true,
+      "fim": "2026-12-28T04:06:14+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "tarjar por tipo de dado: CPF, e-mail e telefone saem, o resto do texto fica",
+      "ok": true,
+      "fim": "2026-12-28T04:06:15+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "a restrição de imprimir vale também na plataforma",
+      "ok": true,
+      "fim": "2026-12-28T04:06:16+00:00",
+      "status": 422
+    },
+    {
+      "etapa": "remover senha com a senha de permissões tira as restrições",
+      "ok": true,
+      "fim": "2026-12-28T04:06:18+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "carimbo preenche o número e o total de páginas",
+      "ok": true,
+      "fim": "2026-12-28T04:06:19+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "comparar pela aparência acha o carimbo nas duas páginas",
+      "ok": true,
+      "fim": "2026-12-28T04:06:21+00:00",
+      "resumo": {
+        "modo": "aparencia",
+        "iguais": 0,
+        "alteradas": 2,
+        "paginas_a": 2,
+        "paginas_b": 2
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "QR Code desenhado e conferido só na página pedida",
+      "ok": true,
+      "fim": "2026-12-28T04:06:22+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "unir com índice: a primeira folha lista os arquivos, e o resto continua",
+      "ok": true,
+      "fim": "2026-12-28T04:06:23+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "remover comentários",
+      "ok": true,
+      "fim": "2026-12-28T04:06:25+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "digitalização mais escura, com a folha conferida",
+      "ok": true,
+      "fim": "2026-12-28T04:06:32+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "mensagem do Outlook (.msg) vira PDF",
+      "ok": true,
+      "fim": "2026-12-28T04:06:33+00:00",
+      "status": 201
+    },
+    {
+      "etapa": "dois arquivos baixados num ZIP, inteiros e com nomes diferentes",
+      "ok": true,
+      "fim": "2026-12-28T04:06:33+00:00",
+      "status": 200
+    },
+    {
+      "etapa": "procurar no PDF aberto acha o termo e o lugar dele na página",
+      "ok": true,
+      "fim": "2026-12-28T04:06:33+00:00",
+      "status": 200,
+      "achadas": [
+        [
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "etapa": "o OCR oferece o espanhol",
+      "ok": true,
+      "fim": "2026-12-28T04:06:37+00:00",
+      "idiomas": [
+        "por",
+        "eng",
+        "spa"
+      ]
+    },
+    {
+      "etapa": "OCR em espanhol",
+      "ok": true,
+      "fim": "2026-12-28T04:07:03+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "OCR com limpeza só para ler",
+      "ok": true,
+      "fim": "2026-12-28T04:07:23+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "OCR com limpeza também no arquivo entregue",
+      "ok": true,
+      "fim": "2026-12-28T04:07:35+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "endireitar: a folha digitalizada que estava de lado volta a ficar de pé",
+      "ok": true,
+      "fim": "2026-12-28T04:07:52+00:00",
+      "conferencia": {
+        "estado": "nao_aplicavel",
+        "resumo": "Página girada: 1."
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "endireitar: num lote com folhas de lado, de cabeça para baixo e com carimbo, só giram as que precisam",
+      "ok": true,
+      "fim": "2026-12-28T04:08:33+00:00",
+      "giros": [
+        0,
+        0,
+        270,
+        180,
+        90,
+        180,
+        0
+      ],
+      "conferencia": {
+        "estado": "nao_aplicavel",
+        "resumo": "Páginas giradas: 3, 4, 5 e 6."
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "converter para CMYK: não sobra RGB e o texto continua",
+      "ok": true,
+      "fim": "2026-12-28T04:08:35+00:00",
+      "avisos": null,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "propriedades do PDF (resumo sem o título do documento)",
+      "ok": true,
+      "fim": "2026-12-28T04:08:35+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "PDF comum não passa na verificação de PDF/A",
+      "ok": true,
+      "fim": "2026-12-28T04:08:36+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "PDF convertido para PDF/A passa na verificação",
+      "ok": true,
+      "fim": "2026-12-28T04:08:46+00:00",
+      "resumo": {
+        "Declara PDF/A": "Sim",
+        "Padrão": "PDF/A-ISO 19005-2:2011B compliant",
+        "Conforme": "Sim",
+        "Falhas": 0,
+        "Avisos": 0
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "JavaScript listado (inclusive o que roda ao abrir), sem executar",
+      "ok": true,
+      "fim": "2026-12-28T04:08:47+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "fontes incorporadas e conferidas",
+      "ok": true,
+      "fim": "2026-12-28T04:08:48+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "renomear pelo título sem criar versão",
+      "ok": true,
+      "fim": "2026-12-28T04:08:50+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "comentários gravados como notas no PDF",
+      "ok": true,
+      "fim": "2026-12-28T04:08:51+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "OCR lê a página digitalizada com a confiança de cada palavra (o texto fica só no relatório)",
+      "ok": true,
+      "fim": "2026-12-28T04:08:57+00:00",
+      "resumo": {
+        "media": 95.2,
+        "idioma": "pt",
+        "palavras": 6,
+        "suspeitas": 0,
+        "paginas_lidas": 1,
+        "paginas_puladas": 0
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "a leitura do OCR só vale para a versão lida",
+      "ok": true,
+      "fim": "2026-12-28T04:08:57+00:00",
+      "status": 422
+    },
+    {
+      "etapa": "revisão do OCR aplicada: correção pesquisável e palavra removida, conferidas sem mudar a imagem",
+      "ok": true,
+      "fim": "2026-12-28T04:09:00+00:00",
+      "achadas": [
+        2,
+        3
+      ],
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "OCR de 23 páginas em blocos: cada página no seu lugar, com marcadores e anexos",
+      "ok": true,
+      "fim": "2026-12-28T04:10:55+00:00",
+      "lidas": 23,
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "lista em páginas traz todos os arquivos, sem repetir",
+      "ok": true,
+      "fim": "2026-12-28T04:10:57+00:00",
+      "paginas": 17,
+      "vistos": 116,
+      "total": 116
+    },
+    {
+      "etapa": "busca por nome no servidor, sem diferenciar maiúsculas nem acentos",
+      "ok": true,
+      "fim": "2026-12-28T04:10:57+00:00",
+      "totais": [
+        3,
+        3,
+        3
+      ]
+    },
+    {
+      "etapa": "informação oculta contada por categoria, sem o conteúdo",
+      "ok": true,
+      "fim": "2026-12-28T04:10:58+00:00",
+      "resumo": {
+        "Itens ocultos": 2,
+        "Categorias com itens": 1,
+        "Versões anteriores dentro do arquivo": 0
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "acessibilidade verificada pelas 32 regras",
+      "ok": true,
+      "fim": "2026-12-28T04:10:59+00:00",
+      "resumo": {
+        "Aprovadas": 22,
+        "Reprovadas": 4,
+        "Conferir manualmente": 5,
+        "Não verificadas": 1
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "acessibilidade corrigida (título, idioma, marcação) e conferida",
+      "ok": true,
+      "fim": "2026-12-28T04:11:01+00:00",
+      "conferencia": {
+        "depois": {
+          "aprovadas": 26,
+          "reprovadas": 0,
+          "conferir_manualmente": 5
+        },
+        "estado": "conferida",
+        "marcacao": "aplicada",
+        "ferramenta": "pypdf (leitura independente) e verificador do PdfCraft",
+        "reprovadas_depois": []
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "texto substituído só na página pedida, conferido",
+      "ok": true,
+      "fim": "2026-12-28T04:11:02+00:00",
+      "conferencia": {
+        "estado": "conferida",
+        "leitor": "pypdf",
+        "paginas": [
+          2
+        ],
+        "ignorados": {},
+        "substituidos": 1
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "trecho destacado nas duas páginas, com autor e o texto intacto",
+      "ok": true,
+      "fim": "2026-12-28T04:11:02+00:00",
+      "conferencia": {
+        "estado": "conferida",
+        "leitor": "pypdf",
+        "paginas": [
+          1,
+          2
+        ],
+        "anotacoes": 2,
+        "ocorrencias": 2,
+        "busca_completa": true,
+        "anotacoes_novas": 2
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "caixa de texto na área desenhada, letras pretas sobre a cor escolhida",
+      "ok": true,
+      "fim": "2026-12-28T04:11:04+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "parágrafos lidos para edição (o texto fica só no relatório cifrado)",
+      "ok": true,
+      "fim": "2026-12-28T04:11:05+00:00",
+      "resumo": {
+        "paginas": 1,
+        "paragrafos": 3,
+        "recortados": 0
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "parágrafo que não existe na leitura é recusado antes da fila",
+      "ok": true,
+      "fim": "2026-12-28T04:11:05+00:00",
+      "status": 422
+    },
+    {
+      "etapa": "parágrafos editados (tamanho, negrito, cor, centro e texto) e um apagado, conferidos pelo pypdf",
+      "ok": true,
+      "fim": "2026-12-28T04:11:06+00:00",
+      "conferencia": {
+        "estado": "conferida",
+        "fontes": [
+          "Helvetica"
+        ],
+        "movidos": 0,
+        "paginas": 1,
+        "editados": 3,
+        "removidos": 1,
+        "ferramenta": "PdfCraft (text_edit) e pypdf",
+        "sobreposicoes": [],
+        "paginas_editadas": [
+          1
+        ]
+      },
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "a leitura dos parágrafos só vale para a versão lida",
+      "ok": true,
+      "fim": "2026-12-28T04:11:06+00:00",
+      "status": 422
+    },
+    {
+      "etapa": "Office com macro recusado, com os riscos e a declaração",
+      "ok": true,
+      "fim": "2026-12-28T04:11:06+00:00",
+      "status": 409
+    },
+    {
+      "etapa": "com o aceite, o arquivo com macro vira PDF",
+      "ok": true,
+      "fim": "2026-12-28T04:11:07+00:00",
+      "status": 201
+    },
+    {
+      "etapa": "JavaScript do PDF recusado sem o aceite",
+      "ok": true,
+      "fim": "2026-12-28T04:11:07+00:00",
+      "status": 409
+    },
+    {
+      "etapa": "com o aceite, o cálculo do formulário roda no verificador e o pedido de abrir endereço só é relatado",
+      "ok": true,
+      "fim": "2026-12-28T04:11:09+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "mão livre, seta, nuvem e carimbo em português gravados como anotações",
+      "ok": true,
+      "fim": "2026-12-28T04:11:10+00:00",
+      "tipos": [
+        "/Ink",
+        "/Line",
+        "/Polygon",
+        "/Stamp"
+      ],
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "página da web desligada por padrão",
+      "ok": true,
+      "fim": "2026-12-28T04:11:10+00:00"
+    },
+    {
+      "etapa": "pasta criada, com subpasta, e renomeada com o que está dentro",
+      "ok": true,
+      "fim": "2026-12-28T04:11:11+00:00",
+      "status": [
+        201,
+        201,
+        200
+      ]
+    },
+    {
+      "etapa": "só a pasta vazia pode ser excluída",
+      "ok": true,
+      "fim": "2026-12-28T04:11:11+00:00",
+      "com_arquivo": 409,
+      "vazias": [
+        200,
+        200
+      ]
+    },
+    {
+      "etapa": "pasta monitorada não mexe em PDF assinado sem o aceite",
+      "ok": true,
+      "fim": "2026-12-28T04:11:11+00:00"
+    },
+    {
+      "etapa": "ligar a opção pede a leitura e o aceite dos riscos",
+      "ok": true,
+      "fim": "2026-12-28T04:11:11+00:00",
+      "status": 409
+    },
+    {
+      "etapa": "com o aceite, o PDF assinado é processado em arquivo novo e o original não muda",
+      "ok": true,
+      "fim": "2026-12-28T04:11:13+00:00",
+      "estado": "concluido",
+      "erro": null
+    },
+    {
+      "etapa": "página retirada não fica dentro do arquivo (remover, reordenar, organizar e dividir)",
+      "ok": true,
+      "fim": "2026-12-28T04:11:18+00:00",
+      "sobrou": {
+        "remover_paginas": false,
+        "reorganizar_paginas": false,
+        "organizar_paginas": false,
+        "dividir": false
+      }
+    },
+    {
+      "etapa": "toda ferramenta explica o que faz e quando usar",
+      "ok": true,
+      "fim": "2026-12-28T04:11:18+00:00",
+      "ferramentas": 98,
+      "sem": []
+    },
+    {
+      "etapa": "cada pessoa vê as notificações por e-mail e escolhe quais recebe",
+      "ok": true,
+      "fim": "2026-12-28T04:11:18+00:00",
+      "envio_ligado": false
+    },
+    {
+      "etapa": "políticas obrigatórias desligadas numa instalação nova e só a administração altera",
+      "ok": true,
+      "fim": "2026-12-28T04:11:22+00:00",
+      "status": 200,
+      "dora": 403
+    },
+    {
+      "etapa": "registros dos contêineres sem nomes de arquivos, campos, anexos ou valores",
+      "ok": true,
+      "fim": "2026-12-28T04:11:38+00:00",
+      "linhas": 3751,
+      "servicos": []
+    },
+    {
+      "etapa": "painel de uso registra a conta de teste",
+      "ok": true,
+      "fim": "2026-12-28T04:11:41+00:00",
+      "trabalhos": 105
+    },
+    {
+      "etapa": "métricas só para a administração, sem nomes",
+      "ok": true,
+      "fim": "2026-12-28T04:11:44+00:00",
+      "status": 200
+    },
+    {
+      "etapa": "interface servida é a desta versão do código, e o endereço muda com ela",
+      "ok": true,
+      "fim": "2026-12-28T04:11:49+00:00",
+      "diferentes": []
+    },
+    {
+      "etapa": "senha redefinida: sessão antiga cai e a nova senha é provisória",
+      "ok": true,
+      "fim": "2026-12-28T04:11:57+00:00",
+      "sessao_antiga": 401,
+      "troca_exigida": true
+    }
+  ],
+  "resultado": "ok"
+}

@@ -126,7 +126,7 @@ def _paginas(r: PdfReader) -> list[tuple]:
         conteudo = pg.get_contents()
         anotacoes = [(str(a.get("/Subtype")), _acoes(a, saldo), () if a.get("/Subtype") == "/Widget" else (_lugar(a), str(a.get("/Contents") or "")))
                      for a in (x.get_object() for x in pg.get("/Annots") or [])]
-        saida.append((hashlib.sha256(conteudo.get_data() if conteudo else b"").hexdigest(), [round(float(v), 2) for v in pg.mediabox], pg.rotation, anotacoes))
+        saida.append((hashlib.sha256(conteudo.get_data() if conteudo is not None else b"").hexdigest(), [round(float(v), 2) for v in pg.mediabox], pg.rotation, anotacoes))
     return saida
 
 

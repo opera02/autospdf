@@ -32,7 +32,7 @@ def test_desativar_usuario_revoga_sessoes_e_chaves(app, admin):
     assert admin.patch(f"/api/v1/usuarios/{uid}", json={"ativo": True}).status_code == 200
     assert TestClient(app).post("/api/v1/sessao", json={"email": "fabio@teste.local", "senha": fabio.senha}).status_code == 200
     assert api.get("/api/v1/arquivos").status_code == 401  # reativar não ressuscita a chave antiga
-    acoes = [x["acao"] for x in admin.get("/api/v1/auditoria", params={"alvo_id": uid}).json()["registros"]]
+    acoes = [x["acao"] for x in admin.get("/api/v1/auditoria").json()["registros"] if x["objeto_id"] == uid]
     assert acoes.count("usuario.alterar") == 2
 
 
@@ -54,7 +54,7 @@ def test_exclusao_exige_confirmacao_e_revoga_compartilhamentos(contas, pdfs, adm
         assert quem.get(f"/api/v1/versoes/{vid}/conteudo").status_code == 404
     assert d["id"] not in {x["id"] for x in ana.get("/api/v1/arquivos").json()["arquivos"]}
     assert d["id"] not in {x["id"] for x in bruno.get("/api/v1/arquivos", params={"escopo": "compartilhados"}).json()["arquivos"]}
-    acoes = [x["acao"] for x in admin.get("/api/v1/auditoria", params={"alvo_id": d["id"]}).json()["registros"]]
+    acoes = [x["acao"] for x in admin.get("/api/v1/auditoria").json()["registros"] if x["objeto_id"] == d["id"]]
     assert "documento.excluir" in acoes
 
 

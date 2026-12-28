@@ -202,27 +202,61 @@ class CursorInvalido(ValueError):
     mensagem = "A posição informada para continuar a lista não é válida. Recomece a listagem."
 
 
-def _cursor(d: dict) -> str:
-    return base64.urlsafe_b64encode(f"{d['criado_em'].isoformat()}|{d['id']}".encode()).decode().rstrip("=")
+def _chave_do_nome(expressao: str) -> str:
+    """SQL da ordem por nome: sem acento nem maiúscula, e cada número preenchido com zeros até 15 casas, para "Doc. 2" vir antes de
+    "Doc. 10". Só com funções nativas. `COLLATE "C"`: a mesma ordem em qualquer instalação. A dos arquivos fica gravada em
+    documentos.nome_ordem (migração 031, a mesma expressão); aqui ela serve ao nome que vem no cursor."""
+    cheio = f"regexp_replace({_sem_acentos(expressao)}, '([0-9]+)', '000000000000000\\1', 'g')"
+    return f"regexp_replace({cheio}, '0*([0-9]{{15}})', '\\1', 'g')" + ' COLLATE "C"'
 
 
-def _ler_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
+_TAMANHO_ATUAL = "(SELECT v.tamanho FROM versoes v WHERE v.documento_id = d.id ORDER BY v.numero DESC LIMIT 1)"
+# ordem pedida -> (o que ordena, sentido). O id desempata sempre, no mesmo sentido.
+ORDENS = {"recentes": ("d.criado_em", "DESC"), "antigos": ("d.criado_em", "ASC"), "nome": ("d.nome_ordem", "ASC"),
+          "nome_desc": ("d.nome_ordem", "DESC"), "tamanho": (_TAMANHO_ATUAL, "DESC")}
+
+
+def _cursor(d: dict, ordem: str) -> str:
+    """Aponta para o último item da página: o id e o valor que ordena. Nas ordens por nome o valor é o nome, por isso essas ordens
+    só existem na rota em que o cursor vai no corpo do pedido."""
+    if ordem == "recentes":
+        texto = f"{d['criado_em'].isoformat()}|{d['id']}"   # o formato de sempre
+    else:
+        valor = {"antigos": d["criado_em"].isoformat(), "tamanho": d.get("tamanho")}.get(ordem, d["nome"])
+        texto = f"{ordem}|{d['id']}|{valor}"
+    return base64.urlsafe_b64encode(texto.encode()).decode().rstrip("=")
+
+
+def _ler_cursor(cursor: str, ordem: str) -> tuple[object, uuid.UUID]:
     try:
-        em, _, did = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("ascii").partition("|")
-        data = datetime.fromisoformat(em)
-        if data.tzinfo is None:
-            raise ValueError("data sem fuso")
-        return data, uuid.UUID(did)
+        texto = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode("utf-8")
+        if ordem == "recentes":
+            valor, _, did = texto.partition("|")
+        else:
+            de, did, valor = texto.split("|", 2)
+            if de != ordem:
+                raise ValueError("cursor de outra ordem")
+        if ordem in ("recentes", "antigos"):
+            valor = datetime.fromisoformat(valor)
+            if valor.tzinfo is None:
+                raise ValueError("data sem fuso")
+        elif ordem == "tamanho":
+            valor = int(valor)
+            if not 0 <= valor < 2**62:
+                raise ValueError("tamanho fora do possível")
+        elif "\x00" in valor:
+            raise ValueError("nome inválido")
+        return valor, uuid.UUID(did)
     except ValueError:
         raise CursorInvalido(CursorInvalido.mensagem) from None
 
 
 def listar_documentos(conexao, p: Principal, *, escopo: str = "todos", nome: str = "", pasta: str | None = None,
                       dono_id: uuid.UUID | None = None, documentos: list[uuid.UUID] | None = None, versoes: list[uuid.UUID] | None = None,
-                      cursor: str | None = None, limite: int = MAX_PAGINA) -> tuple[list[dict], int, str | None]:
-    """Uma página dos documentos que `p` pode ler, do mais novo para o mais antigo, com o total do filtro e o cursor da
-    página seguinte (None no fim). A autorização entra na própria consulta: nem o total conta o que a conta não lê.
-    O cursor aponta para (criado_em, id) do último item, então criar ou excluir arquivos não desloca as páginas.
+                      cursor: str | None = None, limite: int = MAX_PAGINA, ordem: str = "recentes") -> tuple[list[dict], int, str | None]:
+    """Uma página dos documentos que `p` pode ler, na `ordem` pedida (ORDENS), com o total do filtro e o cursor da página
+    seguinte (None no fim). A autorização entra na própria consulta: nem o total conta o que a conta não lê.
+    O cursor aponta para o valor que ordena e o id do último item, então criar ou excluir arquivos não desloca as páginas.
     `nome` procura um trecho, sem diferenciar maiúsculas nem acentos; `pasta` inclui as subpastas."""
     cond = ["d.excluido_em IS NULL", PODE_LER]
     params: dict = {"u": p.usuario_id, "limite": limite + 1}
@@ -247,17 +281,23 @@ def listar_documentos(conexao, p: Principal, *, escopo: str = "todos", nome: str
         params["versoes"] = versoes
     onde = " AND ".join(cond)
     total = conexao.execute(f"SELECT count(*) AS n FROM documentos d WHERE {onde}", params).fetchone()["n"]
+    chave, sentido = ORDENS[ordem]
     if cursor is not None:
-        params["em"], params["id"] = _ler_cursor(cursor)
-        onde += " AND (d.criado_em, d.id) < (%(em)s, %(id)s)"
+        params["valor"], params["id"] = _ler_cursor(cursor, ordem)
+        valor = "%(valor)s"
+        if ordem.startswith("nome"):
+            valor = _chave_do_nome("%(valor)s::text")
+            params["acentos"] = _ACENTOS
+        onde += f" AND ({chave}, d.id) {'>' if sentido == 'ASC' else '<'} ({valor}, %(id)s)"
+    tamanho = f", {_TAMANHO_ATUAL} AS tamanho" if ordem == "tamanho" else ""
     docs = conexao.execute(
         f"""SELECT d.id, d.nome, d.pasta, d.dono_id, d.criado_em, u.nome AS dono_nome, (d.dono_id = %(u)s) AS sou_dono,
-                   {MEU_PAPEL} AS meu_papel
+                   {MEU_PAPEL} AS meu_papel{tamanho}
               FROM documentos d JOIN usuarios u ON u.id = d.dono_id
-             WHERE {onde} ORDER BY d.criado_em DESC, d.id DESC LIMIT %(limite)s""", params).fetchall()
+             WHERE {onde} ORDER BY {chave} {sentido}, d.id {sentido} LIMIT %(limite)s""", params).fetchall()
     tem_mais = len(docs) > limite
     docs = docs[:limite]
-    return docs, total, _cursor(docs[-1]) if tem_mais else None
+    return docs, total, _cursor(docs[-1], ordem) if tem_mais else None
 
 
 def resumo_documentos(conexao, p: Principal) -> dict:

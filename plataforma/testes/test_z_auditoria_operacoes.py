@@ -159,7 +159,7 @@ def test_texto_por_pagina_aceita_limites_menores_para_a_consulta():
 
 # ---------------------------------------------------------------------------- comparação
 def _comparar(monkeypatch, a: list[str], b: list[str]) -> dict:
-    monkeypatch.setattr(ferramentas_pdf, "texto_por_pagina", lambda dados: list(a if dados == b"a" else b))
+    monkeypatch.setattr(ferramentas_pdf, "texto_por_pagina", lambda dados, **_: list(a if dados == b"a" else b))
     return ferramentas_pdf.comparar(b"a", b"b")
 
 

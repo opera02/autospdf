@@ -29,6 +29,7 @@ import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import zip_longest
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlsplit
 
@@ -160,7 +161,10 @@ class Buscador:
         ips = list(dict.fromkeys(a[4][0] for a in achados))
         if not ips or not all(endereco_publico(ip) for ip in ips):
             raise ColetaRecusada("endereco_recusado", "Este endereço aponta para uma rede interna e não pode ser aberto.")
-        return sorted(ips, key=lambda ip: ":" in ip)[:3]     # IPv4 primeiro: é o que as redes de contêiner costumam ter
+        # Na ordem do sistema, que põe na frente o que a máquina alcança (num contêiner sem IPv6, o IPv4). As famílias se alternam para
+        # que os endereços de uma, que podem ser muitos, não escondam os da outra.
+        iguais, outros = ([ip for ip in ips if ((":" in ip) == (":" in ips[0])) is igual] for igual in (True, False))
+        return [ip for par in zip_longest(iguais, outros) for ip in par if ip][:4]
 
     def _abrir(self, esquema: str, host: str, porta: int) -> socket.socket:
         for ip in self._enderecos(host, porta):
@@ -250,7 +254,7 @@ class Buscador:
                 raise grande
             partes.append(bloco)
             self.restante()
-        if r.length:
+        if r.length or bruto and abrir and not abrir.eof:      # faltou um pedaço
             raise http.client.IncompleteRead(b"", r.length)
         with self._trava:
             self.sobra -= total

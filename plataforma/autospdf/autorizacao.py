@@ -95,12 +95,14 @@ def escopos_da_sessao(papel: str) -> frozenset[str]:
     return frozenset(todos)
 
 
+# A validade é conferida pela hora do comando: now() é a hora em que a transação começou, e a montagem de um arquivo grande dura minutos
+# (ADR 81). Um acesso que venceu nesse meio-tempo passaria.
 _ACESSO_COMPARTILHADO = """
     EXISTS (
         SELECT 1 FROM compartilhamentos c
          WHERE c.documento_id = d.id
            AND c.revogado_em IS NULL
-           AND (c.expira_em IS NULL OR c.expira_em > now())
+           AND (c.expira_em IS NULL OR c.expira_em > statement_timestamp())
            AND ( (c.tipo = 'usuario' AND c.alvo_usuario_id = %(u)s)
               OR (c.tipo = 'equipe' AND c.alvo_equipe_id IN
                     (SELECT equipe_id FROM membros_equipe WHERE usuario_id = %(u)s)) )
@@ -121,7 +123,7 @@ MEU_PAPEL = """
         SELECT c.papel FROM compartilhamentos c
          WHERE c.documento_id = d.id
            AND c.revogado_em IS NULL
-           AND (c.expira_em IS NULL OR c.expira_em > now())
+           AND (c.expira_em IS NULL OR c.expira_em > statement_timestamp())
            AND ( (c.tipo = 'usuario' AND c.alvo_usuario_id = %(u)s)
               OR (c.tipo = 'equipe' AND c.alvo_equipe_id IN
                     (SELECT equipe_id FROM membros_equipe WHERE usuario_id = %(u)s)) )
@@ -188,7 +190,7 @@ def principal_do_usuario(conexao, usuario_id: uuid.UUID, canal: str = "automacao
     """Reconstrói o principal de quem pediu um trabalho, para reconferir o acesso na execução. Com `escopos`, vale só o que
     a credencial do pedido podia fazer; com `chave_id`, a chave precisa continuar ativa e dentro do prazo."""
     if chave_id is not None and conexao.execute("""SELECT 1 FROM chaves_api WHERE id = %s AND usuario_id = %s AND revogada_em IS NULL
-                                                    AND (expira_em IS NULL OR expira_em > now())""",
+                                                    AND (expira_em IS NULL OR expira_em > statement_timestamp())""",
                                                 (chave_id, usuario_id)).fetchone() is None:
         raise NaoEncontrado("trabalho.executar", "chave_api", chave_id, "chave_revogada")
     u = conexao.execute("""SELECT u.id, u.papel, u.ativo, u.nome, u.organizacao_id, o.principal AS org_principal

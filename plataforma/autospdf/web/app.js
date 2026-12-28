@@ -4,6 +4,7 @@
 import { $, api, app, avisar, el, estado, fecharMenu } from "./base.js";
 import { icone } from "./icones.js";
 import "./bancada.js";
+import "./varios.js";
 import "./ferramentas.js";
 import "./assinatura.js";
 import "./campos.js";
@@ -43,6 +44,7 @@ function mostrarTela(id) {
   const avisos = $("#avisos");
   if (id !== "app") avisos.replaceChildren();
   avisos.hidden = id !== "app";
+  if (id !== "app") app.esquecerImpressao();
 }
 
 app.mostrarLogin = () => {

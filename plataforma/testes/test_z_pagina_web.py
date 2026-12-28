@@ -341,3 +341,12 @@ def test_servico_exige_o_segredo_e_devolve_a_pagina(buscador, monkeypatch):
         assert e.value.codigo == "coletor_indisponivel"
     finally:
         s.shutdown()
+
+@pytest.mark.parametrize("ordem, esperado", [
+    (["2606:4700::1", "2606:4700::2", "2606:4700::3", "2606:4700::4", "1.1.1.1", "1.0.0.1"], ["2606:4700::1", "1.1.1.1", "2606:4700::2", "1.0.0.1"]),
+    (["1.1.1.1", "1.0.0.1", "2606:4700::1"], ["1.1.1.1", "2606:4700::1", "1.0.0.1"]),       # máquina sem IPv6: o sistema põe o IPv4 na frente
+    (["1.1.1.1"], ["1.1.1.1"])])
+def test_enderecos_na_ordem_do_sistema_sem_uma_familia_esconder_a_outra(ordem, esperado):
+    """Forçar IPv4 fazia a máquina sair por um endereço que o navegador dela não usa, e há site que recusa um e aceita o outro."""
+    b = coletor.Buscador(resolver=lambda host, porta, **k: [(0, 0, 0, "", (ip, porta)) for ip in ordem])
+    assert b._enderecos("fonte.teste", 443) == esperado

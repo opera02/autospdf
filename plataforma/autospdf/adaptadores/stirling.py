@@ -52,6 +52,20 @@ class Stirling:
         self._host = urlsplit(self.url).hostname or ""
         self.timeout_s = timeout_s
         self._cliente = httpx.Client(timeout=httpx.Timeout(timeout_s, connect=10.0))
+        self._idiomas: tuple[float, frozenset[str] | None] = (0.0, None)   # (vale até quando, idiomas)
+
+    def idiomas_ocr(self) -> frozenset[str] | None:
+        """Idiomas de OCR instalados no núcleo; None quando ele não respondeu. O núcleo descarta calado o que não tem."""
+        ate, idiomas = self._idiomas
+        if time.monotonic() >= ate:
+            try:
+                r = self._cliente.get(f"{self.url}/api/v1/ui-data/ocr-pdf", timeout=3)
+                r.raise_for_status()
+                idiomas = frozenset(str(x) for x in r.json()["languages"])
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                idiomas = None
+            self._idiomas = (time.monotonic() + (300 if idiomas else 15), idiomas)
+        return idiomas
 
     def status(self) -> dict:
         r = self._cliente.get(f"{self.url}/api/v1/info/status", timeout=5)
@@ -168,12 +182,13 @@ class Stirling:
             raise ErroNucleo("resposta_invalida", "Não foi possível gerar a miniatura.", tecnico=r.tipo)
         return r.conteudo
 
-    def imagens_paginas(self, dados, inicio: int, fim: int, dpi: int, max_bytes: int = 64 * 1024 * 1024) -> list[bytes]:
+    def imagens_paginas(self, dados, inicio: int, fim: int, dpi: int, max_bytes: int = 64 * 1024 * 1024,
+                        cinza: bool = False) -> list[bytes]:
         """PNG de cada página de inicio a fim (inclusive), na ordem, via /api/v1/convert/pdf/img. `dados` como em miniatura."""
         r = self.chamar(
             "/api/v1/convert/pdf/img", [("documento.pdf", dados)],
             {"imageFormat": "png", "singleOrMultiple": "multiple", "pageNumbers": f"{inicio}-{fim}" if fim > inicio else str(inicio),
-             "dpi": str(dpi), "colorType": "color", "includeAnnotations": "true"},  # carimbos, notas e campos preenchidos
+             "dpi": str(dpi), "colorType": "greyscale" if cinza else "color", "includeAnnotations": "true"},  # carimbos, notas e campos preenchidos
             timeout_s=120, max_resposta=max_bytes,
         )
         if r.conteudo.startswith(b"\x89PNG"):
@@ -203,13 +218,14 @@ class Stirling:
                 imagens.append(png)
         return imagens
 
-    def assinar(self, dados: bytes, p12: bytes, campos: list[tuple[str, str]], timeout_s: int | None = None) -> bytes:
+    def assinar(self, dados: bytes, p12: bytes, campos: list[tuple[str, str]], timeout_s: int | None = None,
+                rubrica: tuple[str, bytes, str] | None = None) -> bytes:
         """cert-sign com o PKCS#12 do usuário (certType=PKCS12 vem nos campos). A senha vai só nesta chamada, pela rede
-        interna isolada; o núcleo não guarda o certificado."""
+        interna isolada; o núcleo não guarda o certificado. `rubrica`: nome, bytes e tipo da imagem do carimbo."""
         if any(k == "certType" and v != "PKCS12" for k, v in campos):
             raise ErroNucleo("parametro_invalido", "Tipo de certificado não permitido.")
         r = self.chamar("/api/v1/security/cert-sign", [("entrada.pdf", dados)], campos, timeout_s=timeout_s,
-                        anexos=[("p12File", "certificado.p12", p12, "application/x-pkcs12")])
+                        anexos=[("p12File", "certificado.p12", p12, "application/x-pkcs12"), *([("signatureImage", *rubrica)] if rubrica else [])])
         if not r.conteudo.startswith(b"%PDF-"):
             raise ErroNucleo("resposta_invalida", "O núcleo não devolveu um PDF assinado.")
         return r.conteudo

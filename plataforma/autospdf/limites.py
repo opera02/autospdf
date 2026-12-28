@@ -24,11 +24,11 @@ from .memoria import Ocupado, Reserva
 LIVRE = 1024 * 1024
 JSON_AUTENTICADO = 4 * 1024 * 1024   # 65.536 correções de OCR e a proposta de edição de parágrafos cabem aqui
 FOLGA_MULTIPART = 1024 * 1024        # cabeçalhos e campos em volta do arquivo
-# Anexos novos vão em base64 dentro do JSON, até 15 MB somados (anexos.MAX_TOTAL); a folga deixa a rota explicar o excesso.
+# Anexos novos e o arquivo só para conferir vão em base64 dentro do JSON, até 15 MB (anexos.MAX_TOTAL); a folga deixa a rota explicar o excesso.
 MEMORIA_ENVIO = 2      # vezes o tamanho do arquivo: ele e o que se lê dele para conferir
 NUCLEO_AO_MESMO_TEMPO = 256 * 1024 * 1024   # arquivos que as telas mandam juntos ao núcleo: com 12 de 90 MB ele caía (ADR 73)
 MEMORIA_JSON = 4       # vezes o tamanho do corpo: os bytes, o texto, os valores e o que sai deles
-ANEXOS = "/api/v1/operacoes/adicionar_anexos"
+ANEXOS = {"/api/v1/operacoes/adicionar_anexos", "/api/v1/operacoes/criar_portfolio", "/api/v1/operacoes/verificar_prompts_citacoes"}
 JSON_ANEXOS = 22 * 1024 * 1024
 
 # Rotas que recebem arquivo (multipart). Uma rota nova de envio entra aqui (há um teste que confere).
@@ -43,7 +43,7 @@ def e_envio(metodo: str, caminho: str) -> bool:
 def teto(metodo: str, caminho: str, max_envio: int) -> int:
     if e_envio(metodo, caminho):
         return max_envio + FOLGA_MULTIPART
-    return JSON_ANEXOS if metodo == "POST" and caminho == ANEXOS else JSON_AUTENTICADO
+    return JSON_ANEXOS if metodo == "POST" and caminho in ANEXOS else JSON_AUTENTICADO
 
 
 class CorpoRecusado(Exception):

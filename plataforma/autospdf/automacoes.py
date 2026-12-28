@@ -21,6 +21,41 @@ from . import catalogo, riscos, servicos
 MAX_PASSOS = 10
 MASCARA = "••••"
 _PROIBIDAS = {"executar_automacao", "remover_assinatura_digital", "gravar_comentarios"}  # exigem decisão a cada documento
+# Opções que só fazem sentido com a pessoa na frente do arquivo: {operação: (parâmetro, o único valor aceito num passo, o motivo)}.
+_NUM_PASSO = {
+    "recortar": ("como", "medidas", "numa automação o recorte é por medidas, porque não há página onde desenhar"),
+    "livreto": ("impressora", "BOTH", "numa automação o livreto sai com frente e verso. Para imprimir um lado de cada vez, use a ferramenta Livreto"),
+}
+
+
+# Modelos prontos (a tela os abre no editor, preenchidos; nada é salvo antes de a pessoa conferir). Só operações automatizáveis, sem valor sigiloso.
+MODELOS = (
+    ("protocolo", "Preparar para protocolo",
+     "Põe as páginas em A4 e reduz para caber em 3 MB, avisando se não couber. Se alguma página mudar de tamanho, links, marcadores, comentários e anexos se perdem. "
+     "Confira o limite do seu tribunal.",
+     (("redimensionar_paginas", {"tamanho": "A4"}), ("comprimir", {"metodo": "tamanho", "tamanho": 3, "unidade": "MB"}))),
+    ("pesquisavel", "Digitalizado pesquisável e leve",
+     "Reconhece o texto das páginas digitalizadas, para poder pesquisar e copiar, e depois comprime o arquivo.",
+     (("ocr", {"idiomas": ["por"]}), ("comprimir", {}))),
+    ("numerar", "Numerar as folhas dos autos",
+     "Escreve “Fls. 1”, “Fls. 2” e assim por diante no alto de cada página, à direita.",
+     (("numerar_paginas", {"posicao": "superior_direito", "texto": "Fls. {n}"}),)),
+    ("copia_cliente", "Cópia para o cliente",
+     "Escreve “CÓPIA” nas páginas e tira o que é interno: metadados, comentários, marcações, anexos e camadas ocultas. Links e marcadores ficam.",
+     (("marca_dagua", {"texto": "CÓPIA", "tamanho": 60, "opacidade": 0.25, "espaco_horizontal": 100, "espaco_vertical": 100}),
+      ("remover_informacao_oculta", {"categorias": ["metadata", "attachments", "comments", "hidden-layers", "private-data"]}))),
+    ("arquivar", "Arquivar sem dados ocultos",
+     "Apaga metadados, anexos, comentários, camadas ocultas, links e scripts antes de guardar o arquivo.",
+     (("remover_informacao_oculta", {}),)),
+)
+
+
+def modelos(disponivel) -> list[dict]:
+    """`disponivel(operacao)`: está ligada nesta instalação? O modelo que depende de uma desligada diz o que falta."""
+    return [{"id": i, "nome": nome, "descricao": descricao,
+             "passos": [{"operacao": op, "parametros": dict(params)} for op, params in passos],
+             "falta": [catalogo.OPERACOES[op].nome for op, _ in passos if not disponivel(op)]}
+            for i, nome, descricao, passos in MODELOS]
 
 
 class ErroAutomacao(Exception):
@@ -51,9 +86,15 @@ def validar_passos(passos: Any) -> list[dict]:
             raise ErroAutomacao("operacao_nao_automatizavel",
                                 f"Passo {i}: esta operação não pode fazer parte de uma automação (assinaturas, comparações, "
                                 "verificações e exportações ficam de fora).")
+        if not isinstance(passo.get("parametros") or {}, dict):
+            raise ErroAutomacao("passos_invalidos", f"Passo {i}: os parâmetros precisam ser um objeto.")
         bruto = dict(passo.get("parametros") or {})
         bruto.pop("destino", None)
         bruto.pop("confirmar_alteracao_assinado", None)
+        if op.id in _NUM_PASSO:
+            nome, valor, motivo = _NUM_PASSO[op.id]
+            if bruto.get(nome, next(x.padrao for x in op.parametros if x.nome == nome)) != valor:
+                raise ErroAutomacao("parametro_invalido", f"Passo {i} ({op.nome}): {motivo}.")
         try:
             params = catalogo.validar_parametros(op, bruto)
         except catalogo.ParametroInvalido as e:
@@ -100,6 +141,8 @@ def publico(r: dict) -> dict:
         for nome in catalogo.sigilosos(op) if op else ():
             if params.get(nome) not in (None, ""):
                 params[nome] = MASCARA
+        if op:
+            params = catalogo.como_hoje(op.id, params)
         passos.append({"operacao": passo["operacao"], "nome": op.nome if op else passo["operacao"], "parametros": params})
     return {"id": str(r["id"]), "nome": r["nome"], "passos": passos, "pasta_monitorada": r["pasta_monitorada"],
             "destino": r["destino"], "ativa": r["ativa"], "execucoes": r["execucoes"], "processar_assinados": processa_assinados(r),

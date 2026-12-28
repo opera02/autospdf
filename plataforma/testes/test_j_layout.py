@@ -106,7 +106,43 @@ def test_tamanho_da_pagina(contas, executor):
     assert set(_tamanhos(dados)) == {(420, 595)} and _textos(dados) == _textos(CINCO)
 
 
-@pytest.mark.parametrize("op, params", [("redimensionar_paginas", {"tamanho": "A4"}), ("varias_por_folha", {"por_folha": "4"}),
+def _com_o_que_fica_fora_das_paginas(dados: bytes) -> bytes:
+    from pypdf.annotations import Text
+
+    w = PdfWriter(clone_from=io.BytesIO(dados))
+    w.add_annotation(0, Link(rect=(72, 750, 200, 790), url="https://exemplo.local"))
+    w.add_annotation(1, Text(rect=(100, 100, 120, 120), text="Conferir a data"))
+    w.add_attachment("planilha.csv", b"a;b")
+    fatos = w.add_outline_item("Dos fatos", 0)
+    w.add_outline_item("Da prova", 1, parent=fatos)
+    return _gravar(w)
+
+
+@pytest.mark.parametrize("params", [{"tamanho": "A4"}, {"tamanho": "KEEP"}, {"tamanho": "CUSTOM", "largura": 210, "altura": 297}, {"tamanho": "A4", "orientacao": "PORTRAIT"}])
+def test_paginas_que_ja_tem_o_tamanho_pedido_ficam_como_estao(contas, executor, params):
+    ana, dados = contas["ana"], _com_o_que_fica_fora_das_paginas(CINCO)
+    _, t = ana.operar("redimensionar_paginas", [ana.enviar("Já em A4.pdf", dados).json()["versao_atual"]["id"]], executor, **params)
+    assert t["estado"] == "concluido" and not t["resultado"]["saidas"], t
+    assert t["resultado"]["conferencia"]["estado"] == "sem_mudanca" and "já têm" in t["resultado"]["conferencia"]["resumo"]
+
+
+def test_uma_pagina_fora_do_tamanho_basta_para_redesenhar(contas, executor):
+    misto = PdfWriter(clone_from=io.BytesIO(CINCO))
+    misto.pages[3].mediabox = RectangleObject((0, 0, 612, 792))
+    for dados, params in ((_gravar(misto), {"tamanho": "A4"}), (CINCO, {"tamanho": "A4", "orientacao": "LANDSCAPE"}), (CINCO, {"tamanho": "A4", "escala": 90})):
+        assert len(_tamanhos(_executar(contas["ana"], executor, "redimensionar_paginas", dados, **params))) == 5
+
+
+@pytest.mark.parametrize("op, params", [("redimensionar_paginas", {"tamanho": "A5"}), ("varias_por_folha", {"por_folha": "2"}), ("livreto", {}), ("pagina_unica", {})])
+def test_o_que_ficou_so_no_original_e_dito(contas, executor, op, params):
+    ana = contas["ana"]
+    for dados, esperado in ((_com_o_que_fica_fora_das_paginas(CINCO), ["Ficaram só no original: 2 marcadores, 1 anexo, 1 link e o texto de 1 comentário."]), (CINCO, [])):
+        _, t = ana.operar(op, [ana.enviar(f"{op}.pdf", dados).json()["versao_atual"]["id"]], executor, **params)
+        assert t["estado"] == "concluido" and t["resultado"]["saidas"], t
+        assert (t["resultado"]["conferencia"].get("observacoes") or []) == esperado, t["resultado"]["conferencia"]
+
+
+@pytest.mark.parametrize("op, params", [("redimensionar_paginas", {"tamanho": "A3"}), ("varias_por_folha", {"por_folha": "4"}),
                                         ("livreto", {}), ("poster", {"colunas": 1, "linhas": 1})])
 def test_pagina_girada_nao_sai_esticada(contas, executor, op, params):
     """Sozinho, o núcleo estica páginas com /Rotate (medido em 2026-12-20)."""

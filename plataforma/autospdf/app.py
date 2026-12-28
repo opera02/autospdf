@@ -14,6 +14,7 @@ import html
 import io
 import json
 import logging
+import math
 import re
 import secrets
 import socket
@@ -26,7 +27,7 @@ from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 
 from fastapi import Depends, FastAPI, File, Form, Query, Request, UploadFile
@@ -35,11 +36,11 @@ from pydantic import BaseModel, Field
 
 from starlette.concurrency import run_in_threadpool
 
-from . import celular, chegada, conversoes, envios, limites, memoria, observabilidade, politicas, scim, servidores, sso, transferencias
+from . import celular, chegada, conversoes, envios, limites, memoria, observabilidade, pacote, politicas, scim, servidores, sso, transferencias
 from . import __version__, anexos, auditoria, automacoes, campos_ia, catalogo, certificados, coletor, comentarios, contas, db, divisao, entradas, exportacao, ferramentas_pdf, formularios, ia, icp_rede, imagens, manutencao, notificacoes, nuvens, ocr_blocos, office, paragrafos, pdf_util, pedidos_assinatura, revisao_ocr, riscos, seguranca, servicos, token_a3, trabalhos
 from .ajuda import AJUDA
 from .autorizacao import PODE_LER
-from .adaptadores.pdfcraft import FalhaExecucao, PdfCraft
+from .adaptadores.pdfcraft import MAX_LADO, MAX_PROCURAR, FalhaExecucao, PdfCraft
 from .adaptadores import modelo as modelo_ia
 from .adaptadores import nuvem
 from .adaptadores.modelo import ErroModelo
@@ -52,6 +53,8 @@ from .armazenamento import PADRAO, Armazenamento, Chaveiro, Conteudo, CotaExcedi
 from .autorizacao import (PAPEIS, NaoEncontrado, Principal, SemPermissao, documento_do_dono, documento_para_comentar,
                           documento_para_editar, documento_para_leitura, escopos_da_sessao, principal_do_usuario, versao_para_leitura)
 from .config import Config, carregar
+from .consultas import cliente as consultas_cliente
+from .verificacao import guarda_ia
 from .verificador import ClienteVerificador
 
 log = logging.getLogger("autospdf")
@@ -72,6 +75,8 @@ class ErroApi(Exception):
 
 
 MAX_FAVORITAS = 24
+MAX_NO_ZIP = 50   # arquivos num download só; os ids vão no endereço
+PAGINAS_BUSCA = 500   # por pedido, na procura do visualizador: a tela continua de onde parou
 
 
 def _favoritas(pedidas: Any) -> list[str]:
@@ -118,13 +123,14 @@ class Estado:
             log.error("armazenamento %s indisponível na partida: %s", config.armazenamento, e)
         self.stirling = Stirling(config.url_nucleo, config.timeout_nucleo_s)
         self.pdfcraft = PdfCraft(config.pdfcraft_cli, config.dir_temp / "pdfcraft", config.timeout_pdfcraft_s, config.memoria_pdfcraft_mb,
-                                 tesseract=config.tesseract, tessdata=config.tessdata, timeout_ocr_s=config.timeout_ocr_s) \
+                                 tesseract=config.tesseract, tessdata=config.tessdata, timeout_ocr_s=config.timeout_ocr_s, qpdf=config.qpdf, traco=config.traco) \
             if config.pdfcraft_modo == "processo" else None
         token = config.extras.get("token_verificador", "")
         self.verificador = ClienteVerificador(config.url_verificador, token, config.timeout_pdfcraft_s + 30, timeout_ocr_s=config.timeout_ocr_s + 30) \
             if config.pdfcraft_modo == "servico" else None
         self.coletor = coletor.ClienteColetor(config.url_coletor, config.extras.get("token_coletor", "")) if config.url_coletor else None
         self.icp = icp_rede.cliente(config)
+        self.consultas = consultas_cliente.cliente(config)
         self.miniaturas: OrderedDict[str, bytes] = OrderedDict()
         self.trava_miniaturas = threading.Lock()
         self.cache_info = CacheLRU(max_itens=500, max_bytes=8 * 1024 * 1024)       # páginas, metadados, marcadores
@@ -141,6 +147,7 @@ class Estado:
         self.resolver_ia = socket.getaddrinfo
         self.vagas_ia = ia.VagasBanco(config.url_banco, config.ia_simultaneas)   # valem para o conjunto de servidores (ADR 60)
         self.leituras_texto = threading.BoundedSemaphore(2)   # textos extraídos ao mesmo tempo para a IA, neste processo
+        self.buscas_texto = threading.BoundedSemaphore(2)     # e no visualizador, para procurar ou copiar
         self.parar: threading.Event | None = None
         self.no = servidores.No(self.banco, self.chaveiro, self.arm, papel="web", servidor=config.servidor_nome,
                                 caminho_chaves=config.arquivo_chaves, sinal_s=config.sinal_s)
@@ -153,6 +160,8 @@ class Estado:
     def a_cada_sinal(self, fim: bool = False) -> None:
         self.transferencias.sinal()
         self.registrar_somas(fim)
+        with self.banco.conexao() as c:
+            celular.limpar_assinaturas(c)
 
     def registrar_somas(self, fim: bool = False) -> None:
         """Grava as tentativas somadas que ficaram sem linha na auditoria porque a rajada parou (contas.Repeticoes)."""
@@ -162,6 +171,13 @@ class Estado:
             with self.banco.conexao() as c:
                 for acao, resultado, n in somas:
                     auditoria.registrar(c, acao=acao, resultado=resultado, canal="web", ator_tipo="anonimo", detalhe={"tentativas_somadas": n})
+
+    def tem(self, recurso: str) -> bool:
+        """Programa opcional do verificador (qpdf, traco) ou idioma do núcleo (idioma:spa): as opções que dependem dele só aparecem onde ele existe."""
+        if recurso.startswith("idioma:"):
+            return recurso.removeprefix("idioma:") in (self.stirling.idiomas_ocr() or ())
+        motor = self.verificador or self.pdfcraft
+        return motor is not None and motor.tem(recurso)
 
     def executor(self) -> trabalhos.Executor:
         return trabalhos.Executor(self.banco, self.arm, self.stirling, self.pdfcraft, self.config, verificador=self.verificador,
@@ -185,7 +201,7 @@ class Estado:
             log.info("administrador inicial criado")
 
 
-_TIPOS_EXPORTADOS = {"application/zip", "image/png", "image/jpeg", "application/rtf", "text/plain; charset=utf-8",
+_TIPOS_EXPORTADOS = {"application/zip", "image/png", "image/jpeg", "image/tiff", "application/rtf", "text/plain; charset=utf-8",
                      "text/markdown; charset=utf-8", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                      "application/vnd.oasis.opendocument.text", "text/csv; charset=utf-8",
                      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", *(t for t, _ in exportacao.TIPOS.values())}
@@ -292,8 +308,26 @@ class PedidoListagem(BaseModel):
     dono_id: uuid.UUID | None = None
     documentos: list[uuid.UUID] | None = Field(None, max_length=servicos.MAX_PAGINA, description="Só estes documentos, se ainda acessíveis")
     versoes: list[uuid.UUID] | None = Field(None, max_length=servicos.MAX_PAGINA, description="Só os documentos destas versões")
-    cursor: str | None = Field(None, max_length=200, description="`proximo` da resposta anterior, com os mesmos filtros")
+    ordem: Literal["recentes", "antigos", "nome", "nome_desc", "tamanho"] = Field("recentes", description="`tamanho`: os maiores primeiro")
+    cursor: str | None = Field(None, max_length=1500, description="`proximo` da resposta anterior, com os mesmos filtros e a mesma ordem")
     limite: int = Field(servicos.MAX_PAGINA, ge=1, le=servicos.MAX_PAGINA)
+
+
+class ProcurarNoTexto(BaseModel):
+    """O termo é sigiloso: vai no corpo, porque numa URL ficaria em registros de acesso, e não entra na auditoria."""
+    termo: str = Field(max_length=MAX_PROCURAR, pattern=r"^[^\x00-\x08\x0B-\x1F]*[^\s\x00-\x1F][^\x00-\x08\x0B-\x1F]*$",
+                       description="Sem diferenciar maiúsculas nem acentos")
+    a_partir_de: int = Field(1, ge=1, le=100_000, description="`proxima` da resposta anterior, para continuar num PDF longo")
+
+
+class CopiarTexto(BaseModel):
+    pagina: int = Field(ge=1, le=100_000)
+    area: list[Annotated[float, Field(ge=-MAX_LADO, le=MAX_LADO)]] | None = Field(
+        None, min_length=4, max_length=4, description="[x0, y0, x1, y1] em pontos da página exibida, a partir do alto à esquerda. Sem ela, a página inteira")
+
+
+class TextoParaSelecionar(BaseModel):
+    pagina: int = Field(ge=1, le=100_000)
 
 
 class Login(BaseModel):
@@ -302,7 +336,7 @@ class Login(BaseModel):
 
 
 class PedidoOperacao(BaseModel):
-    entradas: list[str] = Field(min_length=1, max_length=50)
+    entradas: list[str] = Field(max_length=50)   # quantas, cada operação diz no catálogo
     parametros: dict[str, Any] = Field(default_factory=dict)
     chave_idempotencia: str | None = Field(default=None, max_length=100)
     aceite_riscos: str = Field(default="", max_length=100)   # só para operações com `risco` no catálogo (ADR 67 e 71)
@@ -330,6 +364,7 @@ class NovoEnvio(BaseModel):
     arquivos: list[ImagemDoEnvio] = Field(default_factory=list, max_length=conversoes.MAX_IMAGENS)   # imagens: cada uma, na ordem das páginas
     ajuste: Literal[*conversoes.AJUSTES] = "maintainAspectRatio"
     cores: Literal[*conversoes.CORES] = "color"
+    deitar: bool = True   # imagens: a página A4 vira de lado para a imagem larga
 
 
 class NovoEnvioDoCelular(BaseModel, extra="forbid"):   # a pasta é a da sessão, e só entra documento novo
@@ -347,6 +382,11 @@ class ConclusaoEnvio(BaseModel):
 class NovoEnvioCelular(BaseModel):
     pasta: str = Field(default=celular.PASTA_PADRAO, max_length=300)
     minutos: int = Field(default=celular.MINUTOS_PADRAO, ge=5, le=60)
+    finalidade: Literal["arquivos", "assinatura"] = "arquivos"
+
+
+class AssinaturaDoCelular(BaseModel, extra="forbid"):
+    imagem: str = Field(max_length=imagens.MAX_BYTES * 4 // 3 + 64)
 
 
 class NovoPedidoAssinatura(BaseModel):
@@ -507,6 +547,7 @@ class PedidoPerguntaIA(BaseModel):
     pergunta: str = Field(default="", max_length=ia.MAX_PERGUNTA)
     paginas: str | None = Field(default=None, max_length=200)
     confirmar_envio_externo: bool = False
+    confirmar_comando_escondido: bool = False
 
 
 class PedidoPropostaIA(BaseModel):
@@ -518,6 +559,7 @@ class PedidoPropostaIA(BaseModel):
 class PedidoClassificacaoIA(BaseModel):
     versao_id: str = Field(max_length=64)
     confirmar_envio_externo: bool = False
+    confirmar_comando_escondido: bool = False
 
 
 class PaginaWeb(BaseModel):
@@ -529,6 +571,7 @@ class PedidoCamposIA(BaseModel):
     versao_id: str = Field(max_length=64)
     paginas: str | None = Field(default=None, max_length=200)
     confirmar_envio_externo: bool = False
+    confirmar_comando_escondido: bool = False
 
 
 class ExecutarPropostaIA(BaseModel):
@@ -538,6 +581,21 @@ class ExecutarPropostaIA(BaseModel):
 
 
 # ---------------------------------------------------------------------------- aplicação
+LARGURAS_PAGINA = (120, 240, 480, 800, 1200, 1800, 2400)   # as mesmas de web/vista_pdf.js
+# Ampliada, a página é desenhada em lotes menores: o núcleo gasta a memória e o tempo de um lote de 8 páginas de 1.200 px.
+_LOTE_AMPLIADO = {1800: 4, 2400: 2}
+_MAX_PONTOS_AMPLIADOS = 26_000_000   # por lote: uma tira comprida ou uma planta não passa disso
+
+
+def _dpi_da_pagina(tamanhos: list, largura: int) -> int:
+    """A resolução que dá `largura` px à página mais larga do lote."""
+    dpi = int(largura * 72 / (max(w for w, _ in tamanhos) or 612) + 0.999)
+    if largura not in _LOTE_AMPLIADO:
+        return max(10, min(200, dpi))
+    area = sum(w * h for w, h in tamanhos) or 1
+    return max(10, min(300, dpi, int(72 * math.sqrt(_MAX_PONTOS_AMPLIADOS / area))))
+
+
 def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | None = None) -> FastAPI:
     config = config or carregar()
     st: dict[str, Estado] = {}
@@ -722,7 +780,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     def _status_externo(ex: ErroNextcloud | ErroNuvem | ErroNucleo) -> int:
         """Nunca 401: o navegador entenderia como sessão expirada na plataforma."""
         if isinstance(ex, ErroNucleo):
-            return 503 if ex.codigo == "nucleo_indisponivel" else 502
+            return {"nucleo_indisponivel": 503, "pdf_invalido": 422}.get(ex.codigo, 502)
         return {"caminho_invalido": 422, "nextcloud_credenciais": 409, "nextcloud_nao_encontrado": 404, "nextcloud_conflito": 409,
                 "id_invalido": 422, "destino_invalido": 422, "integracao_desativada": 404, "nuvem_desconectada": 409, "nuvem_reconectar": 409,
                 "nuvem_nao_encontrado": 404, "nuvem_sem_permissao": 403, "formato_nao_suportado": 415, "arquivo_grande": 413, "nuvem_ocupado": 503,
@@ -1435,7 +1493,8 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     @app.post("/api/v1/arquivos/listar")
     def procurar(dados: PedidoListagem, p: Principal = Depends(principal)):
-        """A mesma lista, com filtros por nome, pasta, dono, documentos ou versões. É `POST` porque nomes são sigilosos e não vão em URLs."""
+        """A mesma lista, com filtros por nome, pasta, dono, documentos ou versões e escolha da ordem. É `POST` porque nomes são sigilosos
+        e não vão em URLs."""
         return _pagina_de_arquivos(p, **dados.model_dump())
 
     @app.get("/api/v1/arquivos/resumo")
@@ -1499,7 +1558,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             with E().banco.conexao() as c:
                 documento = documento_para_editar(c, p, dados.documento_id, "documento.nova_versao")["id"]
         reg = _abrir_em_partes(p, dados, servicos.pasta_segura(dados.pasta), documento_id=documento,
-                               opcoes={"ajuste": dados.ajuste, "cores": dados.cores})
+                               opcoes={"ajuste": dados.ajuste, "cores": dados.cores, "deitar": dados.deitar})
         with E().banco.conexao() as c:
             return envios.publico(c, reg)
 
@@ -1668,9 +1727,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     @app.post("/api/v1/arquivos/de-imagens", status_code=201)
     def enviar_imagens(arquivos: list[UploadFile] = File(...), nome: str = Form("Imagens.pdf"), pasta: str = Form("/"),
-                       ajuste: str = Form("maintainAspectRatio"), cores: str = Form("color"), p: Principal = Depends(principal)):
-        """Imagens (PNG/JPEG: fotos, digitalizações) → um PDF novo em Meus arquivos (PDF-19). Tipo e dimensões conferidos
-        pelo cabeçalho antes do núcleo (que decodifica tudo em memória); nomes originais não vão ao núcleo."""
+                       ajuste: str = Form("maintainAspectRatio"), cores: str = Form("color"), deitar: bool = Form(True),
+                       p: Principal = Depends(principal)):
+        """Imagens (PNG, JPEG ou TIFF, também o de várias páginas: fotos, digitalizações) → um PDF novo em Meus arquivos (PDF-19).
+        Tipo e dimensões conferidos pelo cabeçalho antes do núcleo (que decodifica tudo em memória); nomes originais não vão ao
+        núcleo. `deitar`: a página A4 vira de lado para a imagem larga."""
         p.exigir_escopo("arquivos:escrever", "documento.enviar")
         if not 1 <= len(arquivos) <= conversoes.MAX_IMAGENS:
             raise ErroApi(422, "entradas_invalidas", f"Envie de 1 a {conversoes.MAX_IMAGENS} imagens.")
@@ -1683,7 +1744,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             total += len(partes[-1])
             if total > config.max_upload_bytes:
                 raise ErroApi(413, "arquivo_grande", f"As imagens somadas excedem {config.max_upload_mb} MB.")
-        r = conversoes.imagens_em_pdf(e.stirling, partes, ajuste=ajuste, cores=cores)
+        r = conversoes.imagens_em_pdf(e.stirling, partes, ajuste=ajuste, cores=cores, deitar=deitar)
         pdf_util.validar_pdf(r.pdf, config.max_resultado_bytes)
         nome_pdf = servicos.nome_seguro(nome if nome.lower().endswith(".pdf") else nome + ".pdf")
         with e.banco.conexao() as c:
@@ -1703,12 +1764,26 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             E().stirling, E().config, nome, dados, aceite=aceite_riscos, canal=p.canal), "documento.converter_office")
 
     @app.post("/api/v1/arquivos/de-documento", status_code=201)
-    def enviar_documento(arquivo: UploadFile = File(...), pasta: str = Form("/"), p: Principal = Depends(principal)):
-        """Página HTML, Markdown, e-mail (EML), SVG, EPUB ou CBZ → um PDF novo em Meus arquivos (PDF-25). Scripts não rodam e
-        nada é buscado fora do arquivo; o que ficou de fora vem em `avisos`."""
+    def enviar_documento(arquivo: UploadFile = File(...), pasta: str = Form("/"), tamanho_conteudo: int = Form(100, ge=10, le=300),
+                         anexos_do_email: Literal[*entradas.ANEXOS_DE_EMAIL] = Form("listar", alias="anexos"), p: Principal = Depends(principal)):
+        """Página HTML, Markdown, e-mail (EML ou MSG do Outlook), SVG, EPUB ou CBZ → um PDF novo em Meus arquivos (PDF-25). Scripts
+        não rodam e nada é buscado fora do arquivo; o que ficou de fora vem em `avisos`. `tamanho_conteudo` (10 a 300%) vale para
+        HTML. `anexos` vale para e-mail: "listar" no fim, "guardar" dentro do PDF ou "salvar" cada PDF anexado como documento."""
+        def recusa(dados: bytes) -> str | None:   # PDF anexado passa pela regra de entrada; o que vira documento, por tudo de um envio
+            try:
+                if anexos_do_email == "salvar":
+                    pdf_util.validar_pdf(dados, config.max_upload_bytes)
+                _politica_conteudo(p, dados)
+            except (pdf_util.ArquivoInvalido, ErroApi) as ex:
+                return ex.mensagem
+            return None
+
         def converter(nome: str, dados: bytes):
-            doc = entradas.preparar(nome, dados)
-            return conversoes.Convertido(entradas.converter(E().stirling, doc), doc.formato, doc.avisos)
+            doc = entradas.preparar(nome, dados, tamanho_conteudo=tamanho_conteudo, anexos=anexos_do_email, recusa=recusa)
+            pdf = entradas.converter(E().stirling, doc)
+            if anexos_do_email == "guardar" and doc.anexos:
+                pdf, _ = anexos.adicionar(E().stirling, pdf, [{"nome": n, "conteudo": base64.b64encode(d).decode("ascii")} for n, d in doc.anexos])
+            return conversoes.Convertido(pdf, doc.formato, doc.avisos, ao_lado=doc.anexos if anexos_do_email == "salvar" else ())
 
         return _converter_envio(arquivo, pasta, p, converter, "documento.converter")
 
@@ -1755,20 +1830,41 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             raise conversoes.documento_ilegivel() from None
         pdf_util.validar_pdf(feito.pdf, config.max_resultado_bytes)
         with e.banco.conexao() as c:
-            d, v = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=servicos.nome_seguro(nome), pasta=pasta, dados=feito.pdf)
-            _audit(c, p, acao, "documento", d["id"], detalhe={"formato": feito.formato, **detalhe, "versao": str(v["id"])})
-            if feito.aceito:
-                _audit(c, p, "risco.aceitar", "documento", d["id"], detalhe={**feito.aceito, "versao": str(v["id"])})
-            corpo = {"id": str(d["id"]), "nome": d["nome"], "pasta": d["pasta"], "versao_atual": _versao_publica(c, v), "avisos": list(feito.avisos)}
-            corpo["automacao"] = _disparar_pasta(c, p, d, v)
-            return corpo
+            gravados = []
+
+            def guardar(nome_doc: str, dados_doc: bytes) -> tuple[dict, dict]:
+                d, v = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=nome_doc, pasta=pasta, dados=dados_doc)
+                gravados.append(e.arm.registro(c, v["blob_id"]))
+                return d, v
+
+            try:
+                d, v = guardar(servicos.nome_seguro(nome), feito.pdf)
+                _audit(c, p, acao, "documento", d["id"], detalhe={"formato": feito.formato, **detalhe, "versao": str(v["id"])})
+                if feito.aceito:
+                    _audit(c, p, "risco.aceitar", "documento", d["id"], detalhe={**feito.aceito, "versao": str(v["id"])})
+                corpo = {"id": str(d["id"]), "nome": d["nome"], "pasta": d["pasta"], "versao_atual": _versao_publica(c, v), "avisos": list(feito.avisos)}
+                corpo["automacao"] = _disparar_pasta(c, p, d, v)
+                if feito.ao_lado:   # na mesma transação: se um não couber na cota, nada é gravado
+                    corpo["anexos_salvos"] = []
+                for nome_anexo, dados_anexo in feito.ao_lado:
+                    da, va = guardar(nome_anexo, dados_anexo)
+                    _audit(c, p, "documento.enviar", "documento", da["id"],
+                           detalhe={"versao": str(va["id"]), "tamanho": va["tamanho"], "sha256": va["sha256"], "anexo_de": str(d["id"])})
+                    corpo["anexos_salvos"].append({"id": str(da["id"]), "nome": da["nome"], "pasta": da["pasta"], "versao_atual": _versao_publica(c, va),
+                                                   "automacao": _disparar_pasta(c, p, da, va)})
+                return corpo
+            except BaseException:   # a transação volta atrás: os objetos ficariam no disco sem registro
+                for r in gravados:
+                    e.arm.remover_arquivo(r["id"], r["prefixo"], r["destino"])
+                raise
 
     # ------------------------------------------------------------------ envio pelo celular (INT-04, ADR 54)
     def _limite_envio_celular() -> int:
         return config.max_upload_bytes * 5 + config.max_arquivo_bytes
 
-    def _sessao_celular(c, request: Request, token: str, *, travar: bool = False, envio_id: str | None = None) -> dict:
-        env = celular.por_token(c, token, travar=travar, envio_id=envio_id)
+    def _sessao_celular(c, request: Request, token: str, *, travar: bool = False, envio_id: str | None = None,
+                        finalidade: str = "arquivos") -> dict:
+        env = celular.por_token(c, token, travar=travar, envio_id=envio_id, finalidade=finalidade)
         if env is None:
             with E().banco.conexao() as c2:  # transação própria: o erro abaixo desfaz a corrente
                 _auditar_envio_negado(c2, request)
@@ -1777,15 +1873,20 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
 
     @app.post("/api/v1/envios-celular", status_code=201)
     def abrir_envio_celular(dados: NovoEnvioCelular, p: Principal = Depends(principal)):
-        """Abre uma sessão curta de envio: devolve o endereço e o QR Code uma vez só (o token não fica guardado)."""
+        """Abre uma sessão curta de envio: devolve o endereço e o QR Code uma vez só (o token não fica guardado). A de assinatura
+        só recebe uma imagem, não cria arquivo e é só da interface."""
         if p.canal == "mcp":
             raise SemPermissao("envio_celular.criar", "Abrir envio pelo celular exige ação do usuário na interface.")
-        p.exigir_escopo("arquivos:escrever", "envio_celular.criar")
-        pasta = servicos.pasta_segura(dados.pasta)
+        assinatura = dados.finalidade == "assinatura"
+        if assinatura and p.tipo != "sessao":
+            raise SemPermissao("envio_celular.criar", "Assinar pelo celular só pela tela, com o login da própria pessoa.")
+        p.exigir_escopo("operacoes:executar" if assinatura else "arquivos:escrever", "envio_celular.criar")
+        pasta = "/" if assinatura else servicos.pasta_segura(dados.pasta)
         with E().banco.conexao() as c:
             _exigir_acesso_vigente(c, p)
-            env, token = celular.criar(c, usuario_id=p.usuario_id, pasta=pasta, minutos=dados.minutos, chave_id=p.chave_id)
-            _audit(c, p, "envio_celular.criar", "envio_celular", env["id"], detalhe={"minutos": dados.minutos})
+            env, token = celular.criar(c, usuario_id=p.usuario_id, pasta=pasta, minutos=dados.minutos, chave_id=p.chave_id,
+                                       finalidade=dados.finalidade)
+            _audit(c, p, "envio_celular.criar", "envio_celular", env["id"], detalhe={"minutos": dados.minutos, "finalidade": dados.finalidade})
             corpo = celular.publico(c, env)
         url = f"{config.url_publica}/m/{token}"
         host = (urlsplit(config.url_publica).hostname or "").lower()
@@ -1800,6 +1901,18 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             if env is None:
                 raise NaoEncontrado("envio_celular.ler", "envio_celular", envio_id)
             return celular.publico(c, env)
+
+    @app.post("/api/v1/envios-celular/{envio_id}/assinatura")
+    def buscar_assinatura_do_celular(envio_id: str, p: Principal = Depends(principal)):
+        """Entrega ao computador, uma vez, a imagem que chegou do celular. Nada é assinado aqui."""
+        if p.tipo != "sessao":
+            raise SemPermissao("envio_celular.ler", "Assinar pelo celular só pela tela, com o login da própria pessoa.")
+        with E().banco.conexao() as c:
+            env = celular.do_usuario(c, envio_id, p.usuario_id)
+            imagem = env and celular.retirar_assinatura(c, E().chaveiro, env["id"])
+        if not imagem:
+            raise NaoEncontrado("envio_celular.ler", "envio_celular", envio_id)
+        return {"imagem": imagem}
 
     @app.delete("/api/v1/envios-celular/{envio_id}")
     def encerrar_envio_celular(envio_id: str, p: Principal = Depends(principal)):
@@ -1820,11 +1933,27 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     @app.get("/api/v1/celular/{token}")
     def estado_celular(token: str):
         with E().banco.conexao() as c:
-            env = celular.por_token(c, token)
+            env = celular.por_token(c, token, finalidade=None)
             if env is None:
                 return _erro(404, "nao_encontrado", "Este QR Code expirou ou foi encerrado. Gere outro no computador.")
+            if env["finalidade"] == "assinatura":
+                return {"finalidade": "assinatura", "expira_em": env["expira_em"].isoformat(), "enviada": celular.chegou(c, env["id"])}
             return {"expira_em": env["expira_em"].isoformat(), "envios": env["envios"], "max_envios": celular.MAX_ENVIOS,
                     "max_fotos": celular.MAX_FOTOS, "max_mb": config.max_upload_mb, "max_arquivo_mb": config.max_arquivo_bytes // envios.MB}
+
+    @app.post("/api/v1/celular/{token}/assinatura", status_code=201)
+    def receber_assinatura_do_celular(token: str, dados: AssinaturaDoCelular, request: Request):
+        """A imagem passa pela mesma conferência do parâmetro "imagem" do catálogo e fica cifrada até o computador buscar."""
+        try:
+            img = imagens.de_texto(dados.imagem)
+        except imagens.ImagemInvalida as ex:
+            raise ErroApi(422, "imagem_invalida", str(ex)) from None
+        url = f"data:{img.tipo};base64,{base64.b64encode(img.dados).decode('ascii')}"
+        with E().banco.conexao() as c:
+            sessao = _sessao_celular(c, request, token, travar=True, finalidade="assinatura")
+            if not celular.guardar_assinatura(c, E().chaveiro, celular.dono(sessao), sessao, url):
+                raise ErroApi(409, "ja_enviada", "Esta assinatura já foi enviada. Se não foi você, gere outro QR Code no computador.")
+        return {"recebida": True}
 
     # O que passa do limite de um pedido (ADR 83): as mesmas partes do computador, só dentro da sessão deste QR Code.
     def _dono_do_envio(request: Request, token: str, envio_id: str) -> tuple[Principal, uuid.UUID]:
@@ -1893,7 +2022,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 _politica_conteudo(None, dados)
                 saidas.append((nome_arq or "Documento do celular.pdf", dados, 0))
         else:
-            r = conversoes.imagens_em_pdf(e.stirling, [dados for _, dados in partes], rotulo="Foto")
+            r = conversoes.imagens_em_pdf(e.stirling, [dados for _, dados in partes], rotulo="Foto", tiff=False)
             pdf_util.validar_pdf(r.pdf, config.max_resultado_bytes)
             base = nome.strip() or "Fotos do celular"
             saidas.append((base if base.lower().endswith(".pdf") else base + ".pdf", r.pdf, len(partes)))
@@ -1972,6 +2101,35 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             _audit(c, p, "documento.excluir", "documento", d["id"])
         return {"ok": True}
 
+    @app.post("/api/v1/arquivos/{documento_id}/duplicar", status_code=201)
+    def duplicar(documento_id: str, p: Principal = Depends(principal)):
+        """Um arquivo novo da conta com a versão atual, sem compartilhamentos, comentários nem versões anteriores. Fica na mesma
+        pasta se a conta for a dona; senão, na raiz. Basta poder ler: quem lê já pode baixar e enviar de novo."""
+        p.exigir_escopo("arquivos:escrever", "documento.duplicar")
+        e = E()
+        with e.banco.conexao() as c:
+            d = documento_para_leitura(c, p, documento_id, "documento.duplicar")
+            v = servicos.versao_atual(c, d["id"])
+            reg = e.arm.registro(c, v["blob_id"])
+        novo = None
+        with e.arm.abrir(reg, dono=p.usuario_id) as origem:   # conferido por inteiro antes da transação que grava
+            try:
+                with e.banco.conexao() as c:
+                    d = documento_para_leitura(c, p, documento_id, "documento.duplicar")   # o acesso pode ter caído enquanto conferia
+                    novo = e.arm.gravar_blocos(c, origem.blocos(), reg["tamanho"], p.organizacao_id)   # conta na cota
+                    nome = servicos.nome_seguro(re.sub(r"\.pdf$", "", d["nome"], flags=re.I)[:188] + " (cópia).pdf")
+                    copia, versao = servicos.criar_documento(c, e.arm, dono_id=p.usuario_id, nome=nome, pasta=d["pasta"] if d["sou_dono"] else "/",
+                                                             dados=servicos.Gravado(novo, v["paginas"], v["assinado"]))
+                    _audit(c, p, "documento.duplicar", "documento", d["id"],
+                           detalhe={"copia": str(copia["id"]), "versao": str(versao["id"]), "sha256": versao["sha256"]})
+                    corpo = {"id": str(copia["id"]), "nome": copia["nome"], "pasta": copia["pasta"], "versao_atual": _versao_publica(c, versao)}
+                    corpo["automacao"] = _disparar_pasta(c, p, copia, versao)
+            except BaseException:
+                if novo is not None:   # a transação voltou atrás: o objeto ficaria sem dono
+                    e.arm.remover_arquivo(novo.id, novo.prefixo, novo.destino)
+                raise
+        return corpo
+
     @app.get("/api/v1/versoes/{versao_id}/conteudo")
     def baixar(versao_id: str, conferir: bool = False, p: Principal = Depends(principal)):
         """`conferir=true`: responde só se o download é permitido e o tamanho, sem o arquivo."""
@@ -1985,6 +2143,61 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         with e.banco.conexao() as c:
             _audit(c, p, "versao.baixar", "versao", v["id"])
         return _pdf(conteudo, v["documento_nome"])
+
+    @app.get("/api/v1/versoes-zip")
+    def baixar_zip(versao: list[str] = Query([], description="Id de versão, repetido: até 50"), conferir: bool = False,
+                   p: Principal = Depends(principal)):
+        """Vários arquivos num ZIP, sem recomprimir. Um só que a conta não leia recusa o pedido inteiro; com um só, sai o próprio
+        PDF. `conferir=true`: responde só se o download é permitido e o tamanho somado. Os ids não são sigilosos e vão no
+        endereço, para o navegador gravar direto no disco."""
+        pedidas = list(dict.fromkeys(versao))
+        if not 1 <= len(pedidas) <= MAX_NO_ZIP:
+            raise ErroApi(422, "entradas_invalidas", f"Escolha de 1 a {MAX_NO_ZIP} arquivos para baixar de uma vez.")
+        if len(pedidas) == 1:
+            return baixar(pedidas[0], conferir, p)
+        e = E()
+        with e.banco.conexao() as c:
+            vs = [versao_para_leitura(c, p, vid, "versao.baixar_zip") for vid in pedidas]
+            regs = [e.arm.registro(c, v["blob_id"]) for v in vs]
+        total = sum(r["tamanho"] for r in regs)
+        if total > config.max_resultado_bytes:
+            raise ErroApi(413, "zip_grande", f"Os arquivos escolhidos somam mais de {config.max_resultado_bytes // (1024 * 1024)} MB, o limite "
+                          "de um ZIP. Baixe em partes menores.")
+        if conferir:
+            return _pode_baixar(total)
+        with e.banco.conexao() as c:
+            for v in vs:
+                _audit(c, p, "versao.baixar_zip", "versao", v["id"])
+        nomes = pacote.nomes_sem_repetir([servicos.nome_seguro(v["documento_nome"]) for v in vs])
+        # Cada arquivo é aberto e conferido por inteiro só quando chega a vez dele, antes do primeiro byte dele no ZIP.
+        itens = [(nome, v["criado_em"], lambda reg=reg: e.arm.abrir(reg, dono=p.usuario_id)) for nome, v, reg in zip(nomes, vs, regs)]
+        return StreamingResponse(pacote.blocos_de_zip(itens), media_type="application/zip", headers={
+            "Content-Disposition": 'attachment; filename="Arquivos.zip"', "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "no-store"})
+
+    @app.get("/api/v1/versoes/{versao_id}/impressao")
+    def imprimir(versao_id: str, conferir: bool = False, p: Principal = Depends(principal)):
+        """O PDF para o leitor do navegador, dentro de um quadro da plataforma (ADR 94). O leitor não explica por que não imprimiu: a recusa
+        sai daqui. `conferir=true`: responde só se a impressão é permitida e o tamanho, sem o arquivo."""
+        e = E()
+        v, protecao = _info_versao(e, p, versao_id, "protecao", "versao.imprimir")
+        if protecao["pede_senha"]:
+            raise ErroApi(422, "pdf_protegido", "Este PDF pede senha para abrir e não pode ser impresso daqui. Baixe e abra com a senha, ou retire "
+                          "a senha na ferramenta “Remover senha”.")
+        if not protecao["imprimir"]:
+            raise ErroApi(422, "impressao_proibida", "Quem protegeu este PDF bloqueou a impressão. Se você tem a senha de permissões, retire a "
+                          "proteção na ferramenta “Remover senha”.")
+        with e.banco.conexao() as c:
+            reg = e.arm.registro(c, v["blob_id"])
+        if conferir:
+            return _pode_baixar(reg["tamanho"])
+        conteudo = e.arm.abrir(reg, dono=p.usuario_id)
+        with e.banco.conexao() as c:
+            _audit(c, p, "versao.imprimir", "versao", v["id"])
+        # sem o nome: aberto em outra aba, o Firefox o poria no título dela, e daí no histórico. Mais restrições que estas, na política de
+        # segurança, impedem o leitor do Chrome de abrir
+        return _resposta(conteudo, "application/pdf", {"Content-Disposition": "inline", "X-Frame-Options": "SAMEORIGIN",
+                                                       "Content-Security-Policy": "frame-ancestors 'self'"})
 
     def _conferir_na_memoria(tamanho: int, vezes: int = 2) -> None:
         maximo = max(config.max_upload_bytes, E().memoria.total // vezes)
@@ -2001,21 +2214,25 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             yield E().arm.carregar(reg)
 
     @contextmanager
-    def _para_o_nucleo(p: Principal, reg: dict, inicio: int, fim: int):
+    def _para_o_nucleo(p: Principal, reg: dict, inicio: int, fim: int, separar: bool = False):
         """As páginas de `inicio` a `fim` para o núcleo desenhar: o arquivo aberto e onde elas estão nele. Ele guarda cada arquivo
         enquanto trabalha, e cai para todos se receber muitos grandes juntos: também aqui há um limite, com espera. De um arquivo
-        maior que um pedido, só vão as páginas (ADR 79)."""
-        if reg["tamanho"] > config.max_upload_bytes:
+        maior que um pedido, só vão as páginas (ADR 79); com `separar` também, e nelas o campo preenchido sai desenhado. O que cabe num
+        pedido e não se separa vai inteiro."""
+        grande, recorte = reg["tamanho"] > config.max_upload_bytes, None
+        if separar or grande:
             chave = f"paginas:{reg['sha256']}"
             info = E().cache_info.obter(chave) or _informacao(p, chave, reg, ferramentas_pdf.info_paginas, direto=True)
             try:
                 with E().arm.direto(reg, dono=p.usuario_id) as arquivo:
-                    recorte = ocr_blocos.recortar_paginas(arquivo, range(inicio, fim + 1), info["onde"])
+                    recorte = ocr_blocos.recortar_paginas(arquivo, range(inicio, fim + 1), info["onde"], comentarios=True)
             except ErroIntegridade:
                 raise
             except Exception:   # o pypdf lança de tudo num PDF estranho
-                raise ErroApi(422, "pdf_ilegivel", "Não foi possível separar as páginas deste PDF para mostrar. O arquivo continua guardado e pode "
-                              "ser baixado.") from None
+                if grande:
+                    raise ErroApi(422, "pdf_ilegivel", "Não foi possível separar as páginas deste PDF para mostrar. O arquivo continua guardado e pode "
+                                  "ser baixado.") from None
+        if recorte is not None:
             with E().nucleo.reservar(len(recorte), p.usuario_id):
                 yield recorte, 1, fim - inicio + 1
             return
@@ -2061,7 +2278,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             valor = e.cache_info.obter(chave)
             reg = e.arm.registro(c, v["blob_id"]) if valor is None else None
         if valor is None:
-            ler = {"paginas": ferramentas_pdf.info_paginas, "metadados": ferramentas_pdf.metadados,
+            ler = {"paginas": ferramentas_pdf.info_paginas, "metadados": ferramentas_pdf.metadados, "protecao": ferramentas_pdf.protecao,
                    "marcadores": ferramentas_pdf.marcadores, "anexos": anexos.ler}[tipo]
             valor = _informacao(p, chave, reg, ler, direto=True)
         return v, valor
@@ -2083,6 +2300,131 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         e = E()
         v, info = _info_versao(e, p, versao_id, "paginas")
         return {"versao_id": str(v["id"]), "paginas": info["paginas"], "tamanhos": info["tamanhos"]}
+
+    @app.get("/api/v1/versoes/{versao_id}/protecao")
+    def protecao_versao(versao_id: str, p: Principal = Depends(principal)):
+        """O que quem protegeu o PDF deixou fazer com ele. `pede_senha`: nem abre sem a senha."""
+        v, protecao = _info_versao(E(), p, versao_id, "protecao")
+        return {"versao_id": str(v["id"]), **protecao}
+
+    @contextmanager
+    def _trecho_para_texto(p: Principal, reg: dict, info: dict, de: int, maximo: int, separar: bool = False):
+        """O PDF para o PdfCraft ler o texto e as páginas do documento que vão nele: (pdf, primeira, última, primeira dentro do pdf). Um arquivo
+        maior que um pedido, ou com páginas demais, vai recortado a partir de `de`; um protegido não pode ser recortado e vai inteiro. Também vai
+        recortado, com `separar` ou sem, o que tem campo sem desenho: só ali ele é desenhado, e a busca do PdfCraft não vê o valor de outro jeito."""
+        total, tamanho = info["paginas"], reg["tamanho"]
+        grande, separar = tamanho > config.max_upload_bytes, separar or info.get("desenhar_campos", False)
+        with E().memoria.reservar(2 * min(tamanho, config.max_upload_bytes), p.usuario_id):
+            if grande or total > maximo or separar:
+                n = min(maximo, total - de + 1, max(1, total * config.max_upload_bytes // (2 * tamanho)))
+                try:
+                    with E().arm.direto(reg, dono=p.usuario_id) as arquivo:
+                        while len(recorte := ocr_blocos.recortar_paginas(arquivo, range(de, de + n), info["onde"])) > config.max_upload_bytes and n > 1:
+                            n = max(1, n // 2)
+                except ErroIntegridade:
+                    raise
+                except Exception:   # o pypdf lança de tudo num PDF estranho
+                    if grande:
+                        raise ErroApi(422, "pdf_ilegivel", "Não foi possível separar as páginas deste PDF para ler o texto.") from None
+                else:
+                    if len(recorte) <= config.max_upload_bytes:
+                        yield recorte, de, de + n - 1, 1
+                        return
+                    if grande:
+                        raise ErroApi(422, "paginas_grandes", f"A página {de} é grande demais para ler o texto dela por aqui.")
+            yield E().arm.carregar(reg), 1, total, de
+
+    @contextmanager
+    def _lendo_texto(p: Principal):
+        """Uma leitura por pessoa e duas no servidor: a de um PDF longo não segura a dos outros. Traduz a falha do PdfCraft."""
+        e = E()
+        motor = e.verificador or e.pdfcraft
+        if motor is None:
+            raise ErroApi(503, "desativado", "Procurar e copiar o texto depende do PdfCraft, que está desativado neste servidor.")
+        with e.um_por_vez.fazendo(f"texto:{p.usuario_id}", p.usuario_id):
+            if not e.buscas_texto.acquire(timeout=30):
+                raise ErroApi(503, "servidor_ocupado", "O servidor está lendo outros documentos. Tente de novo em instantes.")
+            try:
+                yield motor
+            except FalhaExecucao as f:
+                if f.codigo == "tempo_excedido":
+                    raise ErroApi(503, f.codigo, "A leitura do texto deste PDF demorou demais e foi interrompida.") from None
+                raise ErroApi(503 if f.codigo in ("verificador_indisponivel", "verificador_ocupado", "componente_ausente") else 422, f.codigo, f.mensagem) from None
+            finally:
+                e.buscas_texto.release()
+
+    @app.post("/api/v1/versoes/{versao_id}/buscar")
+    def buscar_no_texto(versao_id: str, dados: ProcurarNoTexto, p: Principal = Depends(principal)):
+        """Onde o termo aparece: página e retângulos em pontos da página exibida, a partir do alto à esquerda. Sem retângulos, a ocorrência está na
+        página, mas o lugar não foi achado. O texto não volta. Um PDF longo é procurado em partes: enquanto houver `proxima`, peça de novo com
+        `a_partir_de`. `completa`: false se parou por excesso de ocorrências."""
+        e = E()
+        v, info = _info_versao(e, p, versao_id, "paginas", "versao.buscar")
+        total, de = info["paginas"], dados.a_partir_de
+        if de > total:
+            raise ErroApi(404, "pagina_inexistente", "Página inexistente.")
+        with e.banco.conexao() as c:
+            reg = e.arm.registro(c, v["blob_id"])
+        with _lendo_texto(p) as motor, _trecho_para_texto(p, reg, info, de, PAGINAS_BUSCA) as (pdf, primeira, ultima, _):
+            r = motor.buscar(pdf, dados.termo)
+        ocorrencias = []
+        for o in r["ocorrencias"]:
+            pagina = o["pagina"] + primeira - 1
+            unidade = info["unidades"].get(pagina, 1)
+            ocorrencias.append({"pagina": pagina, "retangulos": [[round(x / unidade, 2) for x in ret] for ret in o["retangulos"]]})
+        with e.banco.conexao() as c:
+            _audit(c, p, "versao.buscar", "versao", v["id"], detalhe={"de": primeira, "ate": ultima})
+        return {"versao_id": str(v["id"]), "paginas": total, "de": primeira, "ate": ultima, "proxima": ultima + 1 if ultima < total and r["completa"] else None,
+                "ocorrencias": ocorrencias, "completa": r["completa"], "acentos": r["acentos"],
+                "sem_texto": ultima - primeira + 1 if r["sem_texto"] == -1 else r["sem_texto"]}
+
+    def _pode_copiar(e: Estado, p: Principal, versao_id: str, pagina: int, acao: str):
+        """A versão e as páginas dela, para levar o texto à tela. Recusa a cópia proibida, o que pede senha para abrir e a página que não existe."""
+        _, protecao = _info_versao(e, p, versao_id, "protecao", acao)
+        if not protecao["pede_senha"] and not protecao["copiar"]:
+            raise ErroApi(422, "copia_proibida", "Quem protegeu este PDF bloqueou a cópia do texto. Se você tem a senha de permissões, retire a "
+                          "proteção na ferramenta “Remover senha”.")
+        v, info = _info_versao(e, p, versao_id, "paginas", acao)
+        if pagina > info["paginas"]:
+            raise ErroApi(404, "pagina_inexistente", "Página inexistente.")
+        return v, info
+
+    @app.post("/api/v1/versoes/{versao_id}/texto")
+    def copiar_texto(versao_id: str, dados: CopiarTexto, p: Principal = Depends(principal)):
+        """O texto de uma página, ou da área pedida. Vazio, se ali não há texto."""
+        e = E()
+        v, info = _pode_copiar(e, p, versao_id, dados.pagina, "versao.copiar_texto")
+        area = dados.area
+        if area and (area[0] >= area[2] or area[1] >= area[3]):
+            raise ErroApi(422, "area_invalida", "A área marcada não tem tamanho.")
+        unidade = info["unidades"].get(dados.pagina, 1)
+        with e.banco.conexao() as c:
+            reg = e.arm.registro(c, v["blob_id"])
+        with _lendo_texto(p) as motor, _trecho_para_texto(p, reg, info, dados.pagina, 1 if reg["tamanho"] > config.max_upload_bytes else PAGINAS_BUSCA) \
+                as (pdf, primeira, _, dentro):
+            r = motor.texto_da_pagina(pdf, dentro, [x * unidade for x in area] if area else None)
+        with e.banco.conexao() as c:
+            _audit(c, p, "versao.copiar_texto", "versao", v["id"], detalhe={"pagina": dados.pagina, "area": bool(area), "caracteres": len(r["texto"])})
+        return {"versao_id": str(v["id"]), "pagina": dados.pagina, **r}
+
+    @app.post("/api/v1/versoes/{versao_id}/texto/linhas")
+    def texto_para_selecionar(versao_id: str, dados: TextoParaSelecionar, p: Principal = Depends(principal)):
+        """O texto de uma página em linhas, com a caixa de cada letra em pontos da página exibida, a partir do alto à esquerda: é o que a tela usa para
+        selecionar. Uma caixa por caractere (nula em espaço). `exata`: false se alguma caixa da linha é só a área em que a letra está. `sem_lugar`:
+        linhas que têm texto, mas não foram localizadas. `cortado`: a página tem mais texto do que veio."""
+        e = E()
+        v, info = _pode_copiar(e, p, versao_id, dados.pagina, "versao.ler_texto")
+        unidade = info["unidades"].get(dados.pagina, 1)
+        with e.banco.conexao() as c:
+            reg = e.arm.registro(c, v["blob_id"])
+        with _lendo_texto(p) as motor, _trecho_para_texto(p, reg, info, dados.pagina, 1, separar=True) as (pdf, _, _, dentro):
+            r = motor.letras_da_pagina(pdf, dentro)
+        for x in r["linhas"]:   # arredonda para fora: a caixa nunca fica menor do que a letra
+            x["caixas"] = [k and [math.floor(k[0] / unidade * 10) / 10, math.floor(k[1] / unidade * 10) / 10,
+                                  math.ceil(k[2] / unidade * 10) / 10, math.ceil(k[3] / unidade * 10) / 10] for k in x["caixas"]]
+        with e.banco.conexao() as c:
+            _audit(c, p, "versao.ler_texto", "versao", v["id"], detalhe={"pagina": dados.pagina, "caracteres": sum(len(x["texto"]) for x in r["linhas"])})
+        return {"versao_id": str(v["id"]), "pagina": dados.pagina, **r}
 
     @app.get("/api/v1/versoes/{versao_id}/metadados")
     def metadados_versao(versao_id: str, p: Principal = Depends(principal)):
@@ -2174,29 +2516,26 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             _audit(c, p, "versao.baixar_anexo", "versao", v["id"], detalhe={"anexo": numero})
         return _download(conteudo, nome, "application/octet-stream")
 
-    _LARGURAS = (120, 240, 480, 800, 1200)
-    _LOTE = 8
-
     @app.get("/api/v1/versoes/{versao_id}/paginas/{numero}/miniatura")
     def miniatura_pagina(versao_id: str, numero: int, largura: int = 240, p: Principal = Depends(principal)):
         e = E()
-        largura = next((x for x in _LARGURAS if x >= largura), _LARGURAS[-1])
+        largura = next((x for x in LARGURAS_PAGINA if x >= largura), LARGURAS_PAGINA[-1])
         v, info = _info_versao(e, p, versao_id, "paginas", "versao.miniatura")
         if numero < 1 or numero > info["paginas"]:
             raise ErroApi(404, "pagina_inexistente", "Página inexistente.")
         chave = f"{v['sha256']}:{largura}:{numero}"
         png = e.cache_paginas.obter(chave)
         if png is None:
-            inicio = ((numero - 1) // _LOTE) * _LOTE + 1
-            fim = min(inicio + _LOTE - 1, info["paginas"])
+            lote = _LOTE_AMPLIADO.get(largura, 8)
+            inicio = ((numero - 1) // lote) * lote + 1
+            fim = min(inicio + lote - 1, info["paginas"])
             with e.um_por_vez.fazendo(f"lote:{v['sha256']}:{largura}:{inicio}", p.usuario_id):   # o lote é desenhado uma vez só
                 png = e.cache_paginas.obter(chave)
                 if png is None:
-                    maior = max(w for w, _ in info["tamanhos"][inicio - 1:fim]) or 612
-                    dpi = max(10, min(200, int(largura * 72 / maior + 0.999)))
+                    dpi = _dpi_da_pagina(info["tamanhos"][inicio - 1:fim], largura)
                     with e.banco.conexao() as c:
                         reg = e.arm.registro(c, v["blob_id"])
-                    with _para_o_nucleo(p, reg, inicio, fim) as (arquivo, de, ate):
+                    with _para_o_nucleo(p, reg, inicio, fim, info.get("desenhar_campos", False)) as (arquivo, de, ate):
                         imagens = e.stirling.imagens_paginas(arquivo, de, ate, dpi)
                     if len(imagens) != fim - inicio + 1:
                         raise ErroNucleo("resposta_invalida", "Não foi possível gerar as imagens das páginas.")
@@ -2601,7 +2940,19 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             """SELECT c.*, u.nome AS usuario_nome, e.nome AS equipe_nome FROM compartilhamentos c
                  LEFT JOIN usuarios u ON u.id = c.alvo_usuario_id LEFT JOIN equipes e ON e.id = c.alvo_equipe_id
                 WHERE c.documento_id = %s ORDER BY c.criado_em DESC""", (documento_id,)).fetchall()
-        return [{"id": str(r["id"]), "tipo": r["tipo"], "alvo": r["usuario_nome"] or r["equipe_nome"] or "link", "papel": r["papel"],
+        # Quantas vezes cada link foi baixado e a última: o que a auditoria ainda guarda (a retenção remove os registros antigos).
+        baixados = {r["objeto_id"]: r for r in c.execute(
+            """SELECT objeto_id, count(*) AS n, max(em) AS ultimo FROM auditoria
+                WHERE acao = 'link.baixar' AND resultado = 'sucesso' AND objeto_id = ANY(%s) GROUP BY objeto_id""",
+            ([str(r["id"]) for r in rs if r["tipo"] == "link"],)).fetchall()}
+
+        def acessos(r) -> dict:
+            if r["tipo"] != "link":
+                return {}
+            x = baixados.get(str(r["id"]))
+            return {"baixado": x["n"] if x else 0, "ultimo_download": x["ultimo"].isoformat() if x else None}
+
+        return [{**acessos(r), "id": str(r["id"]), "tipo": r["tipo"], "alvo": r["usuario_nome"] or r["equipe_nome"] or "link", "papel": r["papel"],
                  "ativo": r["revogado_em"] is None and (r["expira_em"] is None or r["expira_em"] > datetime.now(timezone.utc)),
                  "versao_id": str(r["versao_id"]) if r["versao_id"] else None,
                  "expira_em": r["expira_em"].isoformat() if r["expira_em"] else None,
@@ -2892,7 +3243,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     # ------------------------------------------------------------------ operações e trabalhos
     @app.get("/api/v1/operacoes")
     def operacoes(p: Principal = Depends(principal)):
-        ops = catalogo.catalogo_publico()
+        ops = catalogo.catalogo_publico(E().tem)
         for o in ops:
             o["disponivel"] = _disponivel(o["id"], o["componente"])
             o["ajuda"] = AJUDA[o["id"]]
@@ -2958,6 +3309,9 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         if not (op.entradas_min <= n_entradas <= op.entradas_max):
             raise ErroApi(422, "entradas_invalidas", f"“{op.nome}” aceita de {op.entradas_min} a {op.entradas_max} arquivo(s).")
         params = catalogo.validar_parametros(op, parametros)
+        if op_id == "verificar_prompts_citacoes" and n_entradas != (params["origem"] == "acervo"):
+            raise ErroApi(422, "entradas_invalidas", "Selecione o arquivo a verificar." if params["origem"] == "acervo"
+                          else "Para verificar um arquivo do computador ou um texto colado, não selecione arquivos da plataforma.")
         if any(x.tipo == "certificado" for x in op.parametros):
             _conferir_certificado(p, params)
         if any(x.tipo == "certificado_token" for x in op.parametros):
@@ -3141,8 +3495,23 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         with E().arm.direto(reg, dono=p.usuario_id) as arquivo:
             yield arquivo, info
 
-    def _texto_ia(p: Principal, versao_id: str, acao: str, escolher) -> tuple[dict, int, Any]:
-        """A versão, quantas páginas ela tem e o que `escolher` tirou dos textos, que são lidos conforme ela pede."""
+    def _sem_ordem_escondida(p: Principal, acao: str, v: dict, conferencia: dict, confirmado: bool) -> list[dict]:
+        """O assistente não lê ordem escondida sem a pessoa saber (ADR 92). Devolve os avisos que vão com a resposta."""
+        segura = conferencia["segura"]
+        if segura and not confirmado:
+            paginas = sorted({n for a in segura for n in a["paginas"]})
+            _audit_isolado(p, acao, "documento", v["documento_id"], "negado", {"motivo": "comando_escondido", "versao": str(v["id"]), "paginas": len(paginas)})
+            onde = f"{'página' if len(paginas) == 1 else 'páginas'} {ia.intervalo(paginas)}" if paginas else "nome do arquivo"
+            ha = "Há ordem para IA em texto" if any(a["ordem"] for a in segura) else "Há texto"
+            raise ErroApi(409, "comando_escondido_requer_confirmacao",
+                          f"{ha} que pode não aparecer para quem lê o documento ({onde}). Se você continuar, o assistente vai ler "
+                          "esse texto, e a resposta pode sair errada. Confira o documento antes, com “Verificar prompts, jurisprudência e leis”.",
+                          {"paginas": paginas, "avisos": segura})
+        return segura + conferencia["avisos"]
+
+    def _texto_ia(p: Principal, versao_id: str, acao: str, escolher, confirmado: bool, com_nome: bool = False) -> tuple[dict, int, tuple, list[dict]]:
+        """A versão, quantas páginas ela tem, o que `escolher` tirou dos textos, que são lidos conforme ela pede, e os avisos sobre eles (e
+        sobre o nome do arquivo, quando ele também vai ao modelo)."""
         e = E()
         with e.banco.conexao() as c:
             v = versao_para_leitura(c, p, versao_id, acao)
@@ -3151,10 +3520,12 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             raise ErroApi(503, "servidor_ocupado", "O servidor está lendo outros documentos. Tente de novo em instantes.")
         try:
             with _para_ler(p, reg) as (dados, info):   # largado antes de chamar o modelo, que pode demorar
-                textos = ferramentas_pdf.Textos(dados, onde=info and info["onde"], **ferramentas_pdf.LIMITES_CONSULTA)
-                return v, len(textos), escolher(textos)
+                textos = ferramentas_pdf.Textos(dados, onde=info and info["onde"], campos=True, dicas=False, **ferramentas_pdf.LIMITES_CONSULTA)
+                total, escolha = len(textos), escolher(textos)
+                conferencia = guarda_ia.conferir(dados, escolha[1], v["documento_nome"] if com_nome else "")
         finally:
             e.leituras_texto.release()
+        return v, total, escolha, _sem_ordem_escondida(p, acao, v, conferencia, confirmado)
 
     def _consultar_ia(p: Principal, acao: str, documento_id, chamada, detalhe: dict):
         """Chama o modelo dentro do limite de simultâneas, sem conexão de banco aberta. Falha do modelo vai à auditoria."""
@@ -3175,16 +3546,17 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         pergunta = dados.pergunta.strip()
         if dados.modo == "pergunta" and not pergunta:
             raise ErroApi(422, "pergunta_vazia", "Escreva a pergunta.")
-        v, total, (paginas, escolhidos) = _texto_ia(p, dados.versao_id, "ia.perguntar", lambda textos: ia.preparar(ctx.cfg, textos, dados.paginas))
+        v, total, (paginas, escolhidos), alertas = _texto_ia(p, dados.versao_id, "ia.perguntar", lambda textos: ia.preparar(ctx.cfg, textos, dados.paginas),
+                                                             dados.confirmar_comando_escondido)
         base = {"modo": dados.modo, "versao": str(v["id"]), **_meta_ia(ctx.cfg), "paginas": len(paginas),
-                "caracteres": sum(len(t) for t in escolhidos.values())}
+                "caracteres": sum(len(t) for t in escolhidos.values()), "alertas": len(alertas)}
         r = _consultar_ia(p, "ia.perguntar", v["documento_id"],
                           lambda: ia.perguntar(ctx, paginas, escolhidos, total, dados.modo, pergunta), base)
         with E().banco.conexao() as c:
             _audit(c, p, "ia.perguntar", "documento", v["documento_id"], detalhe={
                 **base, "encontrado": r["encontrado"], "citacoes": len(r["citacoes"]),
                 "conferidas": len(r["citacoes"]) - r["citacoes_nao_conferidas"]})
-        return {**r, "externo": base["externo"], "modelo": base["modelo"]}
+        return {**r, "externo": base["externo"], "modelo": base["modelo"], "alertas_documento": alertas}
 
     @app.post("/api/v1/ia/propor")
     def ia_propor(dados: PedidoPropostaIA, p: Principal = Depends(principal)):
@@ -3246,18 +3618,19 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     def ia_classificar(dados: PedidoClassificacaoIA, p: Principal = Depends(principal)):
         ctx = _ia(p, "arquivos:ler", "ia.classificar", dados.confirmar_envio_externo)
         e = E()
-        v, total, (paginas, escolhidos) = _texto_ia(p, dados.versao_id, "ia.classificar", ia.paginas_iniciais)
+        v, total, (paginas, escolhidos), alertas = _texto_ia(p, dados.versao_id, "ia.classificar", ia.paginas_iniciais, dados.confirmar_comando_escondido,
+                                                             com_nome=True)
         with e.banco.conexao() as c:
             pastas = [x["pasta"] for x in c.execute(
                 "SELECT DISTINCT pasta FROM documentos WHERE dono_id = %s AND excluido_em IS NULL AND pasta <> '/' ORDER BY pasta LIMIT %s",
                 (p.usuario_id, ia.MAX_PASTAS)).fetchall()]
-        base = {"versao": str(v["id"]), **_meta_ia(ctx.cfg), "paginas": len(paginas), "pastas": len(pastas)}
+        base = {"versao": str(v["id"]), **_meta_ia(ctx.cfg), "paginas": len(paginas), "pastas": len(pastas), "alertas": len(alertas)}
         r = _consultar_ia(p, "ia.classificar", v["documento_id"],
                           lambda: ia.classificar(ctx, paginas, escolhidos, total, v["documento_nome"], pastas), base)
         with e.banco.conexao() as c:
             _audit(c, p, "ia.classificar", "documento", v["documento_id"], detalhe={**base, "pasta_existente": r["pasta_existente"]})
         return {**r, "documento_id": str(v["documento_id"]), "sou_dono": bool(v["sou_dono"]), "externo": base["externo"],
-                "modelo": base["modelo"]}
+                "modelo": base["modelo"], "alertas_documento": alertas}
 
     @app.post("/api/v1/ia/campos")
     def ia_campos(dados: PedidoCamposIA, p: Principal = Depends(principal)):
@@ -3293,14 +3666,16 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
             except FalhaExecucao as f:
                 raise ErroApi(503 if f.codigo in ("verificador_indisponivel", "verificador_ocupado", "tempo_excedido", "componente_ausente") else 422, f.codigo, f.mensagem) from None
             nomes, posicoes = formularios.existentes(original, paginas, info["onde"]) if grande else formularios.existentes(original)
+            conferencia = guarda_ia.conferir(original, {x["pagina"]: "\n".join(i["texto"] for i in x["linhas"]) for x in leitura})
         del pdf, original
-        mapa = campos_ia.Mapa(leitura, lacunas, {n: tuple(info["tamanhos"][n - 1]) for n in paginas}, posicoes)
+        alertas = _sem_ordem_escondida(p, "ia.campos", v, conferencia, dados.confirmar_comando_escondido)
+        mapa = campos_ia.Mapa(leitura, lacunas, {n: tuple(v * info["unidades"].get(n, 1) for v in info["tamanhos"][n - 1]) for n in paginas}, posicoes)
         _, escolhidos = ia.preparar(ctx.cfg, [mapa.textos.get(n, "") for n in range(1, info["paginas"] + 1)], dados.paginas)
         base = {"versao": str(v["id"]), **_meta_ia(ctx.cfg), "paginas": len(paginas), "caracteres": sum(len(t) for t in escolhidos.values())}
         r = _consultar_ia(p, "ia.campos", v["documento_id"], lambda: campos_ia.propor(ctx, mapa, paginas, escolhidos, nomes), base)
         with e.banco.conexao() as c:
             _audit(c, p, "ia.campos", "documento", v["documento_id"], detalhe={**base, "campos": len(r["campos"]), "descartados": r["descartados"]})
-        return {**r, "versao_id": str(v["id"]), "externo": base["externo"], "modelo": base["modelo"]}
+        return {**r, "versao_id": str(v["id"]), "externo": base["externo"], "modelo": base["modelo"], "alertas_documento": alertas}
 
     # ------------------------------------------------------------------ automações e lotes (AUT-01, AUT-02, PRO-02)
     def _gerir_automacao(p: Principal, acao: str) -> None:
@@ -3317,7 +3692,8 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         p.exigir_escopo("operacoes:executar", "automacao.listar")
         with E().banco.conexao() as c:
             rs = c.execute("SELECT * FROM automacoes WHERE dono_id = %s AND removido_em IS NULL ORDER BY nome", (p.usuario_id,)).fetchall()
-        return {"automacoes": [automacoes.publico(r) for r in rs], "operacoes_permitidas": automacoes.operacoes_permitidas()}
+        return {"automacoes": [automacoes.publico(r) for r in rs], "operacoes_permitidas": automacoes.operacoes_permitidas(),
+                "modelos": automacoes.modelos(lambda op: _disponivel(op, catalogo.OPERACOES[op].componente))}
 
     @app.post("/api/v1/automacoes", status_code=201)
     def criar_automacao(dados: PedidoAutomacao, p: Principal = Depends(principal)):
@@ -3372,7 +3748,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         """A mesma operação (ou automação) em vários arquivos: um trabalho por arquivo, todos no mesmo lote. Tudo ou nada:
         um arquivo inacessível ou assinado sem confirmação recusa o lote inteiro."""
         op, params = _validar_pedido(p, pedido.operacao, pedido.parametros, 1)
-        if op.entradas_max != 1 or not (op.automatizavel or op.id == "executar_automacao"):
+        if op.entradas_max != 1 or not (op.automatizavel or op.id == "executar_automacao") or (op.id == "recortar" and params["como"] == "area"):
             raise ErroApi(422, "operacao_sem_lote", f"“{op.nome}” não pode ser feita em lote.")
         if len(set(pedido.entradas)) != len(pedido.entradas):
             raise ErroApi(422, "entradas_repetidas", "O mesmo arquivo aparece mais de uma vez no lote.")
@@ -3418,6 +3794,14 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
         return ErroApi(410, "resultado_expirado", f"Este resultado expirou: os resultados ficam guardados por "
                        f"{config.retencao_resultados_dias} dias. Execute a ferramenta de novo para gerar outro.")
 
+    def _conferir_leitura(c, p: Principal, t: dict, acao: str) -> None:
+        """Quem lê um resultado precisa poder ler TODAS as entradas. Sem entrada (arquivo do computador, texto colado) não há versão para
+        conferir: vale a permissão de ler arquivos, que só a chave que fez o próprio pedido dispensa."""
+        if not t["entradas"] and (p.chave_id is None or p.chave_id != t["chave_id"]):
+            p.exigir_escopo("arquivos:ler", acao)
+        for vid in t["entradas"]:
+            versao_para_leitura(c, p, str(vid), acao)
+
     @app.get("/api/v1/trabalhos/{trabalho_id}/relatorio")
     def relatorio_trabalho(trabalho_id: str, p: Principal = Depends(principal)):
         """Relatório completo (comparação). Só para quem pediu e enquanto ainda puder ler TODAS as entradas."""
@@ -3429,8 +3813,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 raise _expirado()
             if blob is None:
                 raise NaoEncontrado("trabalho.relatorio", "trabalho", trabalho_id)
-            for vid in t["entradas"]:
-                versao_para_leitura(c, p, str(vid), "trabalho.relatorio")
+            _conferir_leitura(c, p, t, "trabalho.relatorio")
             reg = e.arm.registro(c, uuid.UUID(blob))
         conteudo = e.arm.abrir(reg, dono=p.usuario_id)
         with e.banco.conexao() as c:
@@ -3450,8 +3833,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                 raise _expirado()
             if blob is None or info.get("tipo") not in _TIPOS_EXPORTADOS:
                 raise NaoEncontrado("trabalho.arquivo", "trabalho", trabalho_id)
-            for vid in t["entradas"]:
-                versao_para_leitura(c, p, str(vid), "trabalho.arquivo")
+            _conferir_leitura(c, p, t, "trabalho.arquivo")
             reg = e.arm.registro(c, uuid.UUID(blob))
         if conferir:
             return _pode_baixar(reg["tamanho"])
@@ -4093,6 +4475,7 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
                                           ("cópias para o Google Drive", config.google_client_id and config.google_exportar),
                                           ("cópias para o OneDrive e o SharePoint", config.microsoft_client_id and config.microsoft_exportar),
                                           ("consultas da ICP-Brasil", config.url_icp),
+                                          ("consultas de jurisprudência e leis", config.url_consultas),
                                           ("rastros de desempenho", config.otel_endpoint and config.otel_envio_externo),
                                           ("carimbo do tempo", config.tsa_url)) if ligado]
         return {"url_nucleo": config.url_nucleo, "pdfcraft_modo": config.pdfcraft_modo, "max_upload_mb": config.max_upload_mb,
@@ -4416,6 +4799,11 @@ def criar_app(config: Config | None = None, *, iniciar_trabalhadores: bool | Non
     from .icp_rotas import registrar_icp
 
     registrar_icp(app, E, admin_instalacao_na_interface, ErroApi, _audit, _audit_isolado)
+
+    # ------------------------------------------------------------------ fontes oficiais de leis e jurisprudência (VER-01, ADR 92)
+    from .consultas_rotas import registrar_consultas
+
+    registrar_consultas(app, E, admin_instalacao_na_interface, ErroApi, _audit)
 
     # ------------------------------------------------------------------ notificações por e-mail (ADR 89)
     from .notificacoes_rotas import registrar_notificacoes

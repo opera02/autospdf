@@ -91,12 +91,16 @@ def test_cada_passo_tem_o_prazo_do_tamanho_que_recebe(contas, executor, monkeypa
 def test_verificador_nao_recebe_mais_do_que_aguenta(executor, monkeypatch):
     """A tarja que vira imagem pode devolver um arquivo maior que o original: sem lugar, a verificação é inconclusiva e o serviço fica em pé."""
     recebidos = []
-    monkeypatch.setattr(executor, "verificador", type("V", (), {"auditar": lambda self, d: recebidos.append(d)})())
+
+    def auditar(_, dados):
+        recebidos.append(dados)
+        return pdfcraft.ResultadoAuditoria("sem_indicios")
+
+    monkeypatch.setattr(executor, "verificador", type("V", (), {"auditar": auditar})())
     monkeypatch.setattr(executor, "config", dataclasses.replace(executor.config, pdfcraft_modo="servico", memoria_verificador_mb=201))
     r = executor._auditar(bytes(MB))
     assert r.estado == "inconclusiva" and r.codigo == "arquivo_grande" and "MB" in r.motivo and recebidos == []
-    executor._auditar(bytes(1000))
-    assert len(recebidos) == 1
+    assert executor._auditar(bytes(1000)).estado == "sem_indicios" and len(recebidos) == 1
 
 
 def test_a_sequencia_nao_guarda_o_original_depois_do_primeiro_passo(contas, executor, monkeypatch):
@@ -145,8 +149,9 @@ def test_blocos_ja_usados_saem_da_memoria(executor, monkeypatch):
 
 
 # Pico do trabalhador, em MB, com 100 MB de PDF digitalizado (no Windows, que ao crescer um bloco guarda as duas cópias: em Linux é menos).
+# Os do carimbo de texto e do QR são o da imagem, que segue o mesmo caminho na página girada ou recortada; na comum são 305.
 MEDIDAS = {
-    "metadados": 303, "recortar": 410, "numerar_paginas": 307, "marca_dagua": 304, "carimbo_texto": 305, "adicionar_imagem": 409, "marca_dagua_imagem": 410,
+    "metadados": 303, "recortar": 410, "numerar_paginas": 307, "marca_dagua": 304, "carimbo_texto": 409, "carimbo_qr": 409, "adicionar_imagem": 409, "marca_dagua_imagem": 410,
     "assinatura_visual": 408, "proteger_senha": 293, "remover_senha": 307, "sanitizar": 307, "achatar": 295, "reparar": 284, "editar_marcadores": 301,
     "organizar_paginas": 410, "remover_margens": 516, "redimensionar_paginas": 497, "varias_por_folha": 509, "livreto": 508, "poster": 607,
     "endireitar_paginas": 301, "dividir_capitulos": 426, "dividir_secoes": 500, "dividir_qr": 507, "preencher_formulario": 308, "criar_campos": 512,
@@ -154,8 +159,10 @@ MEDIDAS = {
     "remover_imagens": 205, "informacoes_pdf": 203, "verificar_pdfa": 204, "javascript_pdf": 203, "incorporar_fontes": 408, "remover_assinatura_digital": 301,
     "renomear_pelo_titulo": 292, "gravar_comentarios": 306, "comparar": 307, "pdf_para_texto": 203, "pdf_para_markdown": 202, "pdf_para_word": 284,
     "pdf_para_epub": 212, "pdf_para_powerpoint": 208, "pdf_para_excel": 202, "pdf_para_csv": 202, "converter_pdfa": 301, "remover_em_branco": 400, "cores": 308,
-    "tarjar_regioes": 412, "tarjar_texto": 534, "informacao_oculta": 100, "verificar_acessibilidade": 101, "recuperar_revisao": 197, "remover_informacao_oculta": 200,
-    "corrigir_acessibilidade": 199, "cabecalho_rodape": 201, "bates_varios": 209, "executar_javascript": 199}
+    "tarjar_regioes": 412, "tarjar_texto": 534, "informacao_oculta": 100, "verificar_acessibilidade": 101, "recuperar_revisao": 197, "remover_informacao_oculta": 200, "remover_anotacoes": 200,
+    "corrigir_acessibilidade": 199, "cabecalho_rodape": 201, "bates_varios": 209, "executar_javascript": 199,
+    "verificar_prompts_citacoes": 100, "ajustar_imagem": 471,
+    "comprimir": 499}   # até um tamanho, com preto e branco, num arquivo em que cada tentativa reduz pouco. Por qualidade, 302
 
 
 def _recomendado(config, **extra):
@@ -321,6 +328,12 @@ def test_dividir_por_capitulos_pede_mais_do_nucleo(config):
     """Com 100 MB, o Java passou do teto dele em 374 MB e o /tmp chegou a 437: o núcleo de 1,4 GB caiu numa de duas vezes."""
     c = _recomendado(config, memoria_nucleo_mb=1400, tmp_nucleo_mb=440)
     assert capacidade.maximo_mb(c, "dividir_capitulos") < 80 < 99 < capacidade.maximo_mb(c, "dividir")
+
+
+def test_unir_com_indice_reserva_o_que_o_indice_gasta(config):
+    """Com o núcleo folgado, duas uniões de 200 MB com índice ao mesmo tempo passariam dos 2 GB do trabalhador."""
+    c, unir = _recomendado(config, memoria_trabalhador_mb=2048, memoria_nucleo_mb=16384, tmp_nucleo_mb=8192), catalogo.OPERACOES["unir"]
+    assert capacidade.parte_da_memoria(c, unir, 200 * MB) < 0.5 < capacidade.parte_da_memoria(c, unir, 200 * MB, indice=True) <= 1
 
 
 @pytest.mark.parametrize("op", ["pdf_para_imagens", "pdf_para_cbz", "extrair_imagens", "separar_fotos", "efeito_digitalizacao"])

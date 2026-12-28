@@ -1,8 +1,9 @@
 // Assistente de IA (IA-01, ADR 47): perguntar, resumir, pedir uma ação e sugerir nome e pasta, na gaveta de detalhes.
 // O assistente responde e propõe; quem age é a pessoa. Tudo o que vem do modelo entra na página como texto (textContent).
 
-import { $, SITUACAO, acompanharTrabalho, api, app, avisar, botao, confirmarExplicito, copiar, el, estado, plural } from "./base.js";
+import { $, SITUACAO, acompanharTrabalho, api, app, avisar, botao, confirmarExplicito, copiar, el, estado, plural, reativar } from "./base.js";
 import { icone } from "./icones.js";
+import { avisosDoDocumento, comAvisoDeOrdemEscondida } from "./verificacao.js";
 
 const MODOS = [["pergunta", "Perguntar"], ["resumo", "Resumir"], ["acao", "Pedir uma ação"], ["classificar", "Nome e pasta"]];
 const DESTINOS = [["nova_versao", "Nova versão"], ["novo_documento", "Novo arquivo"]];
@@ -98,13 +99,14 @@ app.montarAssistente = (d, alvo) => {
     b.disabled = true;
     resultado.replaceChildren(el("div", { class: "carregando" }, el("span", { class: "girando" }), el("span", { texto: "O assistente está trabalhando…" })));
     try {
-      const r = await api("POST", caminho, corpoPedido);
+      const r = await comAvisoDeOrdemEscondida((confirmado) => api("POST", caminho, confirmado ? { ...corpoPedido, confirmar_comando_escondido: true } : corpoPedido));
+      if (!r) { resultado.replaceChildren(); return; }
       if (modo === "acao") resultado.replaceChildren(proposta(d, v, r));
       else if (modo === "classificar") resultado.replaceChildren(classificacao(d, v, r));
       else resultado.replaceChildren(resposta(d, v, r));
     } catch (e) {
       resultado.replaceChildren(erro(e, paginas));
-    } finally { b.disabled = false; }
+    } finally { reativar(b); }
   }
 };
 
@@ -149,7 +151,7 @@ function citacoes(d, v, lista) {
 }
 
 function resposta(d, v, r) {
-  const caixa = el("div", { class: "assistente-resposta" });
+  const caixa = el("div", { class: "assistente-resposta" }, avisosDoDocumento(r.alertas_documento));
   if (r.citacoes_nao_conferidas) caixa.append(el("p", { class: "aviso-ia" }, icone("alerta", 14),
     el("span", { texto: `${plural(r.citacoes_nao_conferidas, "citação não foi encontrada", "citações não foram encontradas")} no texto do arquivo. Trate a resposta com cautela.` })));
   caixa.append(el("p", { class: "assistente-texto", texto: r.resposta }));
@@ -161,6 +163,7 @@ function resposta(d, v, r) {
 }
 
 function valorLegivel(x) {
+  if (x === "all") return "todas";   // páginas
   if (x === true) return "sim";
   if (x === false) return "não";
   return Array.isArray(x) ? x.join(", ") : String(x);
@@ -221,7 +224,7 @@ function proposta(d, v, r) {
 }
 
 function classificacao(d, v, r) {
-  const caixa = el("div", { class: "assistente-resposta" });
+  const caixa = el("div", { class: "assistente-resposta" }, avisosDoDocumento(r.alertas_documento));
   const dados = el("dl", { class: "lista-dados" });
   const linha = (k, val) => dados.append(el("dt", { texto: k }), el("dd", { texto: val }));
   linha("Tipo", r.tipo);
@@ -241,7 +244,7 @@ function classificacao(d, v, r) {
           await app.carregarArquivos();
           app.atualizarTudo();
           app.recarregarDetalhes();
-        } catch (e) { status.textContent = e.message; b.disabled = false; }
+        } catch (e) { status.textContent = e.message; reativar(b); }
       } });
       return b;
     };

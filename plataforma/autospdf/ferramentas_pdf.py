@@ -8,6 +8,7 @@ um erro legível, sem caminho nem detalhe técnico.
 from __future__ import annotations
 
 import difflib
+import hashlib
 import io
 import math
 import re
@@ -16,11 +17,13 @@ from itertools import accumulate
 from typing import Any
 
 from pypdf import PageObject, PdfReader, PdfWriter
+from pypdf.constants import UserAccessPermissions
 from pypdf.errors import LimitReachedError
 from pypdf.generic import (ArrayObject, DictionaryObject, FloatObject, IndirectObject, NameObject, NullObject, NumberObject, StreamObject, TreeObject,
                            read_object)
 
 from . import pdf_util, sobras
+from .campos import CamposDemais, Formulario
 
 MAX_MARCADORES = 2000
 MAX_PALAVRAS_PAGINA = 20_000
@@ -116,16 +119,25 @@ def _exigir_medidas_claras(pagina, numero: int) -> None:
 # ---------------------------------------------------------------------------- leitura
 def info_paginas(dados) -> dict:
     """Número de páginas e tamanho exibido (largura, altura em pontos, já considerando a rotação). `onde`: o objeto de cada página,
-    para abrir uma delas sem percorrer as outras (`pagina_em`); None se este PDF não permite."""
+    para abrir uma delas sem percorrer as outras (`pagina_em`); None se este PDF não permite. `unidades`: as páginas com UserUnit, que
+    aqui não entra nas medidas. `desenhar_campos`: há campo preenchido que o núcleo não desenharia (campos.py)."""
     def ler(leitor: PdfReader) -> dict:
-        tamanhos, onde = [], []
+        tamanhos, onde, unidades = [], [], {}
+        formulario, desenhar = Formulario(leitor), False
         for p in leitor.pages:
+            try:
+                desenhar = desenhar or formulario.falta_desenho(p)
+            except CamposDemais:   # sem conferir todos: quem desenha tenta, e a página se abre de qualquer jeito
+                desenhar = True
             onde.append(_onde(leitor, p))   # antes de `_caixa`: o pypdf escreve na página a caixa que ela não tem
             _, _, w, h = _caixa(p)
             if _rotacao(p) in (90, 270):
                 w, h = h, w
             tamanhos.append([round(w, 2), round(h, 2)])
-        return {"paginas": len(tamanhos), "tamanhos": tamanhos, "onde": None if None in onde else onde}
+            unidade = p["/UserUnit"] if "/UserUnit" in p else 1
+            if isinstance(unidade, (int, float)) and unidade != 1 and 0 < unidade <= 100:
+                unidades[len(tamanhos)] = float(unidade)
+        return {"paginas": len(tamanhos), "tamanhos": tamanhos, "onde": None if None in onde else onde, "unidades": unidades, "desenhar_campos": desenhar}
 
     try:
         leitor = abrir_sem_conferir(dados)
@@ -138,6 +150,58 @@ def info_paginas(dados) -> dict:
         return ler(leitor)
     except Exception:
         raise ErroPdf("pdf_ilegivel", "Não foi possível ler as páginas do PDF.") from None
+
+
+def protecao(dados) -> dict:
+    """O que a senha do PDF impede a quem o abre sem ela. Um PDF que o pypdf não lê conta como livre: quem o abrir decide."""
+    livre = {"pede_senha": False, "imprimir": True, "copiar": True, "alterar": True}
+    try:
+        try:
+            leitor = abrir_sem_conferir(dados)
+        except Exception:   # defeito que só a leitura tolerante contorna
+            leitor = PdfReader(pdf_util.como_arquivo(dados), strict=False)
+        if not leitor.is_encrypted:
+            return livre
+    except Exception:
+        return livre
+    try:
+        abriu = leitor.decrypt("")
+    except Exception:   # cifra que o pypdf não conhece, como a de certificado
+        abriu = 0
+    if not abriu:
+        return {**dict.fromkeys(livre, False), "pede_senha": True}
+    pode = leitor.user_access_permissions
+    return {"pede_senha": False, "imprimir": bool(pode & UserAccessPermissions.PRINT), "copiar": bool(pode & UserAccessPermissions.EXTRACT),
+            "alterar": bool(pode & UserAccessPermissions.MODIFY)}
+
+
+def propriedades(dados: bytes) -> dict[str, str]:
+    """Título, autor e demais propriedades do documento; {} se não houver ou não der para ler."""
+    try:
+        return {k: str(v) for k, v in (_leitor(dados).metadata or {}).items() if isinstance(k, str)}
+    except Exception:
+        return {}
+
+
+def rotacoes(dados: bytes) -> list[int]:
+    return [_rotacao(p) for p in _leitor(dados).pages]
+
+
+def impressoes_das_paginas(dados: bytes) -> list[bytes]:
+    """Resumo do que desenha cada página (conteúdo, caixa, rotação e imagens), para reconhecê-la em outro arquivo."""
+    saida = []
+    for p in _leitor(dados).pages:
+        h = hashlib.sha256()
+        conteudo = p.get_contents()
+        h.update(conteudo.get_data() if conteudo is not None else b"")
+        h.update(repr(([round(float(v), 2) for v in p.mediabox], _rotacao(p))).encode())
+        recursos = p.get("/Resources")
+        objetos = recursos.get_object().get("/XObject") if recursos is not None else None
+        for nome, o in sorted((objetos.get_object() if objetos is not None else {}).items()):
+            h.update(str(nome).encode())
+            h.update(getattr(o.get_object(), "_data", b""))   # como está gravado: não decodifica as imagens
+        saida.append(h.digest())
+    return saida
 
 
 def abrir_sem_conferir(dados) -> PdfReader:
@@ -206,7 +270,10 @@ def pagina_em(leitor: PdfReader, onde: list[int]) -> DictionaryObject:
     return pagina
 
 
-def _texto(valor: Any, limite: int = 500) -> str | None:
+MAX_VALOR_FICHA = 500
+
+
+def _texto(valor: Any, limite: int = MAX_VALOR_FICHA) -> str | None:
     if valor is None:
         return None
     t = str(valor).replace("\x00", "").strip()
@@ -215,7 +282,7 @@ def _texto(valor: Any, limite: int = 500) -> str | None:
 
 def metadados(dados: bytes) -> dict:
     leitor = _leitor(dados)
-    m: dict[str, Any] = {}
+    m: dict[str, Any] = {"cortados": []}   # os que não vão inteiros: quem os grava de volta perderia o resto
     try:
         info = leitor.metadata or {}
     except Exception:
@@ -224,6 +291,8 @@ def metadados(dados: bytes) -> dict:
                          ("criador", "/Creator"), ("produtor", "/Producer")):
         try:
             m[chave] = _texto(info.get(campo))
+            if len(str(info.get(campo) or "").strip()) > MAX_VALOR_FICHA:
+                m["cortados"].append(chave)
         except Exception:
             m[chave] = None
     for chave, prop in (("criado_em", "creation_date"), ("modificado_em", "modification_date")):
@@ -346,11 +415,11 @@ def _formularios(pagina) -> list:
 
 
 def texto_por_pagina(dados: bytes, *, max_paginas: int | None = None, max_caracteres: int | None = None, max_conteudo_pagina: int | None = None,
-                     max_conteudo: int | None = None, prazo_s: float | None = None, estrita: bool = False) -> list[str]:
+                     max_conteudo: int | None = None, prazo_s: float | None = None, estrita: bool = False, campos: bool = False) -> list[str]:
     """Texto de cada página. Passar de um limite é erro (`texto_extenso`), nunca texto pela metade; sem indicação, valem os
-    limites do módulo. A página que o leitor não entende sai vazia, ou é erro na leitura `estrita`."""
+    limites do módulo. A página que o leitor não entende sai vazia, ou é erro na leitura `estrita`. `campos`: também o que está preenchido no formulário."""
     textos = Textos(dados, max_paginas=max_paginas, max_caracteres=max_caracteres, max_conteudo_pagina=max_conteudo_pagina,
-                    max_conteudo=max_conteudo, prazo_s=prazo_s, estrita=estrita)
+                    max_conteudo=max_conteudo, prazo_s=prazo_s, estrita=estrita, campos=campos)
     return [textos[i] for i in range(len(textos))]
 
 
@@ -361,10 +430,12 @@ def _extenso(motivo: str) -> ErroPdf:
 class Textos:
     """O texto das páginas, lido quando pedido: quem precisa de duas não espera por três mil. Os limites são os de `texto_por_pagina`
     e somam o que já foi lido. As imagens não são lidas; de um arquivo de acesso direto, com `onde` (info_paginas), as outras páginas
-    também não."""
+    também não. `campos`: depois do texto da página vem o que está preenchido nos campos à vista, um por linha, com o nome; com `dicas`, com a descrição
+    do campo, que não aparece na página."""
 
     def __init__(self, dados, *, onde: list[list[int]] | None = None, max_paginas: int | None = None, max_caracteres: int | None = None,
-                 max_conteudo_pagina: int | None = None, max_conteudo: int | None = None, prazo_s: float | None = None, estrita: bool = False) -> None:
+                 max_conteudo_pagina: int | None = None, max_conteudo: int | None = None, prazo_s: float | None = None, estrita: bool = False,
+                 campos: bool = False, dicas: bool = True) -> None:
         self._direto = not isinstance(dados, bytes)
         self._max_caracteres = max_caracteres or MAX_CARACTERES_TEXTO
         self._max_conteudo_pagina = max_conteudo_pagina or MAX_CONTEUDO_PAGINA
@@ -374,6 +445,7 @@ class Textos:
         self._leitor = _leitor_direto(dados) if self._direto else _leitor(dados)
         self._onde = onde if self._direto and not self._leitor.is_encrypted else None
         self._sabidas: dict[tuple[int, int], bool] = {}
+        self._formulario, self._dicas = Formulario(self._leitor) if campos else None, dicas
         max_paginas = max_paginas or MAX_PAGINAS_TEXTO
         if len(self) > max_paginas:
             raise _extenso(f"ele tem mais de {max_paginas} páginas")
@@ -425,6 +497,13 @@ class Textos:
                 raise ErroPdf("pdf_ilegivel", "Não foi possível ler o texto de uma das páginas deste PDF.") from None
             texto = ""
         self._conferir_prazo()  # também aqui: o pypdf engole o erro levantado dentro de um formulário
+        if self._formulario is not None:
+            na_pagina, linhas = len(texto), {}
+            for linha in self._formulario.linhas(p, self._dicas):   # mil campos podem repetir o mesmo valor enorme
+                contar(linha)
+                a_cada_comando(b"")
+                linhas[linha] = None
+            texto = "\n".join(filter(None, (texto, *linhas)))
         self._caracteres += len(texto)
         if self._caracteres > self._max_caracteres:
             raise _extenso("o texto é grande demais")
@@ -530,6 +609,93 @@ def _copiar_anexos(leitor: PdfReader, escritor: PdfWriter) -> None:
     for chave in ("/AF", "/Collection"):
         if chave in raiz:
             escritor.root_object[NameObject(chave)] = raiz.raw_get(chave).clone(escritor)
+
+
+def com_o_que_herdam(dados: bytes) -> bytes:
+    """A medida, o giro e as fontes podem estar no grupo de páginas em vez de em cada uma. O núcleo, em algumas ferramentas, muda a página de arquivo sem
+    levar isso: aqui cada uma passa a ter o seu. Se nada é herdado, os mesmos bytes."""
+    leitor = _leitor(dados)
+    try:
+        pilha, vistos, herda = [leitor.trailer["/Root"].get_object().raw_get("/Pages")], set(), False
+        while pilha and not herda:
+            no = pilha.pop().get_object()
+            if not isinstance(no, DictionaryObject) or "/Kids" not in no or id(no) in vistos:
+                continue
+            vistos.add(id(no))
+            herda = any(k in no for k in _HERDADOS)
+            pilha += list(no["/Kids"].get_object())
+        if not herda:
+            return dados
+        escritor, saida = PdfWriter(clone_from=leitor), io.BytesIO()
+        for minha, dela in zip(escritor.pages, leitor.pages):
+            for k in _HERDADOS:
+                if k not in minha and k in dela:   # o pypdf já resolve a herança ao listar as páginas
+                    minha[NameObject(k)] = dela.raw_get(k).clone(escritor)
+        escritor.write(saida)
+    except Exception:   # o núcleo ainda pode ler o arquivo como ele está
+        return dados
+    return saida.getvalue()
+
+
+def nomes_dos_anexos(dados) -> list[str]:
+    """Os arquivos guardados no PDF, fora das páginas; vazio também quando essa parte não pode ser lida."""
+    try:
+        return list(_leitor(dados).attachments)
+    except Exception:
+        return []
+
+
+def ficou_no_original(antes: bytes, depois: bytes) -> str | None:
+    """A frase que diz o que o PDF levava além do desenho das páginas e o resultado não leva, ou None. O núcleo não avisa quando refaz as páginas."""
+    def contar(dados: bytes) -> list[int]:
+        leitor, links, comentarios = _leitor(dados), 0, 0
+        for p in leitor.pages:
+            for a in p.get("/Annots") or []:
+                a = a.get_object()
+                tipo = a.get("/Subtype") if isinstance(a, dict) else None
+                links += tipo == "/Link"
+                comentarios += tipo not in (None, "/Link", "/Widget", "/Popup") and bool(str(a.get("/Contents") or "").strip())
+        return [_contar_marcadores(leitor.outline), len(nomes_dos_anexos(dados)), links, comentarios]
+
+    try:
+        faltam = [max(0, a - d) for a, d in zip(contar(antes), contar(depois))]
+    except Exception:   # é só um aviso: um defeito aqui não derruba o resultado
+        return None
+    nomes = (("marcador", "marcadores"), ("anexo", "anexos"), ("link", "links"), ("comentário", "comentários"))
+    partes = [f"{'o texto de ' if um == 'comentário' else ''}{n} {um if n == 1 else varios}" for n, (um, varios) in zip(faltam, nomes) if n]
+    if not partes:
+        return None
+    return f"{'Ficou' if len(partes) == 1 and sum(faltam) == 1 else 'Ficaram'} só no original: {' e '.join(filter(None, (', '.join(partes[:-1]), partes[-1])))}."
+
+
+_PINTA = re.compile(rb"(?:^|[\s\])>])(?:Do|BI|sh|[fFSsbB]\*?)(?=\s|$)")
+_COR_OU_PINTURA = re.compile(rb"(?:^|(?<=[\s\])>]))(?:((?:[\d.+-]+\s+){1,4})(g|rg|k)|([qQ])|(cs|scn?)|(f\*?|F)|(Do|BI|sh|[SsbB]\*?))(?=[\s\[(</]|$)")
+_BRANCO = {b"g": [1.0], b"rg": [1.0] * 3, b"k": [0.0] * 4}
+
+
+def tem_desenho(pagina, so_visivel: bool = False) -> bool:
+    """Se a página tem traço, preenchimento ou imagem. `so_visivel`: o fundo pintado de branco não conta."""
+    try:
+        conteudo = pagina.get_contents()
+        dados = conteudo.get_data() if conteudo is not None else b""
+        if not so_visivel or not _PINTA.search(dados):
+            return bool(_PINTA.search(dados))
+        branco, pilha = False, []
+        for numeros, cor, estado, outra, preenche, resto in _COR_OU_PINTURA.findall(dados):
+            if cor:
+                valores = [float(x) for x in numeros.split()]
+                branco = valores[-len(_BRANCO[cor]):] == _BRANCO[cor]
+            elif estado == b"q":
+                pilha.append(branco)
+            elif estado:
+                branco = pilha.pop() if pilha else False
+            elif outra:   # cor de outro espaço, ou padrão: não se sabe qual é
+                branco = False
+            elif resto or not branco:
+                return True
+        return False
+    except Exception:   # página que o leitor não entende: melhor avisar
+        return True
 
 
 def sem_paginas_retiradas(dados: bytes) -> bytes:
@@ -682,16 +848,35 @@ def _trechos(a: list[str], b: list[str], operacoes: list[tuple[str, int, int, in
     return saida
 
 
+def parear_paginas(na: list[str], nb: list[str]) -> tuple[list[tuple[int | None, int | None]], bool]:
+    """Qual página de um corresponde a qual do outro, pelo texto delas (índices de 0; None onde ela só existe no outro), para tolerar
+    páginas inseridas ou retiradas. O segundo valor diz se, por custo, as do meio foram pareadas só pela posição."""
+    por_posicao = False
+    try:
+        pareamento = _Comparador(na, nb, MAX_CUSTO_PAREAMENTO).get_opcodes()
+    except _CustoExcedido:
+        pareamento, por_posicao = _so_pontas(na, nb), True
+    pares: list[tuple[int | None, int | None]] = []
+    for tag, i1, i2, j1, j2 in pareamento:
+        comuns = min(i2 - i1, j2 - j1) if tag in ("equal", "replace") else 0
+        pares += [(i1 + k, j1 + k) for k in range(comuns)]
+        pares += [(i, None) for i in range(i1 + comuns, i2)]
+        pares += [(None, j) for j in range(j1 + comuns, j2)]
+    return pares, por_posicao
+
+
+AVISO_POR_POSICAO = "Os documentos repetem páginas demais: as do meio foram comparadas pela posição, sem procurar páginas inseridas ou removidas."
+
+
 def comparar(a: bytes, b: bytes) -> dict:
-    """Compara o texto de dois PDFs. Primeiro alinha as páginas (para tolerar páginas inseridas ou removidas),
-    depois compara palavra a palavra as páginas pareadas. Não compara imagens nem formatação. Acima do teto de custo, a página
-    sai sem o detalhe das palavras ("detalhada": False) e o resumo avisa."""
-    ta = texto_por_pagina(a)[:MAX_PAGINAS_COMPARACAO]
-    tb = texto_por_pagina(b)[:MAX_PAGINAS_COMPARACAO]
+    """Compara o texto de dois PDFs, com o que está preenchido nos campos de formulário. Primeiro alinha as páginas (para tolerar páginas
+    inseridas ou removidas), depois compara palavra a palavra as páginas pareadas. Não compara imagens nem formatação. Acima do teto de custo,
+    a página sai sem o detalhe das palavras ("detalhada": False) e o resumo avisa."""
+    ta = texto_por_pagina(a, campos=True)[:MAX_PAGINAS_COMPARACAO]
+    tb = texto_por_pagina(b, campos=True)[:MAX_PAGINAS_COMPARACAO]
     na, nb = [_norm(t) for t in ta], [_norm(t) for t in tb]
     paginas: list[dict] = []
     gasto = sem_detalhe = 0
-    por_posicao = False
 
     def par(i: int, j: int) -> None:
         pa, pb = _palavras(ta[i]), _palavras(tb[j])
@@ -712,22 +897,14 @@ def comparar(a: bytes, b: bytes) -> dict:
             sem_detalhe += 1
         pagina["trechos"] = _trechos(pa, pb, operacoes)
 
-    try:
-        pareamento = _Comparador(na, nb, MAX_CUSTO_PAREAMENTO).get_opcodes()
-    except _CustoExcedido:
-        pareamento, por_posicao = _so_pontas(na, nb), True
-    for tag, i1, i2, j1, j2 in pareamento:
-        if tag == "equal":
-            for k in range(i2 - i1):
-                par(i1 + k, j1 + k)
-            continue
-        comuns = min(i2 - i1, j2 - j1) if tag == "replace" else 0
-        for k in range(comuns):
-            par(i1 + k, j1 + k)
-        for i in range(i1 + comuns, i2):
+    pares, por_posicao = parear_paginas(na, nb)
+    for i, j in pares:
+        if i is not None and j is not None:
+            par(i, j)
+        elif i is not None:
             paginas.append({"pagina": i + 1, "pagina_a": i + 1, "pagina_b": None, "estado": "somente_a",
                             "trechos": [{"tipo": "removido", "texto": " ".join(_palavras(ta[i]))}]})
-        for j in range(j1 + comuns, j2):
+        else:
             paginas.append({"pagina": j + 1, "pagina_a": None, "pagina_b": j + 1, "estado": "somente_b",
                             "trechos": [{"tipo": "adicionado", "texto": " ".join(_palavras(tb[j]))}]})
     resumo = {"paginas_a": len(ta), "paginas_b": len(tb),
@@ -736,7 +913,7 @@ def comparar(a: bytes, b: bytes) -> dict:
               "sem_texto": sum(1 for t in ta + tb if not t.strip())}
     avisos = []
     if por_posicao:
-        avisos.append("Os documentos repetem páginas demais: as do meio foram comparadas pela posição, sem procurar páginas inseridas ou removidas.")
+        avisos.append(AVISO_POR_POSICAO)
     if sem_detalhe:
         resumo["paginas_sem_detalhe"] = sem_detalhe
         avisos.append(f"Em {sem_detalhe} página(s) o texto é repetitivo ou extenso demais: o trecho diferente aparece inteiro, sem detalhar as palavras.")

@@ -1,0 +1,33 @@
+[package]
+name = "autospdf-traco"
+description = "Converte as imagens de um PDF em preto e branco puro (1 bit, fax do Grupo 4)"
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+pdfcraft-cos = { path = "../../upstream/pdfcraft/crates/cos" }
+pdfcraft-filters = { path = "../../upstream/pdfcraft/crates/filters" }
+# As mesmas revisões do PdfCraft: o Cargo.lock saiu do dele, e nada além do que ele já baixa é preciso.
+craft-jpeg = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "3d597d241e1480be136940bfa5b5ec39f19d73ee" }
+craft-image-codecs = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "3d597d241e1480be136940bfa5b5ec39f19d73ee", default-features = false, features = ["jp2"] }
+# O JPEG progressivo é lido por ela, que o PdfCraft também já baixa: a craft-jpeg se perde nos que têm detalhe fino (ver leitura.rs).
+zune-jpeg = "0.5"
+zune-core = "0.5"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[workspace]

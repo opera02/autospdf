@@ -330,14 +330,15 @@ def _tipo(nome: str) -> str:
 
 
 # ---------------------------------------------------------------------------- operações
-def adicionar(stirling: Stirling, dados: bytes, arquivos: list[dict]) -> tuple[bytes, dict]:
+def adicionar(stirling: Stirling, dados: bytes, arquivos: list[dict], pdfa: bool = False) -> tuple[bytes, dict]:
+    """`pdfa`: o núcleo converte o documento em PDF/A-3b, o padrão que aceita anexos; quem chama confere se valeu."""
     antes = _inventario(dados)
     usados = {n.casefold() for n, _ in antes}
     novos = [(a["nome"], base64.b64decode(a["conteudo"])) for a in arquivos]
     for nome, _ in novos:
         if nome.casefold() in usados:
             raise ErroPdf("anexo_repetido", f"Já existe um anexo chamado “{nome}”. Renomeie ou exclua o atual antes.")
-    r = stirling.chamar("/api/v1/misc/add-attachments", [("entrada.pdf", _nomes_planos(dados))],
+    r = stirling.chamar("/api/v1/misc/add-attachments", [("entrada.pdf", _nomes_planos(dados))], [("convertToPdfA3b", "true")] if pdfa else None,
                         anexos=[("attachments", nome, d, _tipo(nome)) for nome, d in novos])
     return _acabar(r.conteudo, antes + [(nome, hashlib.sha256(d).hexdigest()) for nome, d in novos])
 
@@ -423,18 +424,21 @@ def _capa(w: PdfWriter, titulo: str, nomes: list[str]) -> None:
         {NameObject("/F1"): fonte("/Helvetica-Bold"), NameObject("/F2"): fonte("/Helvetica")})})
 
 
-def criar_portfolio(stirling: Stirling, documentos: list[tuple[str, bytes]], titulo: str) -> tuple[bytes, dict]:
+def criar_portfolio(stirling: Stirling, documentos: list[tuple[str, bytes]], titulo: str, outros: list[dict] | None = None) -> tuple[bytes, dict]:
+    """`outros`: arquivos do computador já validados (nome e conteúdo em base64), que entram depois dos documentos."""
+    documentos = [*documentos, *((o["nome"], base64.b64decode(o["conteudo"])) for o in outros or ())]
     if any(len(d) > MAX_ITEM_PORTFOLIO for _, d in documentos) or sum(len(d) for _, d in documentos) > MAX_PORTFOLIO:
         raise ErroPdf("portfolio_grande", "O portfólio aceita documentos de até 50 MB, somando no máximo 100 MB.")
     nomes, usados = [], set()
     for nome, _ in documentos:
-        base, unico, i = nome[:-4], nome, 2
+        base, ponto, extensao = nome.rpartition(".")
+        unico, i = nome, 2
         while unico.casefold() in usados:
-            unico, i = f"{base} ({i}).pdf", i + 1
+            unico, i = f"{base or extensao} ({i}){ponto + extensao if base else ''}", i + 1
         usados.add(unico.casefold())
         nomes.append(unico)
     r = stirling.chamar("/api/v1/misc/create-portfolio", [], [("coverTitle", "Portfólio")],
-                        anexos=[("files", nome, d, "application/pdf") for nome, (_, d) in zip(nomes, documentos)])
+                        anexos=[("files", nome, d, _tipo(nome)) for nome, (_, d) in zip(nomes, documentos)])
 
     def acao(w: PdfWriter) -> None:
         _capa(w, titulo, nomes)

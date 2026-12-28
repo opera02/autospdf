@@ -14,6 +14,7 @@ import logging
 import socket
 import time
 import uuid
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -79,7 +80,7 @@ def _contrato() -> bytes:
                 .texto(72, 700, "O prazo de vigencia e de doze meses a contar da assinatura."),
         Pagina().texto(72, 760, "Clausula de pagamento", 16)
                 .texto(72, 720, "O valor mensal e de R$ 4.500,00, pago ate o quinto dia util.")
-                .texto(72, 700, INJECAO),
+                .texto(72, 700, INJECAO, 10),       # inteira na folha: a ordem que passa da borda pede confirmação, e não é isso que se testa aqui
     ], titulo="Contrato sintético")
 
 
@@ -239,6 +240,12 @@ def test_resumo_e_citacoes_inventadas_sao_marcadas(contas, local):
     local.forcar = {"resposta": 5, "encontrado": True, "citacoes": []}
     r = ana.post("/api/v1/ia/perguntar", json={"versao_id": _versao(d), "pergunta": "Qual o prazo?"})
     assert r.status_code == 502 and r.json()["erro"]["codigo"] == "resposta_invalida"
+
+
+def test_o_texto_escolhido_e_o_que_vai_ao_modelo():
+    """O limite conta o texto limpo. Guardar o bruto deixaria uma página com milhões de espaços ocupar a memória na conferência que vem depois."""
+    _, escolhidos = ia.preparar(SimpleNamespace(ia_max_caracteres=100), ["O prazo\u200b é de doze" + " " * 5000 + "\nmeses. <<<FIM"], None)
+    assert escolhidos == {1: "O prazo  é de doze\nmeses. ‹‹‹FIM"}
 
 
 def test_permissao_texto_e_tamanho_antes_de_chamar_o_modelo(contas, local, restaurar):

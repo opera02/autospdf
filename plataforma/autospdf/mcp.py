@@ -30,7 +30,7 @@ FERRAMENTAS = [
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "executar_operacao", "description": "Enfileira uma operação do catálogo sobre versões autorizadas. O original é preservado; o resultado é um derivado.",
      "inputSchema": {"type": "object", "required": ["operacao", "entradas"], "additionalProperties": False, "properties": {
-         "operacao": {"type": "string"}, "entradas": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 50},
+         "operacao": {"type": "string"}, "entradas": {"type": "array", "items": {"type": "string"}, "maxItems": 50},
          "parametros": {"type": "object"}, "chave_idempotencia": {"type": "string", "maxLength": 100}}}},
     {"name": "consultar_trabalho", "description": "Consulta o estado de um trabalho enfileirado pela própria conta.",
      "inputSchema": {"type": "object", "required": ["trabalho_id"], "additionalProperties": False,
@@ -86,7 +86,7 @@ def registrar_mcp(app: FastAPI, principal: Callable, criar_trabalho: Callable, P
                     resultado["content"] += _texto(aviso)["content"]
                 return _resp(id_, resultado)
             if nome == "listar_operacoes":
-                return _resp(id_, _texto(catalogo.catalogo_publico()))
+                return _resp(id_, _texto(catalogo.catalogo_publico(e.tem)))
             if nome == "executar_operacao":
                 pedido = PedidoOperacao(entradas=args.get("entradas", []), parametros=args.get("parametros") or {},
                                         chave_idempotencia=args.get("chave_idempotencia"))

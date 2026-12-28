@@ -2,19 +2,23 @@
 // (passos em chips, pasta monitorada, execuções, ativa/inativa), editor de passos montado a partir do
 // catálogo de operações e execução nos arquivos selecionados (1 arquivo = um trabalho; 2+ = lote).
 // Parâmetros sigilosos salvos voltam do servidor como "••••": nunca são exibidos nem reenviados assim.
+// O editor também abre um rascunho, vindo de um arquivo ou de um modelo pronto: nada é salvo antes de a pessoa conferir.
 
-import { $, abrirMenu, api, app, avisar, botao, comAceiteDeRiscos, confirmarExplicito, el, esqueleto, estado, executarLote, executarOperacao, MAX_LOTE,
+import { $, abrirMenu, api, app, avisar, botao, comAceiteDeRiscos, confirmarExplicito, dialogo, el, esqueleto, estado, executarLote, executarOperacao, MAX_LOTE,
   nomeDocumento, nomeOperacao, operacao, plural, resumoLote, SITUACAO, revelarFase } from "./base.js";
+import { conferirEtapa, lerArquivo, MASCARA, MAX_BYTES, nomeDoArquivo, paraArquivo } from "./automacao_arquivo.js";
 import { icone, iconeOperacao } from "./icones.js";
 
 const MAX_PASSOS = 10;
 const OCULTOS_NO_PASSO = new Set(["destino", "confirmar_alteracao_assinado"]);
 // Tipos de parâmetro que fazem sentido numa automação (os demais dependem de um arquivo específico).
+// Opções que só fazem sentido com a pessoa diante do arquivo: o passo usa este valor, e a escolha não aparece.
+const FIXOS_NO_PASSO = { recortar: { como: "medidas" }, livreto: { impressora: "BOTH" } };
 const TIPOS_SUPORTADOS = new Set(["booleano", "opcao", "multiplas", "inteiro", "numero", "cor", "paginas", "texto", "texto_longo", "imagem"]);
 const DESTINOS = [["nova_versao", "Nova versão"], ["novo_documento", "Novo arquivo"]];
 const OCUPADO = ["enviando", "pendente", "executando", "lote"];
 
-let dados = null;      // { automacoes, operacoes_permitidas } | { indisponivel } | { erro }
+let dados = null;      // { automacoes, operacoes_permitidas, modelos } | { indisponivel } | { erro }
 let carregando = null;
 let vista = "lista";   // "lista" | "editor"
 let editor = null;
@@ -36,11 +40,21 @@ export function carregarAutomacoes(forcar = false) {
 }
 app.carregarAutomacoes = carregarAutomacoes;
 
+/** Os campos que um passo pode mostrar: sem os da execução, os fixados e os que só valem com um valor que o passo não usa. */
+function parametrosDoPasso(op) {
+  const fixos = FIXOS_NO_PASSO[op.id] || {};
+  return op.parametros.filter((p) => !OCULTOS_NO_PASSO.has(p.nome) && !(p.nome in fixos)
+    && !(p.so_com && p.so_com.parametro in fixos && !p.so_com.valores.includes(fixos[p.so_com.parametro])))
+    .map((p) => (p.so_com && p.so_com.parametro in fixos ? { ...p, so_com: undefined } : p));
+}
+app.parametrosDoPasso = parametrosDoPasso;
+
 /** A operação pode ser um passo? (uma entrada e nenhum parâmetro obrigatório de tipo que dependa de um arquivo) */
 function passoSuportado(op) {
   return op && op.entradas.minimo <= 1 &&
-    !op.parametros.some((p) => p.obrigatorio && !OCULTOS_NO_PASSO.has(p.nome) && !TIPOS_SUPORTADOS.has(p.tipo));
+    !parametrosDoPasso(op).some((p) => p.obrigatorio && !TIPOS_SUPORTADOS.has(p.tipo));
 }
+app.passoSuportado = passoSuportado;
 function operacoesPermitidas() {
   const ids = new Set((dados && dados.operacoes_permitidas) || []);
   return estado.operacoes.filter((op) => ids.has(op.id) && passoSuportado(op));
@@ -70,10 +84,19 @@ function desenharLista(painel) {
       el("span", { class: "sutil", id: "conta-arquivos-auto" })),
     el("div", { id: "arquivos-auto" })));
   const lista = el("div", { class: "lista-automacoes", id: "lista-automacoes" });
+  const arquivo = el("input", { type: "file", id: "arquivo-automacao", accept: ".json,application/json", class: "oculto", "aria-label": "Arquivo da automação" });
+  arquivo.addEventListener("change", async () => {
+    const f = arquivo.files[0];
+    arquivo.value = "";   // o mesmo arquivo pode ser escolhido de novo
+    if (f) await importar(f);
+  });
   corpo.append(el("section", { class: "bloco-op", "aria-labelledby": "titulo-automacoes" },
-    el("div", { class: "secao-painel-linha" }, el("h3", { class: "secao-painel", id: "titulo-automacoes", texto: "Automações salvas" }),
-      botao("Nova automação", { icone: "mais", classe: "fantasma pequeno", id: "nova-automacao", onclick: () => abrirEditor(null) })),
-    lista));
+    el("h3", { class: "secao-painel", id: "titulo-automacoes", texto: "Automações salvas" }),
+    el("div", { class: "linha-botoes" },
+      botao("Nova automação", { icone: "mais", classe: "secundario pequeno", id: "nova-automacao", onclick: () => abrirEditor(null) }),
+      botao("Importar", { icone: "enviar", classe: "fantasma pequeno", id: "importar-automacao", titulo: "Abrir uma automação guardada em arquivo",
+        onclick: () => arquivo.click() })),
+    arquivo, el("p", { class: "erro", id: "erro-importar", role: "alert" }), lista));
   corpo.append(el("div", { id: "confirmacao-auto" }), el("div", { id: "execucao-auto", class: "execucao", "aria-live": "polite" }));
   painel.append(cabecalho("Automatizar", "Voltar às ferramentas", () => app.fecharFerramenta(), "voltar-ferramentas"), corpo,
     el("div", { class: "painel-rodape" }, el("p", { class: "ajuda", id: "requisito-auto" })));
@@ -81,9 +104,13 @@ function desenharLista(painel) {
   desenharExecucao();
 }
 
+/** O aviso de arquivo assinado que está na tela é de outra seleção, ou de outra versão do arquivo: não vale para a de agora. */
+const avisoVencido = () => !!execucao && execucao.fase === "confirmar" && String(estado.selecao.map((s) => s.versao_id)) !== String(execucao.entradas);
+
 app.atualizarSelecaoAutomacao = () => {
   const alvo = $("#arquivos-auto");
   if (!alvo) return;
+  if (avisoVencido()) { execucao = null; desenharExecucao(); }
   const n = estado.selecao.length;
   alvo.replaceChildren(n ? app.listaSelecao() : el("p", { class: "ajuda", texto: "Nenhum arquivo selecionado. Marque arquivos na bancada para executar uma automação neles." }));
   $("#conta-arquivos-auto").textContent = plural(n, "selecionado", "selecionados");
@@ -101,8 +128,7 @@ async function preencherAutomacoes(lista) {
     if (!lista.isConnected) return;
   }
   lista.replaceChildren();
-  const nova = $("#nova-automacao");
-  if (nova) nova.disabled = !!(dados.indisponivel || dados.erro);
+  for (const b of [$("#nova-automacao"), $("#importar-automacao")]) if (b) b.disabled = !!(dados.indisponivel || dados.erro);
   if (dados.indisponivel) { lista.append(el("p", { class: "ajuda", texto: "Automações ainda não estão disponíveis neste servidor." })); return; }
   if (dados.erro) {
     lista.append(el("p", { class: "erro", texto: dados.erro }),
@@ -110,9 +136,9 @@ async function preencherAutomacoes(lista) {
     return;
   }
   if (!dados.automacoes.length) {
-    lista.append(el("div", { class: "vazio-automacoes" }, icone("automacao", 22),
-      el("p", { texto: "Nenhuma automação salva." }),
-      el("p", { class: "ajuda", texto: "Ex.: “Preparar para protocolo” = remover páginas em branco → OCR → comprimir → converter para PDF/A." })));
+    lista.append(el("div", { class: "vazio-automacoes" }, icone("automacao", 22), el("p", { texto: "Nenhuma automação salva." })));
+    const modelos = blocoModelos("modelos-lista", (m) => abrirEditor(null, { rascunho: doModelo(m) }));
+    if (modelos) lista.append(modelos);
     return;
   }
   for (const a of dados.automacoes) lista.append(cartaoAutomacao(a));
@@ -153,6 +179,7 @@ function cartaoAutomacao(a) {
     onclick: (ev) => abrirMenu(ev.currentTarget, [
       { rotulo: "Editar…", icone: "editar", acao: () => abrirEditor(a) },
       { rotulo: "Duplicar…", icone: "copiar", acao: () => abrirEditor(a, { copia: true }) },
+      { rotulo: "Exportar…", icone: "baixar", acao: () => exportar(a) },
       "-",
       { rotulo: "Excluir…", icone: "lixeira", perigo: true, acao: () => excluir(a) },
     ], { rotulo: `Ações de “${a.nome}”` }) });
@@ -182,9 +209,95 @@ async function excluir(a) {
   redesenharPainel();
 }
 
+// ================================================================== arquivo e modelos
+async function exportar(a) {
+  const { conteudo, sigilos, semOpcoes } = paraArquivo(a, operacao);
+  const blob = new Blob([JSON.stringify(conteudo, null, 2) + "\n"], { type: "application/json" });
+  if (blob.size > MAX_BYTES) { avisar("Esta automação passa do tamanho que a importação aceita e não foi exportada.", "erro"); return; }
+  const fora = ["A pasta monitorada e a opção de processar PDFs assinados.", "Se a automação está ativa e quantas vezes rodou.", "Os identificadores desta instalação.",
+    sigilos.length ? `Os valores sigilosos, que aparecem como ${MASCARA}: ${sigilos.join("; ")}.` : `Valores sigilosos, como senhas, que aparecem como ${MASCARA}.`,
+    ...semOpcoes.map((id) => `As opções de “${id}”, ferramenta que não existe nesta instalação.`)];
+  const baixar = await dialogo("Exportar automação", (corpo, fechar) => {
+    corpo.append(el("p", { class: "texto-dialogo", texto: `O arquivo leva o nome, as etapas, as opções e o destino do resultado de “${a.nome}”.` }),
+      el("p", { class: "texto-dialogo", texto: "Ficam de fora:" }), el("ul", { class: "lista-riscos" }, fora.map((t) => el("li", { texto: t }))),
+      el("p", { class: "ajuda", texto: "Textos escritos nas etapas, como marca d'água e cabeçalho, vão no arquivo. Confira antes de mandar a outra pessoa." }),
+      el("div", { class: "dialogo-acoes" }, botao("Cancelar", { classe: "secundario", onclick: () => fechar(false) }),
+        botao("Baixar arquivo", { icone: "baixar", classe: "primario", onclick: () => fechar(true) })));
+  });
+  if (!baixar) return;
+  const url = URL.createObjectURL(blob);
+  const link = el("a", { href: url, download: nomeDoArquivo(a.nome), class: "oculto" });
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function importar(f) {
+  const aviso = $("#erro-importar");
+  aviso.textContent = "";
+  let rascunho;
+  try {
+    if (f.size > MAX_BYTES) throw new Error("Este arquivo é grande demais para ser o de uma automação.");
+    let texto;
+    try { texto = await f.text(); } catch { throw new Error("Não foi possível ler o arquivo."); }
+    rascunho = { ...lerArquivo(texto), deArquivo: true };
+  } catch (e) { aviso.textContent = e.message; return; }
+  if (vista !== "lista") { avisar("A importação foi deixada de lado: você já está editando outra automação.", "info"); return; }   // a leitura pode demorar
+  abrirEditor(null, { rascunho });
+}
+
+const doModelo = (m) => ({ nome: m.nome, descricao: m.descricao, destino: "nova_versao", passos: m.passos, notas: [], deArquivo: false });
+
+function blocoModelos(id, escolher) {
+  const modelos = (dados && dados.modelos) || [];
+  if (!modelos.length) return null;
+  return el("section", { class: "bloco-modelos", id, "aria-labelledby": `${id}-titulo` },
+    el("h3", { class: "secao-painel", id: `${id}-titulo`, texto: "Começar de um modelo" }),
+    el("ul", { class: "lista-modelos" }, modelos.map((m) => el("li", {},
+      el("button", { type: "button", class: "modelo-automacao", id: `modelo-${m.id}`, disabled: !!m.falta.length, onclick: () => escolher(m) },
+        el("strong", { texto: m.nome }), el("span", { texto: m.descricao }),
+        m.falta.length ? el("span", { class: "modelo-falta", texto: `Falta nesta instalação: ${m.falta.join(", ")}.` }) : null)))));
+}
+
+/** As etapas do rascunho viram passos do editor. O que esta instalação não tem é dito etapa por etapa, e a etapa sem ferramenta não é salva. */
+function montarRascunho(r) {
+  const permitidas = new Set(dados.operacoes_permitidas || []);
+  const passos = r.passos.map((e) => {
+    const op = operacao(e.operacao);
+    let c = { salvos: {}, extras: {}, notas: [] }, bloqueio = null;
+    if (!op) bloqueio = `A ferramenta “${e.operacao}” não existe nesta instalação.`;
+    else if (!permitidas.has(op.id)) bloqueio = "Esta ferramenta não pode fazer parte de uma automação aqui.";
+    else {
+      const visiveis = parametrosDoPasso(op);
+      c = conferirEtapa(e.parametros, op, visiveis, FIXOS_NO_PASSO[op.id] || {}, TIPOS_SUPORTADOS);
+      const falta = visiveis.find((p) => p.obrigatorio && !TIPOS_SUPORTADOS.has(p.tipo) && !(p.nome in c.extras));
+      if (op.disponivel === false) bloqueio = "Esta ferramenta está desligada nesta instalação.";
+      else if (falta) bloqueio = `Falta “${falta.rotulo}”, que o editor não preenche.`;
+    }
+    // Os avisos ficam no passo: a numeração muda quando a pessoa tira ou move uma etapa.
+    return { operacao: e.operacao, salvos: c.salvos, extras: c.extras, bloqueio, avisos: [bloqueio, ...c.notas].filter(Boolean), deFora: true };
+  });
+  return { passos, notas: r.notas, nome: r.nome, descricao: r.descricao, deArquivo: r.deArquivo };
+}
+
+function preencherNotas(caixa, r, passos) {
+  caixa.hidden = !r;
+  if (!r) return;
+  const notas = [...r.notas, ...passos.flatMap((ps, i) => (ps.avisos || []).map((n) => `Etapa ${i + 1}${operacao(ps.operacao) ? ` (${operacao(ps.operacao).nome})` : ""}: ${n}`))];
+  caixa.className = "alerta notas-rascunho" + (notas.length ? " alerta-aviso" : "");
+  caixa.replaceChildren(el("p", { texto: r.deArquivo ? "Esta automação veio de um arquivo e ainda não foi salva. Confira as etapas."
+    : `Modelo “${r.nome}”. ${r.descricao} Confira as etapas e salve.` }));
+  if (notas.length) caixa.append(el("ul", {}, notas.map((n) => el("li", { texto: n }))));
+  if (r.deArquivo) caixa.append(el("p", { class: "ajuda", texto: "Pasta monitorada e valores sigilosos não vêm em arquivo." }));
+}
+
 // ================================================================== execução
 async function executarAutomacao(a, confirmado = false) {
   if (ocupada()) return;
+  if (confirmado && (!execucao || avisoVencido())) {
+    execucao = null; desenharExecucao();
+    avisar("O arquivo selecionado mudou desde o aviso. Execute a automação de novo.", "erro");
+    return;
+  }
   const sel = [...estado.selecao];
   const n = sel.length;
   if (!n || n > MAX_LOTE) return;
@@ -192,7 +305,7 @@ async function executarAutomacao(a, confirmado = false) {
   if (confirmado) parametros.confirmar_alteracao_assinado = true;
   const entradas = sel.map((s) => s.versao_id);
   const nomes = new Map(sel.map((s) => [s.versao_id, (app.arquivo(s.documento_id) || {}).nome || nomeDocumento(s.documento_id)]));
-  execucao = { automacao: a, fase: "enviando", trabalho: null, lote: null, erro: null, confirmacao: null, nomes, emLote: n >= 2, sinal: { parar: false } };
+  execucao = { automacao: a, fase: "enviando", trabalho: null, lote: null, erro: null, confirmacao: null, entradas, nomes, emLote: n >= 2, sinal: { parar: false } };
   const minha = execucao;
   const atual = () => { if (execucao === minha) desenharExecucao(); };
   atual();
@@ -270,9 +383,12 @@ function pintarExecucao() {
 }
 
 // ================================================================== editor
-function abrirEditor(a, { copia = false } = {}) {
+function abrirEditor(a, { copia = false, rascunho = null } = {}) {
   if (!dados || dados.indisponivel || dados.erro) return;
-  editor = {
+  if (rascunho) {
+    const r = montarRascunho(rascunho);
+    editor = { id: null, original: null, nome: r.nome, passos: r.passos, pasta: null, destino: rascunho.destino, assinados: false, alterouPassos: true, rascunho: r };
+  } else editor = {
     id: a && !copia ? a.id : null,
     original: a && !copia ? a : null,
     nome: a ? (copia ? `Cópia de ${a.nome}` : a.nome) : "",
@@ -306,7 +422,22 @@ function desenharEditor(painel) {
     placeholder: "ex.: Preparar para protocolo", "aria-describedby": "auto-nome-erro" });
   const erroNome = el("span", { class: "erro erro-campo", id: "auto-nome-erro", role: "alert" });
   nome.addEventListener("input", () => { ed.nome = nome.value; });
-  form.append(el("label", { class: "campo", for: nome.id }, el("span", { class: "rotulo" }, "Nome", el("span", { class: "obrigatorio", texto: " *", title: "Obrigatório" })), nome, erroNome));
+  const notas = el("div", { id: "notas-rascunho", class: "alerta notas-rascunho" });   // preenchida por renumerar()
+  form.append(notas,
+    el("label", { class: "campo", for: nome.id }, el("span", { class: "rotulo" }, "Nome", el("span", { class: "obrigatorio", texto: " *", title: "Obrigatório" })),
+      nome, erroNome));
+
+  // ---- modelos prontos: só na automação nova e enquanto ela não tem passo
+  const modelos = !ed.id && !ed.passos.length && !ed.rascunho ? blocoModelos("modelos-editor", (m) => {
+    const r = montarRascunho(doModelo(m));
+    ed.rascunho = r;
+    if (!nome.value.trim() || nome.value === ed.sugerido) nome.value = ed.nome = ed.sugerido = r.nome;   // o nome digitado fica
+    ed.passos.push(...r.passos);
+    for (const ps of r.passos) ol.append(criarPasso(ps));
+    renumerar();
+    nome.focus();
+  }) : null;
+  if (modelos) form.append(modelos);
 
   // ---- passos
   const ol = el("ol", { class: "lista-passos-editor", id: "passos-editor" });
@@ -339,6 +470,10 @@ function desenharEditor(painel) {
       ps.subir.disabled = i === 0;
       ps.descer.disabled = i === ed.passos.length - 1;
     });
+    if (modelos) modelos.hidden = ed.passos.length > 0;
+    if (!ed.passos.length && ed.rascunho && !ed.rascunho.deArquivo) ed.rascunho = null;   // do modelo escolhido não sobrou nada
+    preencherNotas(notas, ed.rascunho, ed.passos);
+    nome.setAttribute("aria-describedby", (ed.rascunho ? "notas-rascunho " : "") + "auto-nome-erro");   // o foco começa no nome: o leitor de tela lê as notas
     contaPassos.textContent = `${ed.passos.length} de ${MAX_PASSOS}`;
     semPassos.hidden = ed.passos.length > 0;
     const cheio = ed.passos.length >= MAX_PASSOS;
@@ -377,23 +512,34 @@ function desenharEditor(painel) {
     ps.descer = botao(`Mover “${nomeOp}” para baixo`, { icone: "baixo", soIcone: true, classe: "fantasma mini", onclick: () => mover(ps, 1) });
     ps.remover = botao(`Remover o passo “${nomeOp}”`, { icone: "lixeira", soIcone: true, classe: "fantasma mini", onclick: () => remover(ps) });
     const corpoPasso = el("div", { class: "passo-corpo" });
-    if (!op) corpoPasso.append(el("p", { class: "erro", texto: "Ferramenta indisponível neste servidor. Remova este passo." }));
+    if (!op || ps.bloqueio) corpoPasso.append(el("p", { class: "erro", texto: `${ps.bloqueio || "Ferramenta indisponível neste servidor."} Remova este passo.` }));
     else {
-      const params = op.parametros.filter((p) => !OCULTOS_NO_PASSO.has(p.nome) && TIPOS_SUPORTADOS.has(p.tipo));
-      if (!params.length) corpoPasso.append(el("p", { class: "ajuda", texto: "Sem opções." }));
+      const todos = parametrosDoPasso(op);
+      const params = todos.filter((p) => TIPOS_SUPORTADOS.has(p.tipo));
+      // O que o editor não sabe mostrar (marcadores, áreas) vai junto, como estava: senão, salvar apagaria.
+      ps.extras ||= Object.fromEntries(todos.filter((p) => !TIPOS_SUPORTADOS.has(p.tipo) && ps.salvos && ps.salvos[p.nome] != null && ps.salvos[p.nome] !== MASCARA)
+        .map((p) => [p.nome, ps.salvos[p.nome]]));
+      const mantidas = todos.filter((p) => p.nome in ps.extras);
+      if (mantidas.length) corpoPasso.append(el("p", { class: "ajuda", texto: `Mantido como está, sem aparecer aqui: ${mantidas.map((p) => p.rotulo).join(", ")}.` }));
+      else if (!params.length) corpoPasso.append(el("p", { class: "ajuda", texto: "Sem opções." }));
       for (const p of params) {
         const salvo = ps.salvos ? ps.salvos[p.nome] : undefined;
         const p2 = { ...p };
         if (!p.sigiloso && salvo !== undefined && salvo !== null) p2.padrao = salvo;
         corpoPasso.append(app.campoParametro(p2, op, ps.leitores));
         const l = ps.leitores[ps.leitores.length - 1];
+        l.imagem = p.tipo === "imagem";
         if (p.sigiloso && salvo != null && salvo !== "") {
           // Valor salvo no servidor (vem mascarado): não é exibido; precisa ser digitado de novo se os passos mudarem.
           l.definido = true;
-          if (l.foco) l.foco.placeholder = "(definido)";
-          l.campo.insertBefore(el("span", { class: "ajuda", texto: "Valor salvo e oculto. Se você mudar os passos, digite-o de novo." }), l.campo.querySelector(".erro-campo"));
+          l.deFora = ps.deFora;
+          if (l.foco && !ps.deFora) l.foco.placeholder = "(definido)";
+          const porque = !ps.deFora ? "Valor salvo e oculto. Se você mudar os passos, digite-o de novo."
+            : l.imagem ? "A imagem não vem no arquivo. Escolha-a antes de salvar." : "Este valor não vem no arquivo. Digite-o antes de salvar.";
+          l.campo.insertBefore(el("span", { class: "ajuda", texto: porque }), l.campo.querySelector(".erro-campo"));
         }
       }
+      app.ligarDependentes(params, ps.leitores, corpoPasso);
     }
     ps.li = el("li", { class: "passo-editor" },
       el("div", { class: "passo-topo" }, el("span", { class: "sr-only", texto: "Passo " }), ps.num,
@@ -520,26 +666,31 @@ function desenharEditor(painel) {
   renumerar();
 }
 
-/** Lê os parâmetros de um passo. Sigilosos: só o que foi digitado agora (o servidor guarda e mascara). */
 /** O passo devolve vários arquivos? `gera_varios` do catálogo é "sempre" ou o nome da opção que decide. */
 function geraVarios(ps) {
   const regra = (operacao(ps.operacao) || {}).gera_varios;
   if (!regra || regra === "sempre") return !!regra;
   const l = (ps.leitores || []).find((x) => x.nome === regra);
-  return !!(l && l.ler());
+  return !!(l && !l.oculto && l.ler());
 }
 
+/** Lê os parâmetros de um passo. Sigilosos: só o que foi digitado agora (o servidor guarda e mascara). */
 function lerPasso(ps, i) {
   const op = operacao(ps.operacao);
   const rotuloPasso = `Passo ${i + 1}${op ? ` (${op.nome})` : ""}`;
+  if (ps.bloqueio) throw new Error(`${rotuloPasso}: ${ps.bloqueio} Remova este passo.`);
   if (!op) throw new Error(`${rotuloPasso}: ferramenta indisponível neste servidor.`);
   const params = {};
   for (const l of ps.leitores) l.erro("");
   for (const l of ps.leitores) {
+    if (l.oculto) continue;   // não vale com as outras escolhas deste passo
     if (l.sigiloso) {
-      const v = l.foco && "value" in l.foco ? l.foco.value : "";
+      let v = "";
+      // O campo da imagem não é de texto: quem sabe o que foi escolhido é ele.
+      if (l.imagem) { try { v = l.ler() || ""; } catch { v = ""; } } else if (l.foco && "value" in l.foco) v = l.foco.value;
       if (!v) {
-        const msg = l.definido ? `digite de novo “${l.rotulo}” (valores sigilosos salvos não são exibidos)` : l.obrigatorio ? `informe “${l.rotulo}”` : null;
+        const definido = l.deFora ? `${l.imagem ? "escolha" : "digite"} “${l.rotulo}” (não vem no arquivo)` : `digite de novo “${l.rotulo}” (valores sigilosos salvos não são exibidos)`;
+        const msg = l.definido ? definido : l.obrigatorio ? `informe “${l.rotulo}”` : null;
         if (msg) { l.erro(msg.charAt(0).toUpperCase() + msg.slice(1) + "."); if (l.foco) l.foco.focus(); throw new Error(`${rotuloPasso}: ${msg}.`); }
         continue;
       }
@@ -549,7 +700,8 @@ function lerPasso(ps, i) {
     let v;
     try { v = l.ler(); }
     catch (e) { l.erro(e.message); if (l.foco) l.foco.focus(); throw new Error(`${rotuloPasso}: ${e.message}`); }
-    if (v !== undefined) params[l.nome] = v;
+    // Num rascunho, o campo vazio que não veio preenchido continua de fora, para o arquivo exportado voltar igual.
+    if (v !== undefined && !(v === "" && ps.deFora && !(l.nome in ps.salvos))) params[l.nome] = v;
   }
-  return params;
+  return { ...ps.extras, ...params, ...FIXOS_NO_PASSO[op.id] };
 }

@@ -24,11 +24,14 @@ TIPOS = {  # operação → (tipo MIME, extensão)
     "pdf_para_csv": ("text/csv; charset=utf-8", "csv"), "pdf_para_html": ("text/html; charset=utf-8", "html"), "pdf_para_xml": ("application/xml", "xml"),
     "pdf_para_epub": ("application/epub+zip", "epub"), "pdf_para_cbz": ("application/vnd.comicbook+zip", "cbz"),
 }
+SO_LE_A_PAGINA = {"pdf_para_texto", "pdf_para_markdown", "pdf_para_excel", "pdf_para_csv"}   # o que está preenchido no formulário não faz parte dela
+DESENHA_A_PAGINA = {"pdf_para_word", "pdf_para_powerpoint", "pdf_para_html", "pdf_para_xml", "pdf_para_epub", "pdf_para_imagens", "pdf_para_cbz"}   # com o
+#                    campo que traz o próprio desenho
 MAX_TABELAS = 500
 _INESPERADO = ErroPdf("resposta_invalida", "O núcleo devolveu um formato de resultado inesperado.")
 
 
-def concluir(op_id: str, pdf: bytes, resposta: bytes, nome: str) -> tuple[bytes, tuple[str, str], dict]:
+def concluir(op_id: str, pdf: bytes, resposta: bytes, nome: str, juntar: bool = False) -> tuple[bytes, tuple[str, str], dict]:
     """Resposta do núcleo → (arquivo, (tipo, extensão), conferência). `nome` é o do documento, sem extensão."""
     tipo = TIPOS[op_id]
     if op_id in ("pdf_para_excel", "pdf_para_csv"):
@@ -40,6 +43,11 @@ def concluir(op_id: str, pdf: bytes, resposta: bytes, nome: str) -> tuple[bytes,
             return planilha(tabelas), tipo, conferencia
         if len(tabelas) == 1:
             return csv_brasileiro(tabelas[0]), tipo, conferencia
+        if juntar:
+            linhas = []
+            for i, t in enumerate(tabelas, 1):
+                linhas += [*([[]] if i > 1 else []), [f"Tabela {i} de {len(tabelas)}"], *t]
+            return csv_brasileiro(linhas), tipo, conferencia
         return _zipar([(f"tabela-{i:02d}.csv", csv_brasileiro(t)) for i, t in enumerate(tabelas, 1)]), ("application/zip", "zip"), conferencia
     try:
         if op_id == "pdf_para_html":

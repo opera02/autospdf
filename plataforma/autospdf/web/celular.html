@@ -14,12 +14,36 @@
 <body>
 <main class="celular">
   <header class="celular-topo"><img src="/web/icone.svg" alt="" width="32" height="32"><span>AutosPDF</span></header>
-  <h1>Enviar do celular</h1>
+  <h1 id="titulo">Enviar do celular</h1>
   <p id="situacao" class="ajuda" aria-live="polite">Conferindo o QR Code…</p>
   <section id="andamento" aria-label="Envio em andamento" hidden>
     <p id="andamento-texto"></p>
     <progress id="andamento-barra" max="1" aria-labelledby="andamento-texto"></progress>
     <div id="andamento-acoes"></div>
+  </section>
+  <section id="assinatura" aria-label="Assinatura" hidden>
+    <p class="ajuda dica-assinatura">Assine com o dedo no quadro. Para ter mais espaço, vire o celular de lado.</p>
+    <canvas id="quadro" class="quadro-assinatura" role="img" aria-label="Quadro para assinar com o dedo"></canvas>
+    <div class="controles-assinatura">
+      <div class="tintas" role="radiogroup" aria-label="Cor da tinta">
+        <label><input type="radio" name="tinta" id="tinta-preta" checked> Preta</label>
+        <label><input type="radio" name="tinta" id="tinta-azul"> Azul</label>
+      </div>
+      <button id="enviar-assinatura" type="button" class="botao-grande primario" disabled>Enviar assinatura</button>
+      <div class="linha-par">
+        <button id="desfazer" type="button" class="botao-grande secundario" disabled>Desfazer</button>
+        <button id="limpar-quadro" type="button" class="botao-grande secundario" disabled>Limpar</button>
+      </div>
+      <label class="botao-grande secundario" for="foto-assinatura">Fotografar a assinatura no papel</label>
+      <input id="foto-assinatura" type="file" accept="image/jpeg,image/png" capture="environment" hidden>
+    </div>
+    <div id="conferir-foto" hidden>
+      <img id="foto-previa" alt="Foto da assinatura, para conferir antes de enviar">
+      <div class="linha">
+        <button id="enviar-foto" type="button" class="botao-grande primario">Enviar esta foto</button>
+        <button id="descartar-foto" type="button" class="botao-grande secundario">Descartar</button>
+      </div>
+    </div>
   </section>
   <section id="envio" hidden>
     <label class="botao-grande primario" for="fotos">Tirar foto ou escolher fotos</label>
@@ -33,7 +57,7 @@
     <input id="pdfs" type="file" accept="application/pdf" multiple hidden>
     <p class="ajuda">As fotos de um envio viram um PDF só, na ordem em que aparecem. Os arquivos vão para a sua conta no AutosPDF; nada fica guardado neste celular.</p>
   </section>
-  <section aria-labelledby="titulo-enviados">
+  <section id="secao-enviados" aria-labelledby="titulo-enviados">
     <h2 id="titulo-enviados" hidden>Enviados agora</h2>
     <ul id="enviados" class="enviados"></ul>
   </section>

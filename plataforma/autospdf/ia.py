@@ -174,20 +174,20 @@ def _sugerir_intervalos(tamanhos: dict[int, int], maximo: int) -> list[str]:
 
 
 def preparar(cfg, textos, espec: str | None) -> tuple[list[int], dict[int, str]]:
-    """Páginas escolhidas e seus textos. Recusa documento sem texto e texto acima do limite, sem cortar nada. `textos`: a lista, ou
-    ferramentas_pdf.Textos, que lê uma página de cada vez: para assim que houver o bastante para todas as sugestões de intervalo."""
+    """Páginas escolhidas e seus textos, como vão ao modelo. Recusa documento sem texto e texto acima do limite, sem cortar nada. `textos`: a
+    lista, ou ferramentas_pdf.Textos, que lê uma página de cada vez: para assim que houver o bastante para todas as sugestões de intervalo."""
     total = len(textos)
     paginas = ler_paginas(espec, total)
     escolhidos, lidos, basta = {}, 0, (MAX_INTERVALOS + 1) * cfg.ia_max_caracteres
     for n in paginas:
-        escolhidos[n] = textos[n - 1]
-        lidos += len(_limpar(escolhidos[n]))
+        escolhidos[n] = _limpar(textos[n - 1])
+        lidos += len(escolhidos[n])
         if lidos > basta:
             break
-    if not any(t.strip() for t in escolhidos.values()):
+    if not any(escolhidos.values()):
         raise ErroIA("sem_texto", "Não há texto pesquisável nessas páginas (o arquivo parece digitalizado). Rode o OCR antes "
                                   "de perguntar ao assistente.")
-    tamanhos = {n: len(_limpar(t)) for n, t in escolhidos.items()}
+    tamanhos = {n: len(t) for n, t in escolhidos.items()}
     soma = sum(tamanhos.values())
     if soma > cfg.ia_max_caracteres:
         mil = lambda n: f"{n:,}".replace(",", ".")  # separador de milhar brasileiro
@@ -199,8 +199,10 @@ def preparar(cfg, textos, espec: str | None) -> tuple[list[int], dict[int, str]]
     return paginas, escolhidos
 
 
-def _bloco_documento(escolhidos: dict[int, str]) -> str:
-    corpo = "\n".join(f"[página {n}]\n{_limpar(t)}" for n, t in escolhidos.items())
+def _bloco_documento(escolhidos: dict[int, str], nome: str = "") -> str:
+    """`nome`: o do arquivo, que também foi escolhido por quem o fez e por isso vai como dado, dentro do bloco."""
+    partes = [f"[nome do arquivo]\n{_limpar(nome)}"] if nome else []
+    corpo = "\n".join(partes + [f"[página {n}]\n{_limpar(t)}" for n, t in escolhidos.items()])
     return f"<<<DOCUMENTO\n{corpo}\n<<<FIM DO DOCUMENTO"
 
 
@@ -300,13 +302,14 @@ def _descrever_param(p: catalogo.Param) -> str:
     elif p.tipo == "booleano":
         faixa = "true ou false"
     elif p.tipo == "paginas":
-        faixa = "páginas, como 1,3-5"
+        faixa = "páginas, como 1,3-5; 8- vai da 8 até o fim; também pares e impares"
     elif p.tipo == "cor":
         faixa = "cor #rrggbb"
     else:
         faixa = "texto"
     padrao = f"; padrão {p.padrao}" if p.padrao not in (None, "") else ""
-    return f"    {p.nome} ({faixa}{padrao}{'; obrigatório' if p.obrigatorio else ''}): {p.rotulo}"
+    so_com = f"; só com {p.so_com[0]} = {' ou '.join(p.so_com[1])}" if p.so_com else ""
+    return f"    {p.nome} ({faixa}{padrao}{'; obrigatório' if p.obrigatorio else ''}{so_com}): {p.rotulo}"
 
 
 def _lista_operacoes(ids: tuple[str, ...]) -> str:
@@ -445,8 +448,8 @@ def classificar(ctx: Contexto, paginas: list[int], escolhidos: dict[int, str], t
                " O nome deve ser curto e descritivo (tipo do documento e o essencial para achá-lo depois), sem a extensão. "
                "Prefira uma das pastas existentes; se nenhuma servir, sugira uma nova, começando por /.")
     lista = "\n".join(f"- {p}" for p in pastas) or "(nenhuma)"
-    usuario = (f"Documento: texto das páginas {intervalo(paginas)} (de {total}). Nome atual do arquivo: {nome_atual}\n"
-               f"{_bloco_documento(escolhidos)}\n\nTarefa: diga o tipo do documento, sugira o nome e a pasta e explique o motivo "
+    usuario = (f"Documento: nome atual do arquivo e texto das páginas {intervalo(paginas)} (de {total}).\n"
+               f"{_bloco_documento(escolhidos, nome_atual)}\n\nTarefa: diga o tipo do documento, sugira o nome e a pasta e explique o motivo "
                f"em uma frase.\n\nPastas existentes:\n{lista}")
     d = ctx.chamar(Pedido("classificacao_documento", sistema, usuario, ESQUEMA_CLASSIFICACAO, max_tokens=1500))
     tipo = _texto(d, "tipo", 200)[:120]

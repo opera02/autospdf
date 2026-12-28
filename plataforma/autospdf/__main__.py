@@ -38,6 +38,8 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--porta", type=int, default=8096)
     icp = sub.add_parser("icp", help="serviço isolado que busca as listas de revogados e as raízes da ICP-Brasil (ADR 84)")
     icp.add_argument("--porta", type=int, default=8097)
+    cs = sub.add_parser("consultas", help="serviço isolado que consulta as fontes oficiais de leis e jurisprudência (ADR 92)")
+    cs.add_argument("--porta", type=int, default=8098)
     v = sub.add_parser("verificador", help="serviço isolado do PdfCraft")
     v.add_argument("--porta", type=int, default=8090)
     sub.add_parser("migrar", help="aplica migrações do banco")
@@ -107,6 +109,11 @@ def main(argv: list[str] | None = None) -> int:
         from .icp_rede import servir as servir_icp
 
         servir_icp(args.porta)
+        return 0
+    if args.cmd == "consultas":
+        from .consultas.servico import servir as servir_consultas
+
+        servir_consultas(args.porta)
         return 0
     if args.cmd == "verificador":
         from .verificador import servir
@@ -320,7 +327,7 @@ def main(argv: list[str] | None = None) -> int:
             ch = Chaveiro.carregar(cfg.arquivo_chaves)
             arm = Armazenamento.da_config(cfg, ch)
             pc = PdfCraft(cfg.pdfcraft_cli, cfg.dir_temp / "pdfcraft", cfg.timeout_pdfcraft_s, cfg.memoria_pdfcraft_mb, tesseract=cfg.tesseract,
-                          tessdata=cfg.tessdata, timeout_ocr_s=cfg.timeout_ocr_s) if cfg.pdfcraft_modo == "processo" else None
+                          tessdata=cfg.tessdata, timeout_ocr_s=cfg.timeout_ocr_s, qpdf=cfg.qpdf, traco=cfg.traco) if cfg.pdfcraft_modo == "processo" else None
             vf = ClienteVerificador(cfg.url_verificador, cfg.extras.get("token_verificador", ""), cfg.timeout_pdfcraft_s + 30,
                                     timeout_ocr_s=cfg.timeout_ocr_s + 30) if cfg.pdfcraft_modo == "servico" else None
             banco.fechar()

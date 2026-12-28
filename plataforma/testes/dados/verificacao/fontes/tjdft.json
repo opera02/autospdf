@@ -1,0 +1,49 @@
+{
+ "hits": {
+  "value": 2
+ },
+ "agregacoes": {
+  "relator": [],
+  "classe": [
+   {
+    "nome": "AGRAVO DE INSTRUMENTO",
+    "total": 2
+   }
+  ]
+ },
+ "paginacao": {
+  "pagina": 0,
+  "tamanho": 10
+ },
+ "registros": [
+  {
+   "sequencial": 1,
+   "base": "acordaos",
+   "subbase": "acordaos",
+   "identificador": "1",
+   "dataJulgamento": "2026-11-25T03:00:00.000Z",
+   "dataPublicacao": "2026-12-19T01:32:32.000Z",
+   "ementa": "AGRAVO DE INSTRUMENTO. EXEMPLO DE EMENTA.\nRECURSO DESPROVIDO.",
+   "processo": "0700777-64.2026.8.07.0000",
+   "nomeRelator": "BELTRANO FICTÍCIO",
+   "uf": "DF",
+   "segredoJustica": false,
+   "turmaRecursal": false,
+   "descricaoOrgaoJulgador": "9ª TURMA CÍVEL",
+   "codigoClasseCnj": 202
+  },
+  {
+   "sequencial": 2,
+   "base": "decisoes",
+   "subbase": "decisoes-monocraticas",
+   "identificador": "2",
+   "dataPublicacao": "2026-08-21T03:00:00.000Z",
+   "ementa": "Número do processo: 1 AGRAVANTE: Autora Fictícia da Silva",
+   "processo": "0700777-64.2026.8.07.0000",
+   "nomeRelator": "BELTRANO FICTÍCIO",
+   "descricaoOrgaoJulgador": "9ª Turma Cível",
+   "codigoClasseCnj": 202,
+   "inteiroTeor": "AGRAVANTE: Autora Fictícia da Silva"
+  }
+ ]
+}

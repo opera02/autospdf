@@ -80,7 +80,7 @@ export async function enviarOffice(arq, { pasta = "/", aceite = "" } = {}) {
   return api("POST", "/api/v1/arquivos/de-office", f);
 }
 
-/** Imagens, na ordem → um PDF novo. `opcoes`: nome, pasta, ajuste e cores. */
+/** Imagens, na ordem → um PDF novo. `opcoes`: nome, pasta, ajuste, cores e deitar. */
 export async function enviarImagens(imagens, opcoes) {
   const todas = new Blob(imagens);
   recusarGrande(todas.size, "A soma das imagens");

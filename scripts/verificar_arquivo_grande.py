@@ -49,7 +49,8 @@ MB = 1024 * 1024
 FOLHAS = 20   # folhas diferentes, repetidas até o tamanho pedido
 SERVICOS = ("plataforma", "trabalhador", "nucleo", "verificador")
 OPERACOES = {"dividir": {"paginas": "10,20"}, "dividir_tamanho": {"criterio": "tamanho", "valor": 60}, "reorganizar_paginas": {"paginas": "3,1,2"},
-             "remover_paginas": {"paginas": "2"}, "girar": {"angulo": "90"}, "comprimir": {}, "verificar_tarjas": {}, "validar_assinaturas": {}, "ocr": {}}
+             "remover_paginas": {"paginas": "2"}, "girar": {"angulo": "90"}, "verificar_tarjas": {}, "validar_assinaturas": {}, "ocr": {},
+             "comprimir": {"metodo": "tamanho", "tamanho": 1}}   # 1 MB não dá: a busca vai até o último nível, que é o pior caso
 PADRAO = tuple(OPERACOES)
 
 
@@ -62,19 +63,19 @@ def png_cinza(largura: int, altura: int, pontos: bytes, compressao: int = 6) -> 
 _LOGO = "data:image/png;base64," + base64.b64encode(png_cinza(80, 40, bytes([90]) * 3200)).decode()
 OPERACOES |= {
     "unir": {}, "bates_varios": {"prefixo": "A-"}, "sobrepor": {}, "comparar": {}, "numerar_paginas": {}, "cabecalho_rodape": {"rodape_centro": "Folha {pagina}"},
-    "marca_dagua": {"texto": "CÓPIA"}, "marca_dagua_imagem": {"imagem": _LOGO}, "carimbo_texto": {"texto": "RECEBIDO"}, "adicionar_imagem": {"imagem": _LOGO},
+    "marca_dagua": {"texto": "CÓPIA"}, "marca_dagua_imagem": {"imagem": _LOGO}, "carimbo_texto": {"texto": "RECEBIDO"}, "carimbo_qr": {"conteudo": "https://exemplo.invalid/autos"}, "adicionar_imagem": {"imagem": _LOGO},
     "assinatura_visual": {"imagem": _LOGO}, "metadados": {"titulo": "Autos"}, "editar_marcadores": {"marcadores": [{"titulo": "Início", "pagina": 1}, {"titulo": "Fim", "pagina": 20}]},
     "dividir_capitulos": {}, "dividir_secoes": {}, "dividir_qr": {}, "organizar_paginas": {"plano": [{"pagina": n, "rotacao": 0} for n in range(30, 0, -1)]},
     "remover_em_branco": {}, "recortar": {"area": [{"pagina": 1, "x": 0.1, "y": 0.1, "largura": 0.7, "altura": 0.7}]}, "remover_margens": {}, "redimensionar_paginas": {},
     "varias_por_folha": {}, "livreto": {}, "poster": {}, "endireitar_paginas": {}, "tarjar_texto": {"termos": "honorários"},
-    "tarjar_regioes": {"regioes": [{"pagina": 1, "x": 0.1, "y": 0.1, "largura": 0.3, "altura": 0.1}]}, "cores": {}, "efeito_digitalizacao": {},
+    "tarjar_regioes": {"regioes": [{"pagina": 1, "x": 0.1, "y": 0.1, "largura": 0.3, "altura": 0.1}]}, "cores": {}, "ajustar_imagem": {}, "efeito_digitalizacao": {},
     "proteger_senha": {"senha": "senha-de-teste-1"}, "remover_senha": {"senha": "senha-de-teste-1"}, "sanitizar": {}, "achatar": {}, "reparar": {}, "converter_pdfa": {},
     "incorporar_fontes": {}, "remover_imagens": {}, "extrair_imagens": {}, "separar_fotos": {},
     "criar_campos": {"campos": [{"tipo": "texto", "nome": "nome", "pagina": 1, "x": 0.1, "y": 0.1, "largura": 0.2, "altura": 0.03}]},
     "preencher_formulario": {"valores": {"nome": "Maria"}}, "desbloquear_formulario": {}, "exportar_formulario": {},
     "adicionar_anexos": {"arquivos": [{"nome": "nota.txt", "conteudo": base64.b64encode(b"ola").decode()}]}, "renomear_anexo": {"anexo": 1, "novo_nome": "outra.txt"},
-    "extrair_anexos": {}, "excluir_anexos": {"anexos": [1]}, "informacoes_pdf": {}, "verificar_pdfa": {}, "javascript_pdf": {}, "informacao_oculta": {},
-    "remover_informacao_oculta": {"categorias": ["metadata"]}, "verificar_acessibilidade": {}, "corrigir_acessibilidade": {"titulo": "Autos"}, "renomear_pelo_titulo": {},
+    "extrair_anexos": {}, "excluir_anexos": {"anexos": [1]}, "informacoes_pdf": {}, "verificar_pdfa": {}, "javascript_pdf": {}, "informacao_oculta": {}, "verificar_prompts_citacoes": {},
+    "remover_informacao_oculta": {"categorias": ["metadata"]}, "remover_anotacoes": {}, "verificar_acessibilidade": {}, "corrigir_acessibilidade": {"titulo": "Autos"}, "renomear_pelo_titulo": {},
     "ler_ocr": {"paginas": "1"}, "ler_paragrafos": {"paginas": "2"}, "anotar": {"tipo": "nota", "texto": "Conferir", "areas": [{"pagina": 1, "x": 0.2, "y": 0.2, "largura": 0.05, "altura": 0.05}]},
     "desenhar": {"desenhos": [{"pagina": 1, "tipo": "elipse", "cor": "#D32F2F", "espessura": 2, "pontos": [[0.1, 0.1], [0.4, 0.2]]}]}, "substituir_texto": {"procurar": "honorários", "substituir": "custas", "paginas": "2"},
     "pdf_para_imagens": {"dpi": 72}, "pdf_para_cbz": {"dpi": 72}, "pdf_para_word": {}, "pdf_para_powerpoint": {}, "pdf_para_texto": {}, "pdf_para_markdown": {}, "pdf_para_excel": {},

@@ -33,12 +33,13 @@ _NUCLEO = {                   # as que gastam mais: (parte fixa fora do Java, ve
 # passava, e o segundo de uma sequência derrubou o contêiner. Os picos de todas as operações com 100 MB estão em test_z_operacoes_grandes.py.
 TRABALHADOR = (300, 3.9)      # guarda o arquivo e o resultado: dividir usou 1.276 MB com 302 MB de PDF (antes da limpeza do ADR 91)
 TRABALHADOR_PYPDF = (300, 4.8)   # a plataforma monta com o pypdf: dividir por tamanho usou 1.533 MB com 302 MB; o OCR em blocos, 1.269 MB
-TRABALHADOR_DUAS_VEZES = (300, 6.3)   # ela regrava antes e depois do núcleo: até 546 MB com 100
+TRABALHADOR_DUAS_VEZES = (300, 6.3)   # ela regrava antes e depois do núcleo: até 546 MB com 100. O comprimir guarda a melhor tentativa: 499
 _TRABALHADOR = {
-    **dict.fromkeys(("ocr", "organizar_paginas", "recortar", "comparar", "adicionar_imagem", "marca_dagua_imagem", "assinatura_visual",
-                     "incorporar_fontes", "tarjar_regioes"), TRABALHADOR_PYPDF),
-    **dict.fromkeys(("remover_paginas", "reorganizar_paginas", "remover_em_branco", "dividir", "dividir_tamanho", "remover_margens", "redimensionar_paginas", "varias_por_folha", "livreto", "criar_campos", "editar_campos", "adicionar_anexos",
-                     "renomear_anexo", "excluir_anexos", "dividir_capitulos", "dividir_secoes", "dividir_qr", "tarjar_texto", "executar_automacao", "executar_proposta_ia"), TRABALHADOR_DUAS_VEZES),
+    **dict.fromkeys(("ocr", "organizar_paginas", "recortar", "comparar", "adicionar_imagem", "carimbo_texto", "carimbo_qr", "marca_dagua_imagem",
+                     "assinatura_visual", "incorporar_fontes", "tarjar_regioes"), TRABALHADOR_PYPDF),
+    **dict.fromkeys(("remover_paginas", "reorganizar_paginas", "remover_em_branco", "dividir", "dividir_tamanho", "remover_margens", "redimensionar_paginas",
+                     "varias_por_folha", "livreto", "criar_campos", "editar_campos", "adicionar_anexos", "renomear_anexo", "excluir_anexos", "dividir_capitulos",
+                     "dividir_secoes", "dividir_qr", "tarjar_texto", "comprimir", "ajustar_imagem", "executar_automacao", "executar_proposta_ia"), TRABALHADOR_DUAS_VEZES),
     "poster": (300, 7.0)}
 # Quantas vezes o PDF as imagens feitas dele pesam: 100 MB viraram 398 a 150 pontos por polegada, e 50 MB, 395 no efeito de digitalização
 _IMAGENS = {**dict.fromkeys(blocos.EXPORTA_IMAGENS, 4), "efeito_digitalizacao": 8}
@@ -47,9 +48,12 @@ VERIFICADOR = (200, 3.2)      # verificar tarjas: o arquivo no /tmp e o programa
 # As que o PdfCraft faz no documento inteiro: (memória do verificador, o /tmp dele), que também é memória. Com 99 MB, ler usou 235 MB, e
 # gravar, 624 (o programa guarda o arquivo e o resultado, e os dois ficam ainda no /tmp).
 _LE, _GRAVA = ((200, 2.6), (16, 1.0)), ((200, 5.9), (16, 2.05))
-_PDFCRAFT_INTEIRO = {"informacao_oculta": _LE, "verificar_acessibilidade": _LE, "recuperar_revisao": _LE, "remover_informacao_oculta": _GRAVA,
+_PDFCRAFT_INTEIRO = {"informacao_oculta": _LE, "verificar_acessibilidade": _LE, "recuperar_revisao": _LE, "remover_informacao_oculta": _GRAVA, "remover_anotacoes": _GRAVA,
                      "corrigir_acessibilidade": _GRAVA, "cabecalho_rodape": _GRAVA, "bates_varios": _GRAVA,
                      "executar_javascript": ((200, 6.3), (16, 3.1))}   # recebe também a cópia sem os scripts de abertura
+
+# Os programas que o comprimir chama lá, além do núcleo (ADR 93), nas mesmas contas. O do preto e branco abre uma imagem de cada vez.
+_PROGRAMAS = {"traco": ((900, 2.7), (16, 2.0)), "qpdf": _GRAVA}
 
 # O portfólio tem um máximo próprio, por arquivo. Uma operação nova entra aqui, ou é medida antes: o teste das medidas cobra.
 GRANDES = set(catalogo.OPERACOES) - {"criar_portfolio", "achatar_portfolio"}
@@ -94,6 +98,19 @@ def memoria_mb(config, op: catalogo.Operacao) -> float:
     return min(limites)
 
 
+def indice_mb(config) -> float:
+    """O maior pedido de “Unir PDFs” com página de índice: com a união pronta, a plataforma a regrava com as folhas na frente."""
+    return _cabe(config.memoria_trabalhador_mb, *TRABALHADOR_DUAS_VEZES)
+
+
+def programa_mb(config, recurso: str) -> float:
+    """O maior arquivo que o qpdf ou o conversor para preto e branco recebe."""
+    da_memoria, do_tmp = _PROGRAMAS[recurso]
+    if config.pdfcraft_modo == "servico":
+        return min(_cabe(config.memoria_verificador_mb, *da_memoria), _cabe(config.tmp_verificador_mb, *do_tmp))
+    return _cabe(config.memoria_trabalhador_mb, *(a + b for a, b in zip(_trabalhador("comprimir"), da_memoria)))
+
+
 def inteiro_mb(config, op_id: str) -> float:
     """O maior arquivo que a operação recebe de uma vez só. Nas de POR_PAGINAS, também o maior recorte."""
     op = catalogo.OPERACOES[op_id]
@@ -112,9 +129,10 @@ def maximo_mb(config, op_id: str) -> float:
     return max(inteiro, min(config.max_soma_mb, _cabe(config.memoria_trabalhador_mb, *TRABALHADOR_PAGINAS) - inteiro))
 
 
-def parte_da_memoria(config, op: catalogo.Operacao, tamanho: int) -> float:
-    """Quanto da memória disponível o trabalho ocupa, de 0 a 1: dois que somam mais que 1 não rodam ao mesmo tempo."""
-    ocupa, maximo = tamanho / MB, memoria_mb(config, op)
+def parte_da_memoria(config, op: catalogo.Operacao, tamanho: int, indice: bool = False) -> float:
+    """Quanto da memória disponível o trabalho ocupa, de 0 a 1: dois que somam mais que 1 não rodam ao mesmo tempo. `indice`: a união com
+    página de índice gasta mais."""
+    ocupa, maximo = tamanho / MB, min(memoria_mb(config, op), indice_mb(config) if indice else float("inf"))
     if op.id in POR_PAGINAS and ocupa > inteiro_mb(config, op.id):
         ocupa, maximo = ocupa + inteiro_mb(config, op.id), _cabe(config.memoria_trabalhador_mb, *TRABALHADOR_PAGINAS)
     if op.id in _IMAGENS:   # as imagens pesam mais que o PDF, e resultado_mb deixa que ocupem o resto da memória

@@ -185,7 +185,7 @@ def pedido_componente(leitura: dict, edicoes: list[dict]) -> list[dict]:
 
 
 def geometria(dados: bytes) -> list[tuple[float, float, int]]:
-    """(largura, altura, rotação) de cada página como é exibida: a caixa visível (CropBox), já girada."""
+    """(largura, altura, rotação) de cada página como é exibida: a caixa visível (CropBox), já girada, em pontos (vezes a UserUnit), como as caixas."""
     saida = []
     for pg in PdfReader(pdf_util.como_arquivo(dados)).pages:
         try:
@@ -194,6 +194,9 @@ def geometria(dados: bytes) -> list[tuple[float, float, int]]:
             r = 0
         r = r if r in (0, 90, 180, 270) else 0
         w, h = abs(float(pg.cropbox.width)), abs(float(pg.cropbox.height))
+        unidade = pg["/UserUnit"] if "/UserUnit" in pg else 1
+        if isinstance(unidade, (int, float)) and 0 < unidade <= 100:
+            w, h = w * float(unidade), h * float(unidade)
         if r in (90, 270):
             w, h = h, w
         saida.append((round(w, 2), round(h, 2), r))

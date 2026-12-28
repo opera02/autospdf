@@ -1,0 +1,43 @@
+[
+ {
+  "id": "000000001",
+  "numeroProcesso": "9000001",
+  "numeroRegistro": "202300000019",
+  "siglaClasse": "REsp",
+  "descricaoClasse": "",
+  "nomeOrgaoJulgador": "TERCEIRA TURMA",
+  "ministroRelator": "FULANA INVENTADA",
+  "dataPublicacao": "DJE        DATA:29/03/2023",
+  "ementa": "RECURSO ESPECIAL. EXEMPLO DE EMENTA.\n1. Tese inventada para teste.",
+  "tipoDeDecisao": "ACÓRDÃO",
+  "dataDecisao": "20230327",
+  "decisao": "Vistos e relatados estes autos.",
+  "notas": null,
+  "referenciasLegislativas": [
+   "LEG:FED LEI:013105 ANO:2015"
+  ],
+  "acordaosSimilares": [
+   "AgInt no AREsp  9000003  PR  2022/0000003-5  Decisão:20/03/2023\nDJE        DATA:23/03/2023",
+   "EDcl no AgInt no AREsp 9000004 SP 2022/0000004-1 \n Decisão:20/03/2023\n DJEN       DATA:23/03/2023"
+  ]
+ },
+ {
+  "id": "000000002",
+  "numeroProcesso": "9000002",
+  "numeroRegistro": "202300000020",
+  "siglaClasse": "EDcl no AgInt no REsp",
+  "descricaoClasse": "",
+  "nomeOrgaoJulgador": "TERCEIRA TURMA",
+  "ministroRelator": "SICRANO INVENTADO",
+  "dataPublicacao": "REPDJE     DATA:30/03/2023",
+  "ementa": "EMBARGOS DE DECLARAÇÃO. EXEMPLO.",
+  "tipoDeDecisao": "ACÓRDÃO",
+  "dataDecisao": "20230320",
+  "decisao": "Vistos e relatados estes autos.",
+  "notas": null,
+  "referenciasLegislativas": [
+   "LEG:FED LEI:013105 ANO:2015"
+  ],
+  "acordaosSimilares": []
+ }
+]

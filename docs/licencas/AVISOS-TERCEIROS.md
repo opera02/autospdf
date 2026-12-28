@@ -1,6 +1,6 @@
 # Avisos de terceiros — AutosPDF
 
-O código próprio do AutosPDF (`plataforma/`, `scripts/`, `nucleo/`, `implantacao/`) é software livre sob a [GNU AGPL versão 3](../../LICENSE) (`AGPL-3.0-only`). Ele inclui ou executa os componentes abaixo, cada um sob a própria licença. O inventário completo, com 761 componentes, fica em [`inventario.csv`](inventario.csv); o SBOM CycloneDX, em `relatorios/sbom/autospdf.cdx.json`. Ambos são gerados por `scripts/gerar_sbom.py`.
+O código próprio do AutosPDF (`plataforma/`, `scripts/`, `nucleo/`, `implantacao/`) é software livre sob a [GNU AGPL versão 3](../../LICENSE) (`AGPL-3.0-only`). Ele inclui ou executa os componentes abaixo, cada um sob a própria licença. O inventário completo, com 762 componentes, fica em [`inventario.csv`](inventario.csv); o SBOM CycloneDX, em `relatorios/sbom/autospdf.cdx.json`. Ambos são gerados por `scripts/gerar_sbom.py`.
 
 ## Componentes principais
 
@@ -10,6 +10,7 @@ O código próprio do AutosPDF (`plataforma/`, `scripts/`, `nucleo/`, `implantac
 | PdfCraft: `pdfcraft-cli`, sem MCP | 0.23.1 / `191fa21` | MIT OR Apache-2.0 | [`terceiros/PdfCraft-LICENSE-MIT.txt`](terceiros/PdfCraft-LICENSE-MIT.txt), [`terceiros/PdfCraft-LICENSE-APACHE.txt`](terceiros/PdfCraft-LICENSE-APACHE.txt), [`terceiros/PdfCraft-NOTICE.txt`](terceiros/PdfCraft-NOTICE.txt) |
 | JPDFium (ponte PDFium do núcleo) e bibliotecas nativas | 1.3.3 | MIT, mais as licenças das bibliotecas embutidas | [`terceiros/jpdfium-natives-linux-x64/`](terceiros/jpdfium-natives-linux-x64/) |
 | Interface: tokens de tema copiados do Stirling-PDF (`frontend/src/editor/core/theme/*.css`, `core/tokens/tokens.css`) em `plataforma/autospdf/web/tokens.css` | 3.6.2 / `504c5dc` | MIT | [`terceiros/Stirling-PDF-LICENSE.txt`](terceiros/Stirling-PDF-LICENSE.txt); aviso também no cabeçalho do arquivo |
+| Conversor para preto e branco: `autospdf-traco`, código próprio em `plataforma/traco/`, sobre a leitura de PDF do PdfCraft e a `zune-jpeg` (ADR 93) | 1.0.0; zune-jpeg 0.5.15 | AGPL-3.0-only; PdfCraft: MIT OR Apache-2.0; zune-jpeg: MIT OR Apache-2.0 OR Zlib | os do PdfCraft, acima; [`terceiros/zune-jpeg/LICENSE-MIT`](terceiros/zune-jpeg/LICENSE-MIT) |
 | SDK oficial da Anthropic (`anthropic`), extra opcional `ia` da plataforma, carregado só quando a administração liga o assistente com provedor externo (ADR 47) | 2.23.0 | Apache-2.0 (versões anteriores à 2.0.0 e contribuições antigas: MIT); inclui cópia de httpx-aiohttp 0.2.0 (BSD-3-Clause) | [`terceiros/anthropic-sdk-python/`](terceiros/anthropic-sdk-python/) |
 | `segno` (gera no servidor o QR Code do envio pelo celular, ADR 54) | 1.6.6 | BSD-3-Clause | [`terceiros/segno/LICENSE.txt`](terceiros/segno/LICENSE.txt) |
 | `PyJWT` (confere o ID token do login único OIDC, ADR 58) | 2.15.1 | MIT | [`terceiros/pyjwt/LICENSE`](terceiros/pyjwt/LICENSE) |
@@ -78,11 +79,26 @@ Instaladas pelos pacotes do Debian/Ubuntu, cada uma com a licença de origem:
 A imagem `autospdf/plataforma` (que também roda o serviço `verificador`) instala, dos pacotes do Debian 13:
 
 - Tesseract OCR (Apache-2.0), com os dados de idioma português, inglês e espanhol (Apache-2.0);
+- qpdf (Apache-2.0), usado por “Comprimir” para a abertura rápida e a compressão sem perda (ADR 93);
 - `libpcsclite1` (BSD-3-Clause), o cliente do leitor de cartões usado pelo serviço `assinador` (ADR 65).
 
-O PdfCraft o chama como processo separado, só no verificador, sem rede e com uma pasta temporária por tarefa.
+O Tesseract (chamado pelo PdfCraft) e o qpdf rodam como processos separados, só no verificador, sem rede e com uma pasta temporária por tarefa.
 
 **Execução como processo separado:** o núcleo chama esses programas por linha de comando; eles não são ligados ao código. O AutosPDF não altera nenhum deles.
+
+## Textos oficiais nas tabelas da conferência de citações
+
+A pasta `plataforma/autospdf/verificacao/dados/` traz tabelas montadas por `scripts/tabelas_juridicas.py` a partir de dados oficiais (ADR 92). O texto não foi mudado, só reorganizado e, na cópia do banco do CNJ, limpo das marcas de página. Cada tabela diz de onde saiu e em que data. O SHA-256 do arquivo de origem vai junto, menos no resumo `leis.json` (o de cada lei está no arquivo dela, em `leis/`) e na cópia do banco do CNJ, que vem de consultas (`scripts/baixar_precedentes.py`), e não de um arquivo.
+
+| Tabela | Origem | Licença |
+|---|---|---|
+| `leis.json` e `leis/*.json.gz` (152 leis, 147 com o texto) | [Normas.leg.br](https://normas.leg.br/), do Congresso Nacional. Dos dados abertos do Senado Federal vêm o registro do Decreto 57.663/1966 e o número da última lei federal | CC BY 4.0, declarada em cada norma do Normas.leg.br |
+| `temas_stj.json.gz` | [Dados abertos do STJ](https://dadosabertos.web.stj.jus.br/dataset/precedentes-qualificados), temas repetitivos | CC BY |
+| `sumulas_stj.json.gz` | Enunciados das súmulas, em PDF, no site do STJ | Ato oficial |
+| `sumulas_tst.json.gz` | Livro de súmulas, OJs e precedentes normativos, no site do TST | Ato oficial |
+| `precedentes_bnp.json.gz` | [Banco Nacional de Precedentes](https://pangeabnp.pdpj.jus.br/), do CNJ, pela pesquisa pública: súmulas e temas do STF, temas do TST e da TNU, IRDR, IAC, orientações e súmulas dos tribunais. O cancelamento da Súmula Vinculante 9 e o texto da 63, que o banco ainda não tinha, foram anotados à mão no código | Ato oficial |
+
+Leis, decisões judiciais e outros atos oficiais não têm proteção de direito autoral (Lei 9.610/1998, art. 8º, IV). As tabelas servem para conferir citações e não substituem a publicação oficial.
 
 ## Imagens de terceiros usadas pela pilha
 

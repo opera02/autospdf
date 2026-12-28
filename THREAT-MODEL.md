@@ -6,7 +6,7 @@ Os títulos e códigos em inglês seguem o formato lido pela ferramenta de audit
 ## System
 Plataforma web de PDF hospedada pelo próprio escritório (Docker Compose, Linux). Um proxy Caddy publica uma única porta com
 TLS; atrás dele ficam a plataforma (FastAPI), o trabalhador (fila no PostgreSQL), o núcleo Stirling-PDF (parte MIT, sem
-login), o verificador (PdfCraft) e, opcionalmente, o assinador do token A3, o coletor de páginas da web e o buscador da ICP-Brasil. Pode ficar exposta à internet ou só na rede
+login), o verificador (PdfCraft) e, opcionalmente, o assinador do token A3, o coletor de páginas da web, o buscador da ICP-Brasil e o serviço de consultas às fontes oficiais. Pode ficar exposta à internet ou só na rede
 interna. Uma instalação pode ter várias organizações isoladas. Os documentos são sigilosos (advocacia).
 Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/dev_local.py`, `scripts/ensaio_*.py`, `relatorios/**`.
 
@@ -79,6 +79,9 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
   - I28 Conferir senha tem limite de cálculos ao mesmo tempo, não ocupa conexão do banco e responde no mesmo tempo com ou sem a conta. Enforced: `plataforma/autospdf/contas.py` `VagasSenha`, `plataforma/autospdf/app.py` `_com_vaga`.
   - I29 Abrir e encerrar acesso de uma conta passam pela mesma trava, e o que foi conferido antes dela é conferido de novo, inclusive para gravar uma credencial nova. Enforced: `plataforma/autospdf/contas.py` `travar`, `acesso_vigente`, `encerrar_acessos`, `plataforma/autospdf/nuvens.py` `concluir`.
   - I30 Documento acima de 1 MB só fica inteiro na memória com reserva; download e miniatura não o carregam, o envio espera em disco, e o núcleo recebe um tanto por vez. Enforced: `plataforma/autospdf/memoria.py` `Orcamento`, `Fila`, `compose.yaml` `AUTOSPDF_DIR_ENVIOS`, `plataforma/autospdf/armazenamento.py` `Conteudo`.
+  - I52 Baixar vários arquivos num ZIP é tudo ou nada: um sem autorização recusa o pedido inteiro. Na URL vão só os códigos das versões, nunca os nomes. Enforced: `plataforma/autospdf/app.py` `baixar_zip`.
+  - I53 O termo procurado e o texto copiado ou selecionado no visualizador vão no corpo do pedido e não entram em URL, registro nem auditoria, que guarda o ato, as páginas e as quantidades. Enforced: `plataforma/autospdf/app.py` `buscar_no_texto`, `copiar_texto`, `texto_para_selecionar`.
+  - I54 O QR Code de assinatura não lê nem cria nada na conta e recebe uma imagem só, que fica cifrada até o computador a buscar e fora da cópia de segurança. Receber não assina. Enforced: `plataforma/autospdf/celular.py` `por_token`, `guardar_assinatura`, `retirar_assinatura`, `limpar_assinaturas`.
 - sinks: consultas SQL, leitura de objetos decifrados, criação de trabalhos
 
 ### S2 Regras de negócio dos documentos
@@ -90,6 +93,8 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
   - I7 O original nunca é alterado; cada transformação cria uma versão nova. Enforced: `plataforma/autospdf/servicos.py` `nova_versao`.
   - I44 A pasta monitorada só processa PDF assinado com o aceite do dono, dado na tela para aquela pasta, e o resultado sai em arquivo novo. Enforced: `plataforma/autospdf/automacoes.py` `_aceite_assinados`, `plataforma/autospdf/chegada.py` `disparar_pasta`.
   - I45 O conteúdo de uma página retirada não fica dentro do resultado. Enforced: `plataforma/autospdf/sobras.py` `tirar`, `plataforma/autospdf/ferramentas_pdf.py` `sem_paginas_retiradas`.
+  - I55 A confirmação para alterar um PDF assinado vale só para o arquivo e a versão que estavam no aviso. Enforced: `plataforma/autospdf/app.py` (`versoes_assinadas` no 409), `plataforma/autospdf/web/ferramentas.js`.
+  - I56 O arquivo de uma automação não leva valor sigiloso, pasta monitorada nem aceite de risco, e importar só preenche o editor. Enforced: `plataforma/autospdf/automacoes.py` `publico`, `validar_passos`, `plataforma/autospdf/web/automacao_arquivo.js` `paraArquivo`, `lerArquivo`.
 
 ### S3 Identidade externa
 - paths: `plataforma/autospdf/sso.py`, `plataforma/autospdf/scim.py`, `plataforma/autospdf/adaptadores/oidc.py`, `plataforma/autospdf/adaptadores/saml.py`
@@ -108,24 +113,28 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
   - I10 Todo objeto é cifrado com autenticação e preso à organização e ao identificador. Enforced: `plataforma/autospdf/armazenamento.py` `Chaveiro`, `Armazenamento`.
 
 ### S5 Leitura e conversão de arquivos
-- paths: `plataforma/autospdf/entradas.py`, `plataforma/autospdf/pdf_util.py`, `plataforma/autospdf/office.py`, `plataforma/autospdf/ole2.py`, `plataforma/autospdf/riscos.py`, `plataforma/autospdf/imagens.py`, `plataforma/autospdf/exportacao.py`, `plataforma/autospdf/inspecao.py`, `plataforma/autospdf/anexos.py`, `plataforma/autospdf/formularios.py`, `plataforma/autospdf/ferramentas_pdf.py`
+- paths: `plataforma/autospdf/entradas.py`, `plataforma/autospdf/pdf_util.py`, `plataforma/autospdf/office.py`, `plataforma/autospdf/ole2.py`, `plataforma/autospdf/riscos.py`, `plataforma/autospdf/imagens.py`, `plataforma/autospdf/exportacao.py`, `plataforma/autospdf/inspecao.py`, `plataforma/autospdf/anexos.py`, `plataforma/autospdf/formularios.py`, `plataforma/autospdf/campos.py`, `plataforma/autospdf/msg.py`, `plataforma/autospdf/conversoes.py`, `plataforma/autospdf/ferramentas_pdf.py`
 - reached by: P5 por meio de P2, P3 ou P4
 - input: bytes de PDF, Office, HTML, e-mail, SVG, EPUB, CBZ, imagens, ZIP
 - invariants:
   - I11 O formato é conferido pelo conteúdo, e a expansão tem limite. Enforced: `plataforma/autospdf/entradas.py` `preparar`, `plataforma/autospdf/pdf_util.py` `validar_pdf`.
   - I12 HTML, e-mail, SVG e EPUB são convertidos sem script e sem buscar nada fora do arquivo. Enforced: `plataforma/autospdf/entradas.py`.
   - I23 Arquivo com macro só entra com o aceite da própria pessoa, numa sessão web, e a macro nunca é executada. A macro é reconhecida pelo tipo declarado no pacote, não só pelo nome da parte. Em OpenDocument e nos formatos de 97-2003 ela chega ao núcleo dentro do arquivo; a execução é impedida pela falta de um motor de macro na imagem, conferida em `test_i_office_antigo.py`. Enforced: `plataforma/autospdf/riscos.py` `exigir`, `plataforma/autospdf/office.py`.
+  - I57 O valor de um campo de formulário não vai para o registro, e a dica do campo, que a pessoa não vê na página, não vai para o assistente de IA. Enforced: `plataforma/autospdf/campos.py` `Formulario.linhas`.
 
 ### S6 Fila, núcleo e verificador
-- paths: `plataforma/autospdf/trabalhos.py`, `plataforma/autospdf/execucao_js.py`, `plataforma/autospdf/verificador.py`, `plataforma/autospdf/adaptadores/stirling.py`, `plataforma/autospdf/adaptadores/pdfcraft.py`
+- paths: `plataforma/autospdf/trabalhos.py`, `plataforma/autospdf/execucao_js.py`, `plataforma/autospdf/dados_pessoais.py`, `plataforma/autospdf/protecao.py`, `plataforma/autospdf/verificador.py`, `plataforma/autospdf/adaptadores/stirling.py`, `plataforma/autospdf/adaptadores/pdfcraft.py`, `plataforma/traco/**`
 - reached by: P3, P4, P5
-- input: parâmetros e bytes autorizados; respostas do núcleo e do PdfCraft
+- input: parâmetros e bytes autorizados; respostas do núcleo, do PdfCraft, do qpdf e do conversor para preto e branco
 - invariants:
   - I13 A autorização é conferida de novo na execução, com os escopos e o prazo da chave que pediu o trabalho. Enforced: `plataforma/autospdf/trabalhos.py` `_quem_pediu`.
   - I22 Todo trabalho tem duração máxima, e ninguém ocupa a fila sozinho. Enforced: `plataforma/autospdf/trabalhos.py` `prazo_total`, `conferir_fila`, `reivindicar`.
   - I14 A verificação de tarjas falha fechada e vale só para o SHA-256 daquela versão. Enforced: `plataforma/autospdf/trabalhos.py`, `plataforma/autospdf/servicos.py` `verificacao_vigente`.
 
   - I24 JavaScript de PDF só roda com o aceite gravado no trabalho, no verificador sem rede, e só pode mudar campos, nunca as ações deles. Enforced: `plataforma/autospdf/app.py` `_enfileirar_pedido`, `plataforma/autospdf/trabalhos.py` `_executar`, `plataforma/autospdf/execucao_js.py` `conferir`.
+  - I58 O que a tarja cobriu é procurado de novo no resultado, dentro e fora das páginas. O que sobrou é avisado com o lugar, sem repetir o dado. Enforced: `plataforma/autospdf/trabalhos.py` `_tarjar_texto`, `plataforma/autospdf/dados_pessoais.py` `conferencia`, `fora_do_texto`.
+  - I59 Nada desenhado por cima da página fica legível sobre a tarja: carimbo, campo e selo entram na página antes, e o comentário sem desenho fica de fora, com aviso. Enforced: `plataforma/autospdf/dados_pessoais.py` `fundir`, `plataforma/autospdf/layout.py` `fixar_paginas`, `plataforma/autospdf/protecao.py` `sem_desenho`.
+  - I60 O link posto num PDF só abre http, https, mailto ou uma página do próprio documento, conferido antes de gravar e de novo no resultado. Enforced: `plataforma/autospdf/adaptadores/pdfcraft.py` `conferir_endereco`, `plataforma/autospdf/anotacoes.py` `conferir`, `plataforma/autospdf/recorte.py`.
 
 ### S7 Interface web
 - paths: `plataforma/autospdf/web/**`
@@ -133,6 +142,9 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
 - input: nomes de arquivos, texto de documentos, comentários, respostas da IA
 - invariants:
   - I15 A política de conteúdo do navegador proíbe script embutido e de terceiros. Enforced: `plataforma/autospdf/app.py` (cabeçalho Content-Security-Policy).
+  - I51 Nenhuma resposta da plataforma abre dentro de um quadro, menos a do PDF para imprimir, e essa só numa página da própria plataforma. Enforced: `plataforma/autospdf/app.py` (cabeçalhos X-Frame-Options e frame-ancestors) `imprimir`.
+  - I61 O ZIP enviado é aberto no navegador como dado hostil: itens, tamanho e expansão têm limite, entrada sobreposta recusa o ZIP, e caminho para fora ou nome com caractere de controle fica de fora. Cada arquivo passa pela conferência de um envio comum. Enforced: `plataforma/autospdf/web/abrir_zip.js` `listarZip`, `extrairDoZip`, `plataforma/autospdf/entradas.py` `preparar`.
+  - I62 O tamanho em pontos de uma imagem WebP, GIF ou BMP é lido do cabeçalho antes de o navegador a abrir. Enforced: `plataforma/autospdf/web/converter_imagem.js` `lerCabecalho`.
 
 ### S8 Token A3
 - paths: `plataforma/autospdf/assinador.py`, `plataforma/autospdf/token_a3.py`
@@ -189,6 +201,17 @@ Não são implantados: `plataforma/testes/**`, `scripts/*_teste.py`, `scripts/de
   - I41 A senha do e-mail só sai por conexão cifrada com o certificado conferido, sem recuo para texto claro. Enforced: `plataforma/autospdf/notificacoes.py` `_entregar`, `plataforma/autospdf/config.py` `_smtp`.
   - I42 Só a plataforma recebe a senha, e o teste da administração vai só para o e-mail de quem o pediu. Enforced: `compose.email.yaml`, `plataforma/autospdf/notificacoes_rotas.py` `email_teste`.
   - I43 Só é avisado de um comentário quem ainda pode ler o arquivo. Enforced: `plataforma/autospdf/notificacoes.py` `do_comentario`.
+
+### S14 Verificação de comandos para IA, jurisprudência e leis
+- paths: `plataforma/autospdf/verificacao/`, `plataforma/autospdf/consultas/`, `plataforma/autospdf/consultas_rotas.py`, `compose.consultas-oficiais.yaml`
+- reached by: P3, P5, P8
+- input: arquivo do acervo, arquivo do computador, texto colado, respostas dos sites oficiais
+- invariants:
+  - I46 Texto que a pessoa não vê, com ordem reconhecida ou não, só chega ao modelo depois de ela ler o aviso e confirmar. Ordem que não se sabe se ela vê também. Texto em dúvida e página que não pôde ser conferida geram aviso. Enforced: `plataforma/autospdf/verificacao/guarda_ia.py` `conferir`, `plataforma/autospdf/app.py` `_sem_ordem_escondida`.
+  - I47 Do documento só sai o identificador da citação. Número de processo sai só com a opção marcada naquele pedido, e o serviço não o guarda nem o registra. Desligada a consulta, nada mais sai, nem do trabalho em andamento, que termina com as tabelas do programa. Enforced: `plataforma/autospdf/verificacao/conferencia.py` `conferir`, `plataforma/autospdf/consultas/guarda.py` `gravar`, `plataforma/autospdf/consultas/servico.py` `log_request`.
+  - I48 O pedido ao serviço de consultas não leva endereço: ele só abre os sites e caminhos das próprias fontes, em endereço público, e não tem banco, documentos nem segredos de outros serviços. Enforced: `plataforma/autospdf/consultas/rede.py` `Rede`, `compose.consultas-oficiais.yaml`.
+  - I49 O arquivo do computador e o texto colado ficam cifrados na fila e saem dela quando o trabalho termina. Enforced: `plataforma/autospdf/catalogo.py` (parâmetros sigilosos), `plataforma/autospdf/trabalhos.py`.
+  - I50 O relatório diz o que não foi lido nem conferido e não afirma que o documento é seguro. Só diz que uma citação não pode existir com prova (dígito verificador errado, tribunal que o CNJ não numerou, súmula zero, artigo depois do último, ano que ainda não chegou); não achar a citação é “não encontrada” ou “não conferida”. Enforced: `plataforma/autospdf/verificacao/relatorio.py`, `plataforma/autospdf/verificacao/conferencia.py`.
 
 ## Global invariants
 - G1 Nenhuma consulta SQL é montada com texto de quem usa. Enforced: `plataforma/autospdf/db.py` e parâmetros `%s` em todas as consultas.

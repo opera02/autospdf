@@ -439,7 +439,7 @@ def test_as_duas_imagens_leem_a_pagina_com_borda_escura_de_scanner():
     caminho = re.search(r"SYSTEM_CUSTOMPATHS_OPERATIONS_OCRMYPDF=(\S+)", nucleo).group(1)
     assert re.search(r'exec /opt/venv/bin/ocrmypdf --tesseract-thresholding sauvola "\$@".*> ' + re.escape(caminho), nucleo)
     caminho = re.search(r"AUTOSPDF_TESSERACT=(\S+)", plataforma).group(1)
-    assert re.search(r'exec /usr/bin/tesseract -c thresholding_method=2 "\$@".*> ' + re.escape(caminho), plataforma)
+    assert re.search(r'exec env OMP_THREAD_LIMIT=2 /usr/bin/tesseract -c thresholding_method=2 "\$@".*> ' + re.escape(caminho), plataforma)
 
 
 def test_a_tela_avisa_das_paginas_sem_texto():

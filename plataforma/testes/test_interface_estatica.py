@@ -301,9 +301,11 @@ def test_o_que_um_modulo_exporta_e_importado_por_quem_usa():
 
 
 def test_pagina_do_celular_so_carrega_o_envio_em_partes():
-    """Ela abre sem login: não leva nada do resto da interface."""
-    assert re.findall(r'from "([^"]+)"', _web("celular.js")) == ["./partes.js"]
-    assert "import " not in re.sub(r"//[^\n]*", "", _web("partes.js"))
+    """Ela abre sem login: leva só o envio em partes e o quadro da assinatura, e nada do resto da interface."""
+    assert re.findall(r'from "([^"]+)"', _web("celular.js")) == ["./partes.js", "./quadro.js"]
+    assert re.findall(r'from "([^"]+)"', _web("quadro.js")) == ["./rubrica.js"]
+    for folha in ("partes.js", "rubrica.js"):
+        assert "import " not in re.sub(r"//[^\n]*", "", _web(folha)), folha
 
 
 def test_operacao_de_risco_pede_o_aceite_e_pagina_da_web_so_aparece_ligada():

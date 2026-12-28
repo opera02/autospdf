@@ -20,6 +20,11 @@ Contrato (pdfcraft-cli 0.23.1, revisão fixada em upstream.lock):
     esquerdo da página exibida, "confidence", "band", "suspect"}], "mean_confidence", "already_on_page", "skipped"?}],
     "review"? com retain_review, handle por processo a partir de 1}) e ocr_review_apply {review, corrections:[{page, word,
     text}], output_mode} ({"applied", "review"}). O Tesseract é achado por PDFCRAFT_TESSERACT (caminho absoluto) ou PATH.
+    Procurar e copiar no visualizador: text_find {query, limit} ({"matches": [{"page", "text", "rects": [[x0,y0,x1,y1]]}], "complete"}) e
+    text_extract {pages?, rect?} ({"pages": [{"page", "text"}]}), em pontos do topo esquerdo da página exibida (com CropBox, rotação e
+    UserUnit). comment_add {page, type, quads: [[8 números por linha: alto-esq, alto-dir, baixo-esq, baixo-dir]]} e link_add {page, rect, url | to_page}
+    usam as mesmas medidas; link_add aceita qualquer endereço, e por isso quem confere é conferir_endereco. text_find não distingue
+    maiúsculas, mas distingue acentos; text_extract recusa um PDF que proíbe copiar.
     Informação oculta (PDF-35): doc_hidden_info ({"total", "categories": [{"category", "label", "count"}]}),
     doc_revisions ({"revisions": [{"revision", "end", "bytes", "signed_by": [campos]}], "unsaved_changes"}) e
     doc_remove_hidden {categories} ({"removed", ...}; o doc_save seguinte reescreve o arquivo inteiro).
@@ -44,6 +49,7 @@ Regras de segurança aplicadas aqui:
 
 from __future__ import annotations
 
+import bisect
 import json
 import math
 import os
@@ -56,9 +62,11 @@ import tempfile
 import threading
 import time
 import unicodedata
+from collections import Counter, deque
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 
 from .. import carimbos
 
@@ -175,6 +183,9 @@ def _limites_linux(memoria_mb: int, cpu_s: int, arquivo_mb: int = 64, abertos: i
 MB = 1024 * 1024
 
 
+RECURSOS = ("qpdf", "traco")   # programas à parte, usados pelo comprimir (ADR 93); uma instalação pode não ter
+
+
 def tamanho_de(dados: bytes | Path) -> int:
     return dados.stat().st_size if isinstance(dados, Path) else len(dados)
 
@@ -189,7 +200,7 @@ class PdfCraft:
     memória deste processo (é como o serviço verificador usa)."""
 
     def __init__(self, executavel: str, dir_temp: Path, timeout_s: int = 60, memoria_mb: int = 1024, *, tesseract: str = "",
-                 tessdata: str = "", timeout_ocr_s: int = 600) -> None:
+                 tessdata: str = "", timeout_ocr_s: int = 600, qpdf: str = "", traco: str = "") -> None:
         self.executavel = executavel
         self.dir_temp = dir_temp
         self.timeout_s = timeout_s
@@ -197,12 +208,16 @@ class PdfCraft:
         self.tesseract = tesseract  # vazio: o PdfCraft procura no PATH mínimo
         self.tessdata = tessdata
         self.timeout_ocr_s = timeout_ocr_s
+        self.qpdf, self.traco = qpdf, traco
         self.dir_temp.mkdir(parents=True, exist_ok=True)
         self._versao: str | None = None
 
     def memoria_para(self, tamanho: int) -> int:
         """O limite do processo, em MB. O de sempre serve até uns 150 MB; daí em diante cresce com o arquivo (gravar 91 MB pediu 468 MB)."""
         return max(self.memoria_mb, int(200 + 5.5 * tamanho / MB))
+
+    def tem(self, recurso: str) -> bool:
+        return recurso in RECURSOS and bool(programa := getattr(self, recurso)) and shutil.which(programa) is not None
 
     # ------------------------------------------------------------------ execução isolada
     def _ambiente(self, tarefa: Path | None = None) -> dict[str, str]:
@@ -245,8 +260,9 @@ class PdfCraft:
         finally:
             self._remover(tarefa)
 
-    def _comandos(self, tarefa: Path, comandos: list[list[str]], limite: float, *, memoria_mb: int, **limites) -> list[tuple[int, bytes, bytes]]:
-        """Executa comandos em sequência no mesmo diretório; o prazo vale para o conjunto."""
+    def _comandos(self, tarefa: Path, comandos: list[list[str]], limite: float, *, memoria_mb: int, programa: str = "",
+                  **limites) -> list[tuple[int, bytes, bytes]]:
+        """Executa comandos em sequência no mesmo diretório; o prazo vale para o conjunto. `programa`: outro no lugar do PdfCraft."""
         fim = time.monotonic() + limite
         resultados = []
         for args in comandos:
@@ -260,11 +276,12 @@ class PdfCraft:
                 kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
             try:
                 proc = subprocess.Popen(
-                    [self.executavel, *args], cwd=tarefa, env=self._ambiente(tarefa),
+                    [programa or self.executavel, *args], cwd=tarefa, env=self._ambiente(tarefa),
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, **kwargs,
                 )
             except FileNotFoundError as e:
-                raise FalhaExecucao("componente_ausente", "O componente PdfCraft não está instalado neste servidor.") from e
+                raise FalhaExecucao("componente_ausente", "O programa desta operação não está instalado neste servidor." if programa
+                                    else "O componente PdfCraft não está instalado neste servidor.") from e
             saida, erro = self._colher(proc, restante, limite)
             resultados.append((proc.returncode, saida, erro))
         return resultados
@@ -382,18 +399,32 @@ class PdfCraft:
         return paginas
 
 
-    def numerar_bates(self, documentos: list[bytes] | list[Path], *, prefixo: str, sufixo: str, digitos: int, inicio: int) -> list[DocumentoNumerado]:
-        """Numeração Bates que continua de um documento para o outro, na ordem recebida. Ou todos saem, ou nenhum."""
+    def numerar_bates(self, documentos: list[bytes] | list[Path], *, prefixo: str, sufixo: str, digitos: int, inicio: int,
+                      estilo: dict | None = None) -> list[DocumentoNumerado]:
+        """Numeração Bates que continua de um documento para o outro, na ordem recebida. Ou todos saem, ou nenhum.
+
+        Sem `estilo`, é a marca padrão do componente (Helvetica 8, ao centro do pé). Com ele (ver conferir_estilo_bates), o
+        componente faz só a conta dos intervalos, sem gravar, e cada documento recebe a mesma marca Bates como rodapé ou cabeçalho."""
         if not 1 <= len(documentos) <= MAX_BATES:
             raise FalhaExecucao("pedido_invalido", f"A numeração aceita de 1 a {MAX_BATES} documentos.")
         arquivos = [{"input": f"e{i}.pdf", "output": f"s{i}.pdf"} for i in range(len(documentos))]
         args = ["run", "doc_bates_multi", "--root", ".", "files=" + json.dumps(arquivos), "prefix=" + json.dumps(prefixo, ensure_ascii=False),
                 "suffix=" + json.dumps(sufixo, ensure_ascii=False), f"digits={int(digitos)}", f"start_number={int(inicio)}"]
+        if estilo is not None:
+            estilo, args = conferir_estilo_bates(estilo), [*args, "dry_run=true"]
         tamanhos = [tamanho_de(d) for d in documentos]
         with self._tarefa({a["input"]: d for a, d in zip(arquivos, documentos)}) as tarefa:
             ((codigo, saida, erro),) = self._comandos(tarefa, [args], prazo_para(self.timeout_s * 4, sum(tamanhos)), abertos=256,
                                                       memoria_mb=self.memoria_para(sum(tamanhos)), arquivo_mb=max(64, max(tamanhos) // MB * 2 + 16))
-            intervalos = interpretar_bates(codigo, saida, erro, len(documentos), inicio)
+            intervalos = interpretar_bates(codigo, saida, erro, len(documentos), inicio, ensaio=estilo is not None)
+            if estilo is not None:
+                comuns = {"font": estilo["fonte"], "font_size": estilo["tamanho"], "margins": estilo["margens"]}
+                numerados = []
+                for d, (primeiro, ultimo, paginas) in zip(documentos, intervalos):
+                    marca = f"<<Bates Number#{int(digitos)}#{primeiro}#{prefixo}#{sufixo}>>"
+                    _, novo = self._roteiro(d, [{"tool": "doc_header_footer", "args": {**comuns, estilo["posicao"]: marca}}], True, self.timeout_s * 4)
+                    numerados.append(DocumentoNumerado(novo, primeiro, ultimo, paginas))
+                return numerados
             numerados = []
             for i, (a, (primeiro, ultimo, paginas)) in enumerate(zip(arquivos, intervalos)):
                 caminho = tarefa / a["output"]
@@ -460,18 +491,82 @@ class PdfCraft:
         r, _ = self._roteiro(dados, passos, False, self.timeout_s * 4)
         return interpretar_linhas(r[:len(paginas)], r[len(paginas):], paginas)
 
+    def buscar(self, dados: bytes, termo: str) -> dict:
+        """Onde o termo aparece, em pontos da página como ela é exibida, com a origem no alto à esquerda (ver validar_busca). O text_find não
+        distingue maiúsculas, mas distingue acentos: as outras grafias são tiradas do texto e procuradas uma a uma. O que está no texto e não foi
+        localizado volta só com a página. Não volta texto nenhum."""
+        termo = conferir_termo(termo)
+        procurar = lambda q, n=MAX_ACHADOS_BUSCA, **mais: {"tool": "text_find", "args": {"query": q, "limit": n, **mais}}  # noqa: E731
+        try:
+            (achados, lido), _ = self._roteiro(dados, [procurar(termo), {"tool": "text_extract", "args": {}}], False)
+        except FalhaExecucao as f:
+            if f.codigo not in ("copia_proibida", "saida_excessiva"):   # sem o texto ainda dá para procurar, só que os acentos contam
+                raise
+            (achados, *letras), _ = self._roteiro(dados, [procurar(termo), *(procurar(x, 1) for x in LETRAS_COMUNS)], False)
+            lugares, completa = interpretar_lugares(achados)
+            if not lugares and not any(interpretar_lugares(x)[0] for x in letras):
+                return {"ocorrencias": [], "completa": True, "acentos": False, "sem_texto": -1}
+            return {"ocorrencias": lugares, "completa": completa, "acentos": False, "sem_texto": None}
+        textos = interpretar_textos(lido)
+        ordem = grafias(termo, textos)
+        lugares, completa = interpretar_lugares(achados)
+        por_grafia = {_chave_grafia(termo): lugares}
+        paginas: dict[str, list[int]] = {}
+        for n, g in ordem:
+            if g not in por_grafia:
+                paginas.setdefault(g, []).append(n + 1)
+        outras = sorted(paginas, key=lambda g: -len(paginas[g]))[:MAX_GRAFIAS]
+        if outras:   # cada uma só no trecho em que o texto a tem
+            passos = [procurar(g, min(len(paginas[g]), MAX_ACHADOS_BUSCA), start_page=paginas[g][0], stop_at_limit=True) for g in outras]
+            try:
+                r, _ = self._roteiro(dados, passos, False, PRAZO_GRAFIAS_S)
+                por_grafia.update((g, interpretar_lugares(x)[0]) for g, x in zip(outras, r))
+            except FalhaExecucao as f:
+                if f.codigo != "tempo_excedido":
+                    raise
+        ocorrencias = na_ordem_do_texto(ordem, por_grafia)
+        return {"ocorrencias": ocorrencias[:MAX_ACHADOS_BUSCA], "completa": completa and len(ocorrencias) <= MAX_ACHADOS_BUSCA, "acentos": True,
+                "sem_texto": sum(not t.strip() for t in textos)}
+
+    def texto_da_pagina(self, dados: bytes, pagina: int, area: list[float] | None) -> dict:
+        """O texto de uma página, ou só o que está dentro da área (nas medidas de `buscar`)."""
+        pagina, area = conferir_area(pagina, area)
+        args = {"pages": [pagina], **({"rect": area} if area else {})}
+        (lido,), _ = self._roteiro(dados, [{"tool": "text_extract", "args": args}], False)
+        texto = "\n".join(interpretar_textos(lido)).replace("\x00", "")
+        return {"texto": texto[:MAX_TEXTO_COPIADO], "cortado": len(texto) > MAX_TEXTO_COPIADO}
+
+    def letras_da_pagina(self, dados: bytes, pagina: int) -> dict:
+        """O texto de uma página em linhas, com a caixa de cada letra nas medidas de `buscar` (ver validar_letras). O componente não dá a posição
+        das letras, mas acha as ocorrências na mesma ordem em que escreve o texto: cada letra diferente é procurada uma vez, e a k-ésima do
+        texto é a k-ésima achada. É pedida uma a mais do que a página tem: se ela existir, a busca lê outra coisa ali, e a ordem não vale."""
+        pagina, _ = conferir_area(pagina, None)
+        (lido,), _ = self._roteiro(dados, [{"tool": "text_extract", "args": {"pages": [pagina]}}], False)
+        inteiro = "\n".join(interpretar_textos(lido)).replace("\r", "\n").replace("\x00", " ").translate(_LIGADAS)
+        texto = "\n".join(inteiro[:MAX_LETRAS].split("\n")[:MAX_LINHAS])
+        quantas, procuradas, soma, achados = _contar(inteiro), [], 0, []
+        for c, _ in _contar(texto).most_common(MAX_LETRAS_DIFERENTES):
+            if soma + quantas[c] <= 4 * MAX_LETRAS:   # a página cortada pode ter milhões
+                procuradas.append(c)
+                soma += quantas[c]
+        if procuradas:
+            achados, _ = self._roteiro(dados, [{"tool": "text_find", "args": {"query": c, "limit": quantas[c] + 1, "start_page": pagina, "stop_at_limit": True}}
+                                               for c in procuradas], False)
+        return na_ordem_das_letras(texto, {c: _caixas_da_letra(a, pagina, quantas[c]) for c, a in zip(procuradas, achados)}, bool(inteiro[len(texto):].strip()))
+
     @staticmethod
-    def _args_ocr(idioma: str, paginas: list[int] | None) -> dict:
+    def _args_ocr(idioma: str, paginas: list[int] | None, rapida: bool = False) -> dict:
         if idioma not in IDIOMAS_OCR:
             raise FalhaExecucao("pedido_invalido", "Idioma de OCR não aceito.")
-        args = {"engine": "tesseract", "language": idioma, "skip_text_pages": True}
+        args = {"engine": "tesseract", "language": idioma, "skip_text_pages": not rapida, **({"dpi": 150} if rapida else {})}
         if paginas:
             args["pages"] = [int(n) for n in paginas]
         return args
 
-    def ler_ocr(self, dados: bytes, idioma: str, paginas: list[int] | None) -> dict:
-        """Palavras reconhecidas, com caixa e confiança, das páginas sem texto. Não altera o documento."""
-        (bruto,), _ = self._roteiro(dados, [{"tool": "ocr_words", "args": self._args_ocr(idioma, paginas)}], False, self.timeout_ocr_s)
+    def ler_ocr(self, dados: bytes, idioma: str, paginas: list[int] | None, rapida: bool = False) -> dict:
+        """Palavras reconhecidas, com caixa e confiança, das páginas sem texto. Não altera o documento. `rapida`: em meia resolução, que basta para saber o
+        lado da folha, e também nas páginas que têm algum texto; o que já é texto não volta na leitura."""
+        (bruto,), _ = self._roteiro(dados, [{"tool": "ocr_words", "args": self._args_ocr(idioma, paginas, rapida)}], False, self.timeout_ocr_s)
         return interpretar_ocr(bruto)
 
     def aplicar_revisao_ocr(self, dados: bytes, idioma: str, paginas: list[int] | None, correcoes: list[dict]) -> tuple[bytes, dict]:
@@ -485,6 +580,36 @@ class PdfCraft:
         if bruto.get("review") != 1 or aplicada.get("review") != 1:
             raise FalhaExecucao("falha_tecnica", "A revisão de OCR não seguiu o formato esperado.")
         return novo, interpretar_ocr(bruto)
+
+    # ------------------------------------------------------------------ comprimir (ADR 93)
+    def _a_parte(self, programa: str, args: list[str], dados: bytes | Path, memoria_mb: int) -> tuple[int, bytes, bytes, bytes | Path | None]:
+        """Roda o qpdf ou o autospdf-traco de entrada.pdf para saida.pdf: o código, as duas saídas e o PDF, se ele foi gravado."""
+        tamanho = tamanho_de(dados)
+        with self._tarefa({"entrada.pdf": dados}) as tarefa:
+            ((codigo, saida, erro),) = self._comandos(tarefa, [args], prazo_para(self.timeout_s * 5, tamanho), programa=programa, memoria_mb=memoria_mb,
+                                                      arquivo_mb=max(64, tamanho // MB * 2 + 16))
+            novo = tarefa / "saida.pdf"
+            gravou = novo.is_file() and not novo.is_symlink()
+            return codigo, saida, erro, self._resultado(novo, dados, f"{tarefa.name}.pdf") if gravou else None
+
+    def preto_e_branco(self, dados: bytes | Path, limiar: int) -> tuple[bytes | Path, dict]:
+        """As imagens em 1 bit por ponto, e quantas foram (ver validar_contas). Sem nenhuma a converter, volta o próprio arquivo."""
+        conferir_preto_branco({"limiar": limiar})
+        memoria = max(self.memoria_mb, int(900 + 2.5 * tamanho_de(dados) / MB))   # o arquivo, o resultado e uma imagem aberta de cada vez
+        codigo, saida, erro, novo = self._a_parte(self.traco, ["entrada.pdf", "saida.pdf", "--limiar", str(limiar)], dados, memoria)
+        contas = interpretar_preto_branco(codigo, saida, erro)
+        if contas["convertidas"] and novo is None:
+            raise FalhaExecucao("falha_tecnica", _FALHA_TRACO)
+        return novo if contas["convertidas"] else dados, contas
+
+    def regravar(self, dados: bytes | Path, *, web: bool) -> bytes | Path:
+        """O qpdf não muda o que se vê: põe a primeira página no começo do arquivo (`web`) ou só recomprime, sem perda."""
+        conferir_regravar({"web": web})
+        args = ["--linearize", "--stream-data=preserve"] if web else ["--recompress-flate", "--compression-level=9", "--object-streams=generate"]
+        codigo, _, _, novo = self._a_parte(self.qpdf, ["--no-warn", *args, "entrada.pdf", "saida.pdf"], dados, self.memoria_para(tamanho_de(dados)))
+        if codigo not in (0, 3) or novo is None:   # 3: gravou, com avisos
+            raise FalhaExecucao("falha_tecnica", "O qpdf não conseguiu regravar este PDF.")
+        return novo
 
     def informacao_oculta(self, dados: bytes) -> dict:
         """Categorias de informação oculta (contagens) e revisões salvas no arquivo. Não altera o PDF."""
@@ -540,11 +665,13 @@ class PdfCraft:
         comuns = {"type": TIPOS_ANOTACAO[p["tipo"]], "color": p["cor"]}
         if p["tipo"] == "caixa_texto":  # a cor escolhida é o fundo; letras e borda em preto, para ler bem
             comuns.update(color="#000000", fill=p["cor"])
+            if "tamanho" in p:
+                comuns["font_size"] = p["tamanho"]
         if p["autor"]:
             comuns["author"] = p["autor"]
         if p["texto"]:
             comuns["contents"] = p["texto"]
-        if p["tipo"] in MARCAS_DE_TEXTO:
+        if p["procurar"]:
             (achados,), _ = self._roteiro(dados, [{"tool": "text_find", "args": {"query": p["procurar"], "limit": MAX_OCORRENCIAS}}], False)
             por_pagina = interpretar_busca(achados, p["paginas"])
             if not por_pagina:
@@ -552,10 +679,21 @@ class PdfCraft:
             passos = [{"tool": "comment_add", "args": {**comuns, "page": pg, "find": p["procurar"], "all": True}} for pg in sorted(por_pagina)]
             feito = {"paginas": {str(k): v for k, v in sorted(por_pagina.items())}, "ocorrencias": sum(por_pagina.values()),
                      "busca_completa": bool(achados.get("complete"))}
+        elif p["tipo"] in MARCAS_DE_TEXTO:   # uma marca por página, com uma linha para cada área
+            por_pagina: dict[int, list] = {}
+            for a in p["areas"]:
+                x0, y0, x1, y1 = a["retangulo"]
+                por_pagina.setdefault(a["pagina"], []).append([x0, y0, x1, y0, x0, y1, x1, y1])
+            passos = [{"tool": "comment_add", "args": {**comuns, "page": pg, "quads": q}} for pg, q in sorted(por_pagina.items())]
+            feito = {"paginas": {str(pg): 1 for pg in sorted(por_pagina)}, "ocorrencias": len(p["areas"]), "busca_completa": True}
         else:
             passos = []
             for a in p["areas"]:
                 x0, y0, x1, y1 = a["retangulo"]
+                if p["tipo"] == "link":
+                    destino = {"to_page": p["destino"]["pagina"]} if "pagina" in p["destino"] else p["destino"]
+                    passos.append({"tool": "link_add", "args": {"page": a["pagina"], "rect": [x0, y0, x1, y1], **destino}})
+                    continue
                 geo = {"at": [x0, y0]} if p["tipo"] == "nota" else {"rect": [x0, y0, x1, y1]}
                 passos.append({"tool": "comment_add", "args": {**comuns, "page": a["pagina"], **geo}})
             feito = {"paginas": {}, "ocorrencias": len(passos), "busca_completa": True}
@@ -579,11 +717,13 @@ class PdfCraft:
                 passos.append({"tool": "stamp_custom", "args": {**args, "rect": d["retangulo"], "path": arquivo, "name": carimbos.MODELOS[d["modelo"]].nome}})
             else:
                 args.update(type=FORMAS_DESENHO[d["tipo"]], color=d["cor"], width=d["espessura"], opacity=d["opacidade"])
+                if "preenchimento" in d:
+                    args["fill"] = d["preenchimento"]
                 if d["comentario"]:
                     args["contents"] = d["comentario"]
                 if "tracos" in d:
                     args["strokes"] = d["tracos"]
-                elif d["tipo"] == "elipse":
+                elif d["tipo"] in ("elipse", "retangulo"):
                     args["rect"] = [*d["pontos"][0], *d["pontos"][1]]
                 elif d["tipo"] in ("linha", "seta"):
                     args["from"], args["to"] = d["pontos"]
@@ -787,10 +927,10 @@ def validar_feito_paragrafos(d) -> dict:
 
 # ---- anotações e substituição de texto (PDF-32)
 TIPOS_ANOTACAO = {"destacar": "highlight", "sublinhar": "underline", "riscar": "strikeout", "caixa_texto": "textbox",
-                  "retangulo": "rectangle", "nota": "note"}
+                  "retangulo": "rectangle", "nota": "note", "link": "link"}
 MARCAS_DE_TEXTO = frozenset({"destacar", "sublinhar", "riscar"})
 MAX_OCORRENCIAS = 5000
-MAX_AREAS = 50
+MAX_AREAS = 300
 MAX_TEXTO_ANOTACAO = 2000
 MAX_PROCURAR = 200
 MAX_SUBSTITUIR = 500
@@ -833,18 +973,60 @@ def conferir_substituicao(p: dict) -> dict:
             "paginas": _paginas_pedido(p["paginas"]), "maiusculas": p["maiusculas"], "palavras": p["palavras"]}
 
 
+MAX_ENDERECO = 1000
+_ENDERECO = re.compile(r"(?i)(?:https?://[^\s\x00-\x20\x7f<>\"\\^`{|}/?#]+(?:[/?#][^\s\x00-\x20\x7f<>\"\\]*)?|mailto:[^\s\x00-\x20\x7f<>\"\\^`{|}/@]+@[^\s\x00-\x20\x7f<>\"\\^`{|}/@]+)\Z")
+ENDERECO_INVALIDO = ("O endereço do link precisa começar com https://, http:// ou mailto: e não pode ter espaços. "
+                     "Exemplos: https://www.exemplo.com.br e mailto:nome@exemplo.com.br.")
+
+
+def conferir_endereco(v) -> str:
+    """O endereço de um link como vai no PDF, só com letras sem acento. Quem abre o PDF clica sem ver o que há por trás: só a web e o e-mail são
+    aceitos, porque javascript:, file: e data: agem no computador da pessoa. ValueError no resto."""
+    v = v.strip() if isinstance(v, str) else ""
+    if len(v) > MAX_ENDERECO or not _ENDERECO.match(v):
+        raise ValueError(ENDERECO_INVALIDO)
+    try:
+        partes = urlsplit(v)
+        if partes.scheme != "mailto":
+            if not partes.hostname:
+                raise ValueError
+            _ = partes.port
+            if not partes.netloc.isascii():
+                casa = partes.hostname.encode("idna").decode("ascii")
+                v = v.replace(partes.netloc, casa + (f":{partes.port}" if partes.port else ""), 1)
+    except (ValueError, UnicodeError):
+        raise ValueError(ENDERECO_INVALIDO) from None
+    return quote(v, safe="%/:?#[]@!$&'()*+,;=~-._")
+
+
+def _conferir_destino(d) -> dict:
+    if not isinstance(d, dict) or len(d) != 1:
+        raise ValueError("destino inválido")
+    if "url" in d:
+        return {"url": conferir_endereco(d["url"])}
+    if type(d.get("pagina")) is not int or not 1 <= d["pagina"] <= 100_000:
+        raise ValueError("destino inválido")
+    return {"pagina": d["pagina"]}
+
+
 def conferir_anotacao(p: dict) -> dict:
-    if set(p) != {"tipo", "procurar", "paginas", "areas", "texto", "cor", "autor"} or p["tipo"] not in TIPOS_ANOTACAO:
+    if set(p) - {"tamanho", "destino"} != {"tipo", "procurar", "paginas", "areas", "texto", "cor", "autor"} or p["tipo"] not in TIPOS_ANOTACAO:
         raise ValueError("pedido fora do contrato")
+    if "tamanho" in p and (p["tipo"] != "caixa_texto" or type(p["tamanho"]) not in (int, float) or not 6 <= p["tamanho"] <= 72):
+        raise ValueError("tamanho de letra inválido")
     if not isinstance(p["cor"], str) or not _COR.match(p["cor"]):
         raise ValueError("cor inválida")
     saida = {"tipo": p["tipo"], "cor": p["cor"].upper(), "texto": _texto_livre(p["texto"], MAX_TEXTO_ANOTACAO, True),
              "autor": _texto_livre(p["autor"], 120, True).replace("\n", " "), "paginas": _paginas_pedido(p["paginas"]),
              "procurar": "", "areas": []}
-    if p["tipo"] in MARCAS_DE_TEXTO:
+    if ("destino" in p) != (p["tipo"] == "link"):
+        raise ValueError("destino é só do link")
+    if p["tipo"] == "link":
+        saida["destino"] = _conferir_destino(p["destino"])
+    if p["tipo"] in MARCAS_DE_TEXTO and not p["areas"]:
         saida["procurar"] = _texto_livre(p["procurar"], MAX_PROCURAR, False)
-        if "\n" in saida["procurar"] or p["areas"]:
-            raise ValueError("marca de texto sem áreas e com trecho de uma linha")
+        if "\n" in saida["procurar"]:
+            raise ValueError("o trecho da marca é de uma linha")
         return saida
     areas = p["areas"]
     if not isinstance(areas, list) or not 1 <= len(areas) <= MAX_AREAS or p["procurar"]:
@@ -859,11 +1041,14 @@ def conferir_anotacao(p: dict) -> dict:
         saida["areas"].append({"pagina": a["pagina"], "retangulo": [round(float(v), 2) for v in r]})
     if p["tipo"] == "caixa_texto" and not saida["texto"].strip():
         raise ValueError("a caixa de texto precisa de texto")
+    if "tamanho" in p:
+        saida["tamanho"] = float(p["tamanho"])
     return saida
 
 
 FORMAS_DESENHO = {"tinta": "ink", "marca_texto": "freehand_highlight", "linha": "line", "seta": "arrow", "poligono": "polygon", "nuvem": "cloud",
-                  "elipse": "oval"}
+                  "elipse": "oval", "retangulo": "rectangle", "linha_quebrada": "polyline"}
+FORMAS_PREENCHIVEIS = ("retangulo", "elipse", "poligono", "nuvem")
 MAX_DESENHOS = 200
 MAX_PONTOS_DESENHO = 40_000
 
@@ -891,8 +1076,12 @@ def conferir_desenhos(p: dict) -> dict:
                 raise ValueError("retângulo inválido")
             continue
         geometria = "tracos" if d.get("tipo") in ("tinta", "marca_texto") else "pontos"
-        if d.get("tipo") not in FORMAS_DESENHO or set(d) != {"tipo", "pagina", geometria, "cor", "espessura", "opacidade", "comentario"}:
+        if d.get("tipo") not in FORMAS_DESENHO \
+                or set(d) - {"preenchimento"} != {"tipo", "pagina", geometria, "cor", "espessura", "opacidade", "comentario"}:
             raise ValueError("desenho fora do contrato")
+        if "preenchimento" in d and (d["tipo"] not in FORMAS_PREENCHIVEIS or not isinstance(d["preenchimento"], str)
+                                     or not _COR.match(d["preenchimento"])):
+            raise ValueError("preenchimento inválido")
         if not isinstance(d["cor"], str) or not _COR.match(d["cor"]) or type(d["espessura"]) not in (int, float) or not 0 < d["espessura"] <= 40 \
                 or type(d["opacidade"]) not in (int, float) or not 0 < d["opacidade"] <= 1:
             raise ValueError("aparência inválida")
@@ -900,7 +1089,7 @@ def conferir_desenhos(p: dict) -> dict:
         grupos = d[geometria] if geometria == "tracos" else [d[geometria]]
         if not isinstance(grupos, list) or not grupos or any(not isinstance(g, list) or not g for g in grupos):
             raise ValueError("geometria inválida")
-        if geometria == "pontos" and (len(grupos[0]) < 2 or (d["tipo"] in ("linha", "seta", "elipse") and len(grupos[0]) != 2)):
+        if geometria == "pontos" and (len(grupos[0]) < 2 or (d["tipo"] in ("linha", "seta", "elipse", "retangulo") and len(grupos[0]) != 2)):
             raise ValueError("geometria inválida")
         pontos += sum(len([_ponto(x) for x in g]) for g in grupos)
     if pontos > MAX_PONTOS_DESENHO:
@@ -1023,6 +1212,46 @@ def validar_correcao(d) -> dict:
         raise FalhaExecucao("falha_tecnica", "A resposta do verificador não segue o formato esperado.") from None
 
 
+# ---------------------------------------------------------------------------- comprimir (ADR 93)
+_FALHA_TRACO = "O conversor para preto e branco não conseguiu trabalhar com este PDF."
+
+
+def conferir_preto_branco(p: dict) -> None:
+    if set(p) != {"limiar"} or type(p["limiar"]) is not int or not 0 <= p["limiar"] <= 100:
+        raise ValueError("pedido fora do contrato")
+
+
+def conferir_regravar(p: dict) -> None:
+    if set(p) != {"web"} or type(p["web"]) is not bool:
+        raise ValueError("pedido fora do contrato")
+
+
+def validar_contas(d) -> dict:
+    """{"imagens", "convertidas", "ja_eram", "mantidas": {"formato", "grande", "danificada"}}: só contagens, e que fecham."""
+    try:
+        contas = {k: d[k] for k in ("imagens", "convertidas", "ja_eram")} | {"mantidas": {k: d["mantidas"][k] for k in ("formato", "grande", "danificada")}}
+        numeros = [contas["convertidas"], contas["ja_eram"], *contas["mantidas"].values()]
+        if any(type(n) is not int or n < 0 for n in numeros) or contas["imagens"] != sum(numeros):
+            raise ValueError
+        return contas
+    except (KeyError, TypeError, ValueError):
+        raise FalhaExecucao("falha_tecnica", _FALHA_TRACO) from None
+
+
+def interpretar_preto_branco(codigo: int, saida: bytes, erro: bytes) -> dict:
+    """A resposta do autospdf-traco. Na falha, a primeira palavra diz o motivo; o resto da linha não sai daqui."""
+    if codigo == 0:
+        try:
+            return validar_contas(json.loads(saida))
+        except ValueError:
+            raise FalhaExecucao("falha_tecnica", _FALHA_TRACO) from None
+    motivo = erro[:40].decode("utf-8", "replace").split(":")[0]
+    raise {"cifrado": FalhaExecucao("arquivo_cifrado", "O documento está protegido por senha. Remova a senha antes."),
+           "ilegivel": FalhaExecucao("arquivo_ilegivel", "O documento não pôde ser lido."),
+           "limite": FalhaExecucao("arquivo_grande", "O arquivo é grande demais para o conversor para preto e branco. Divida o arquivo e use uma parte."),
+           }.get(motivo) or FalhaExecucao("falha_tecnica", _FALHA_TRACO)
+
+
 MAX_SAIDAS_JS, MAX_SAIDA_JS = 200, 2000
 
 
@@ -1093,6 +1322,11 @@ def interpretar_roteiro(codigo: int, saida: bytes, erro: bytes, passos: int) -> 
     raise falha
 
 
+# O arquivo abre sem senha, mas quem o fez guardou nele uma senha de permissões e proibiu mudanças.
+_PROIBE_ALTERAR = "security settings don't allow"
+_TIRE_A_PROTECAO = "Use “Remover senha”, com a senha de permissões, e faça de novo."
+
+
 def _falha_do_roteiro(texto: str) -> FalhaExecucao:
     """Traduz o erro do componente num código e numa mensagem fixa; o texto bruto (com caminhos ou trechos) não sai."""
     if "tesseract program was not found" in texto:
@@ -1101,6 +1335,8 @@ def _falha_do_roteiro(texto: str) -> FalhaExecucao:
         return FalhaExecucao("idioma_indisponivel", "O idioma escolhido não está instalado no Tesseract deste servidor. Escolha outro ou fale com o administrador.")
     if "allow copying" in texto:
         return FalhaExecucao("copia_proibida", "A segurança do documento não permite copiar o texto. Remova a proteção antes de revisar ou editar o texto.")
+    if _PROIBE_ALTERAR in texto:
+        return FalhaExecucao("alteracao_proibida", "A proteção deste PDF não permite alterações. " + _TIRE_A_PROTECAO)
     if "can't draw" in texto:
         return FalhaExecucao("caracteres_nao_aceitos", "O texto tem caracteres que a fonte não aceita.")
     if "no glyph" in texto or "no fallback face" in texto:
@@ -1189,7 +1425,220 @@ def validar_linhas(v, paginas: list[int]) -> list[dict]:
     return v
 
 
-def interpretar_bates(codigo: int, saida: bytes, erro: bytes, total: int, inicio: int) -> list[tuple[int, int, int]]:
+# ---------------------------------------------------------------------------- procurar e copiar no visualizador
+MAX_LADO = 2_000_000         # pontos, com folga para uma página com UserUnit
+MAX_ACHADOS_BUSCA = 1000     # ocorrências por pedido: passar disso é procurar uma letra
+MAX_RETANGULOS_ACHADO = 50   # linhas ocupadas por uma ocorrência
+MAX_GRAFIAS = 12             # "petição", "peticao", "petiçao"…: as que são procuradas uma a uma
+PRAZO_GRAFIAS_S = 30         # para todas elas; depois disso, as ocorrências vêm sem o lugar na página
+MAX_TEXTO_COPIADO = 200_000
+MAX_LETRAS = 30_000           # por página, para selecionar: uma folha A4 cheia, em letra 8, tem perto de 8.000
+MAX_LETRAS_DIFERENTES = 400
+MAX_LINHAS = 2000             # também por página: cada uma é um pedaço da tela, medido a cada movimento do mouse
+_LIGADAS = str.maketrans({"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\ufb05": "st", "\ufb06": "st"})   # o text_find as abre
+LETRAS_COMUNS = ("a", "e", "i", "o", "u", "1")   # sem nenhuma delas, o documento é tratado como sem texto
+_ACENTUADAS = {n: (d[0] if len(d := "".join(c for c in unicodedata.normalize("NFD", chr(n)) if not unicodedata.combining(c)).lower()) == 1 else chr(n))
+               for n in (*range(0x41, 0x5B), *range(0xAA, 0x530), *range(0x1E00, 0x2000))}
+_QUEBRA = r"[ \t]{0,8}\r?\n[ \t]{0,8}"
+_MARCAS = "[\u0300-\u036f]"   # o acento guardado à parte, depois da letra
+
+
+def _dobrar(texto: str) -> str:
+    """Sem acentos nem maiúsculas, com cada letra no mesmo lugar."""
+    return texto.translate(_ACENTUADAS)
+
+
+def conferir_termo(v) -> str:
+    return " ".join(unicodedata.normalize("NFC", _texto_livre(v, MAX_PROCURAR, False)).split())
+
+
+def conferir_area(pagina, area) -> tuple[int, list[float] | None]:
+    if type(pagina) is not int or not 1 <= pagina <= 100_000:
+        raise ValueError("página inválida")
+    if area is None:
+        return pagina, None
+    if not isinstance(area, list) or len(area) != 4 or not all(_numero(v, -MAX_LADO, MAX_LADO) for v in area) or area[0] >= area[2] or area[1] >= area[3]:
+        raise ValueError("área inválida")
+    return pagina, [float(v) for v in area]
+
+
+def _chave_grafia(termo: str) -> str:
+    return termo.lower()
+
+
+def grafias(termo: str, textos: list[str]) -> list[tuple[int, str]]:
+    """As ocorrências do termo sem olhar os acentos, na ordem do texto: (posição da página, como está escrito, em minúsculas). O acento pode
+    estar guardado à parte da letra, e a palavra, partida por hífen no fim da linha. As repetições do padrão têm limite e não voltam atrás
+    ("+" no fim): um texto hostil não multiplica o trabalho."""
+    termo = re.sub(_MARCAS, "", _dobrar(termo))
+    if not termo.strip():
+        return []
+    padrao = ""
+    for i, c in enumerate(termo):
+        if c == " ":
+            padrao += r"\s{1,20}+"
+            continue
+        if i and termo[i - 1] != " ":
+            volta = "" if c in "-\u00ad" else "+"
+            padrao += f"(?:{_QUEBRA})?{volta}" if termo[i - 1] == "-" else f"(?:[-\u00ad]{_QUEBRA})?{volta}"
+        padrao += f"{re.escape(c)}{_MARCAS}{{0,3}}+"
+    achar, partida = re.compile(padrao), re.compile("-" + _QUEBRA if "-" in termo else f"[-\u00ad]{_QUEBRA}")
+    saida = []
+    for n, texto in enumerate(textos):   # como está no arquivo, sem juntar letra e acento: é assim que o text_find compara
+        for m in achar.finditer(_dobrar(texto)):
+            saida.append((n, " ".join(partida.sub("-" if "-" in termo else "", texto[m.start():m.end()]).split()).lower()))
+            if len(saida) > 20 * MAX_ACHADOS_BUSCA:
+                return saida
+    return saida
+
+
+def na_ordem_do_texto(ordem: list[tuple[int, str]], por_grafia: dict[str, list[dict]]) -> list[dict]:
+    """Junta o que foi achado de cada grafia na ordem em que se lê. O que o texto tem e não foi achado entra sem retângulo nenhum; o que o texto
+    não previa vai para o fim da sua página."""
+    filas: dict[tuple[int, str], deque] = {}
+    for g, lugares in por_grafia.items():
+        for x in lugares:
+            filas.setdefault((x["pagina"], g), deque()).append(x)
+    por_pagina: dict[int, list[dict]] = {}
+    for n, g in ordem:
+        fila = filas.get((n + 1, g))
+        por_pagina.setdefault(n + 1, []).append(fila.popleft() if fila else {"pagina": n + 1, "retangulos": []})
+    for (pagina, _), fila in filas.items():
+        por_pagina.setdefault(pagina, []).extend(fila)
+    return [x for pagina in sorted(por_pagina) for x in por_pagina[pagina]]
+
+
+def interpretar_lugares(r: dict) -> tuple[list[dict], bool]:
+    """As posições de um text_find e se ele chegou ao fim. O texto achado não sai daqui."""
+    try:
+        lugares = [{"pagina": m["page"], "retangulos": [[round(float(v), 2) for v in x] for x in m["rects"][:MAX_RETANGULOS_ACHADO]]} for m in r["matches"]]
+        validar_busca({"ocorrencias": lugares, "completa": True, "acentos": True, "sem_texto": None}, limite=None)
+        return lugares, r["complete"] is True
+    except (KeyError, TypeError, ValueError):
+        raise FalhaExecucao("falha_tecnica", "A resposta da busca não segue o formato esperado.") from None
+
+
+def interpretar_textos(r: dict) -> list[str]:
+    try:
+        textos = [p["text"] for p in r["pages"]]
+        if not all(isinstance(t, str) for t in textos):
+            raise ValueError
+        return textos
+    except (KeyError, TypeError, ValueError):
+        raise FalhaExecucao("falha_tecnica", "A resposta da leitura do texto não segue o formato esperado.") from None
+
+
+def validar_busca(d, limite: int | None = MAX_ACHADOS_BUSCA) -> dict:
+    """{"ocorrencias": [{"pagina", "retangulos"}], "completa", "acentos", "sem_texto"}: sem retângulos, a ocorrência está na página, mas não se sabe
+    onde; `completa`, se não parou por excesso de ocorrências; `acentos`, se eles foram ignorados; `sem_texto`, quantas páginas não têm texto
+    (-1: nenhuma tem; None: não deu para saber). ValueError em qualquer desvio."""
+    if not isinstance(d, dict) or set(d) != {"ocorrencias", "completa", "acentos", "sem_texto"} or type(d["completa"]) is not bool \
+            or type(d["acentos"]) is not bool or not (d["sem_texto"] is None or type(d["sem_texto"]) is int and d["sem_texto"] >= -1) \
+            or not isinstance(d["ocorrencias"], list) or (limite is not None and len(d["ocorrencias"]) > limite):
+        raise ValueError("busca fora do contrato")
+    for o in d["ocorrencias"]:
+        if set(o) != {"pagina", "retangulos"} or type(o["pagina"]) is not int or o["pagina"] < 1 or len(o["retangulos"]) > MAX_RETANGULOS_ACHADO \
+                or not all(len(r) == 4 and all(_numero(v, -MAX_LADO, MAX_LADO) for v in r) for r in o["retangulos"]):
+            raise ValueError("busca fora do contrato")
+    return d
+
+
+def validar_texto_copiado(d) -> dict:
+    if not isinstance(d, dict) or set(d) != {"texto", "cortado"} or not isinstance(d["texto"], str) or len(d["texto"]) > MAX_TEXTO_COPIADO \
+            or type(d["cortado"]) is not bool:
+        raise ValueError("texto fora do contrato")
+    return d
+
+
+def _letra(c: str) -> str:
+    """Como o text_find compara uma letra; vazio para o que não se vê, que ele pula."""
+    if c.isspace() or unicodedata.category(c) in ("Cc", "Cf") or "\ufe00" <= c <= "\ufe0f":
+        return ""
+    return {"İ": "i", "ı": "i", "ς": "σ"}.get(c) or (m if len(m := c.lower()) == 1 else c)
+
+
+def _contar(texto: str) -> Counter:
+    quantas: Counter = Counter()
+    for c, n in Counter(texto).items():
+        if letra := _letra(c):
+            quantas[letra] += n
+    return quantas
+
+
+def _caixas_da_letra(achados: dict, pagina: int, quantas: int) -> list | None:
+    """A caixa de cada ocorrência, em ordem; None se não são tantas quantas o texto tem, porque aí não se sabe qual é qual."""
+    lugares = [x["retangulos"] for x in interpretar_lugares(achados)[0] if x["pagina"] == pagina]
+    return [r[0] for r in lugares] if len(lugares) == quantas and all(len(r) == 1 for r in lugares) else None
+
+
+def na_ordem_das_letras(texto: str, por_letra: dict[str, list | None], cortado: bool) -> dict:
+    """As linhas do texto com as caixas no lugar (ver validar_letras)."""
+    vez, linhas, sem_lugar = Counter(), [], 0
+    for linha in texto.split("\n"):
+        caixas, falta = [], []
+        for i, c in enumerate(linha):
+            letra = _letra(c)
+            onde = por_letra.get(letra)
+            caixas.append(onde[vez[letra]] if onde else None)
+            vez[letra] += 1
+            if letra and not onde:
+                falta.append(i)
+        if not linha.strip():
+            continue
+        if not any(caixas):
+            sem_lugar += 1
+            continue
+        if falta:
+            _preencher(caixas, falta)
+        linhas.append({"texto": linha, "caixas": caixas, "exata": not falta})
+    return {"linhas": linhas, "cortado": cortado, "sem_lugar": sem_lugar}
+
+
+def _preencher(caixas: list, falta: list[int]) -> None:
+    """Dá às letras sem lugar a área em que elas podem estar: tudo entre as vizinhas localizadas ou, na ponta da linha, um quadrado do tamanho da
+    letra para cada uma que falta. É sempre maior do que a letra, para uma tarja não deixar sobra."""
+    certas = [j for j, c in enumerate(caixas) if c]
+    a, b = caixas[certas[0]], caixas[certas[-1]]
+    na_vertical = abs(b[1] - a[1]) > abs(b[0] - a[0])   # a linha corre nesse sentido: a área só cresce nele
+    for i in falta:
+        k = bisect.bisect(certas, i)
+        juntas = [caixas[j] for j in certas[max(0, k - 1):k + 1]]
+        r = [min(c[0] for c in juntas), min(c[1] for c in juntas), max(c[2] for c in juntas), max(c[3] for c in juntas)]
+        if not 0 < k < len(certas):
+            lado = max(r[2] - r[0], r[3] - r[1]) * abs(i - certas[min(k, len(certas) - 1)])
+            r = [r[0], r[1] - lado, r[2], r[3] + lado] if na_vertical else [r[0] - lado, r[1], r[2] + lado, r[3]]
+        caixas[i] = [max(-MAX_LADO, min(MAX_LADO, v)) for v in r]
+
+
+def validar_letras(d) -> dict:
+    """{"linhas": [{"texto", "caixas", "exata"}], "cortado", "sem_lugar"}: uma caixa por caractere, nula no que não se vê; `exata`: false se
+    alguma é só a área em que a letra está; `sem_lugar`: linhas que o texto tem e que não foram localizadas. ValueError em qualquer desvio."""
+    if not isinstance(d, dict) or set(d) != {"linhas", "cortado", "sem_lugar"} or type(d["cortado"]) is not bool or type(d["sem_lugar"]) is not int \
+            or d["sem_lugar"] < 0 or not isinstance(d["linhas"], list) or len(d["linhas"]) > MAX_LINHAS:
+        raise ValueError("letras fora do contrato")
+    total = 0
+    for x in d["linhas"]:
+        if not isinstance(x, dict) or set(x) != {"texto", "caixas", "exata"} or not isinstance(x["texto"], str) or type(x["exata"]) is not bool \
+                or not isinstance(x["caixas"], list) or len(x["caixas"]) != len(x["texto"]) \
+                or not all(c is None or isinstance(c, list) and len(c) == 4 and all(_numero(v, -MAX_LADO, MAX_LADO) for v in c) for c in x["caixas"]):
+            raise ValueError("letras fora do contrato")
+        total += len(x["texto"])
+    if total > MAX_LETRAS:
+        raise ValueError("letras fora do contrato")
+    return d
+
+
+def conferir_estilo_bates(e: dict) -> dict:
+    """Só o que está aqui chega ao componente. FalhaExecucao em qualquer desvio."""
+    bom = (isinstance(e, dict) and set(e) == {"posicao", "fonte", "tamanho", "margens"} and e["posicao"] in _POSICOES and e["fonte"] in FONTES
+           and type(e["tamanho"]) in (int, float) and 1 <= e["tamanho"] <= 100 and isinstance(e["margens"], list) and len(e["margens"]) == 4
+           and all(type(m) in (int, float) and 0 <= m <= 500 for m in e["margens"]))
+    if not bom:
+        raise FalhaExecucao("pedido_invalido", "O pedido de numeração é inválido.")
+    return dict(e)
+
+
+def interpretar_bates(codigo: int, saida: bytes, erro: bytes, total: int, inicio: int, *, ensaio: bool = False) -> list[tuple[int, int, int]]:
     """Valida a resposta de doc_bates_multi; qualquer desvio é falha. As mensagens do componente não saem daqui."""
     if codigo != 0:
         texto = erro.decode("utf-8", "replace")
@@ -1205,7 +1654,9 @@ def interpretar_bates(codigo: int, saida: bytes, erro: bytes, total: int, inicio
             raise falha
         esperado, intervalos = inicio, []
         for a in arquivos:
-            if a["status"] != "ok":
+            if not ensaio and a["status"] != "ok":
+                if _PROIBE_ALTERAR in str(a.get("error", "")):
+                    raise FalhaExecucao("alteracao_proibida", "A proteção de um dos documentos não permite alterações. " + _TIRE_A_PROTECAO)
                 if "can't draw" in str(a.get("error", "")):
                     raise FalhaExecucao("caracteres_nao_aceitos", "O prefixo ou o sufixo tem caracteres que a fonte da numeração não aceita.")
                 raise FalhaExecucao("falha_tecnica", "A numeração não pôde ser feita em todos os documentos.")

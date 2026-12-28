@@ -7,6 +7,7 @@ import io
 
 import pytest
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import FloatObject, NameObject
 
 from autospdf import carimbos, catalogo, desenhos, sinteticos
 from autospdf.adaptadores.pdfcraft import conferir_desenhos
@@ -65,6 +66,21 @@ def test_cada_forma_vira_a_anotacao_certa_no_lugar_certo(contas, executor):
     conf = t["resultado"]["conferencia"]
     assert conf["estado"] == "conferida" and conf["anotacoes_novas"] == 7 and conf["paginas"] == [1, 2], conf
     assert ana.get(f"/api/v1/versoes/{vid}/conteudo").content == original
+
+
+def test_na_pagina_com_escala_propria_o_desenho_fica_onde_foi_feito(contas, executor):
+    """UserUnit: o componente mede em pontos já multiplicados por ela, e o desenho saía na metade do caminho e do tamanho."""
+    ana, w, b = contas["ana"], PdfWriter(clone_from=io.BytesIO(_doc())), io.BytesIO()
+    w.pages[0][NameObject("/UserUnit")] = FloatObject(2)
+    w.write(b)
+    r, t = ana.operar("desenhar", [_versao(ana, b.getvalue())], executor, desenhos=[
+        {"tipo": "retangulo", "pagina": 1, "pontos": [[0.1, 0.1], [0.5, 0.2]], **PG}, {"tipo": "carimbo", "pagina": 1, "modelo": "confidencial", "x": 0.5, "y": 0.5,
+            "largura": 0.3}])
+    assert r.status_code == 202, r.text
+    forma, carimbo = _anots(_saida(ana, t))[0]
+    assert [float(v) for v in forma["/Rect"]] == pytest.approx([59.5, 673.6, 297.5, 757.8], abs=2)
+    x0, _, x1, y1 = (float(v) for v in carimbo["/Rect"])
+    assert [x0, x1, y1] == pytest.approx([297.5, 476, 421], abs=2)
 
 
 def test_carimbo_em_portugues_com_nome_e_data(contas, executor):

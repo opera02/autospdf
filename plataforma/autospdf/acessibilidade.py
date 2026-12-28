@@ -2,8 +2,8 @@
 que ele oferece (título, idioma principal, ordem de tabulação e marcação de PDF só com texto).
 
 O relatório não declara conformidade com PDF/UA: parte das regras só uma pessoa confere (ordem de leitura, cintilação,
-respostas com tempo limite etc.). A declaração PDF/UA fica com a conversão para PDF/A de nível A do núcleo, que só a
-grava quando o arquivo passa na validação.
+respostas com tempo limite etc.). Nenhuma ferramenta grava a declaração PDF/UA: a conversão do núcleo aberto para PDF/A é
+só do nível B.
 """
 
 from __future__ import annotations

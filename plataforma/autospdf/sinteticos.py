@@ -361,6 +361,116 @@ def ole2(fluxos: dict[str, bytes], pastas: tuple[str, ...] = ()) -> bytes:
     return cab + struct.pack("<109I", *[primeiro_fat + i for i in range(n_fat)], *[_LIVRE] * (109 - n_fat)) + corpo
 
 
+# ---------------------------------------------------------------- Outlook .msg (contêiner OLE2 com pastas)
+def composto(arvore: dict) -> bytes:
+    """OLE2 com pastas dentro de pastas: {nome: bytes (fluxo) ou dict (pasta)}. Fluxo menor que 4096 bytes vai para o mini-fluxo,
+    como nos arquivos de verdade."""
+    entradas = [["Root Entry", 5, b"", []]]
+
+    def juntar(pai: list, pasta: dict) -> None:
+        for nome, valor in pasta.items():
+            entradas.append([nome, 1 if isinstance(valor, dict) else 2, b"" if isinstance(valor, dict) else valor, []])
+            pai[3].append(len(entradas) - 1)
+            if isinstance(valor, dict):
+                juntar(entradas[-1], valor)
+
+    juntar(entradas[0], arvore)
+    corpo, fat, mini, minifat, onde = bytearray(), [], bytearray(), [], {}
+
+    def em_setores(d: bytes) -> int:
+        inicio, n = len(fat), -(-len(d) // 512)
+        fat.extend([inicio + i + 1 for i in range(n - 1)] + [_FIM])
+        corpo.extend(d.ljust(n * 512, b"\0"))
+        return inicio
+
+    for i, (_, tipo, d, _f) in enumerate(entradas):
+        if tipo != 2:
+            continue
+        if len(d) >= 4096:
+            onde[i] = (em_setores(d), len(d))
+        elif d:
+            inicio, n = len(minifat), -(-len(d) // 64)
+            minifat.extend([inicio + j + 1 for j in range(n - 1)] + [_FIM])
+            mini.extend(d.ljust(n * 64, b"\0"))
+            onde[i] = (inicio, len(d))
+        else:
+            onde[i] = (_FIM, 0)
+    onde[0] = (em_setores(bytes(mini)), len(mini)) if mini else (_FIM, 0)
+    inicio_mini = em_setores(struct.pack(f"<{len(minifat)}I", *minifat)) if minifat else _FIM
+    n_mini = len(fat) - inicio_mini if minifat else 0
+    esq, dir_ = {}, {}
+
+    def arvore_de(itens: list[int]) -> int:
+        if not itens:
+            return _LIVRE
+        m = len(itens) // 2
+        esq[itens[m]], dir_[itens[m]] = arvore_de(itens[:m]), arvore_de(itens[m + 1:])
+        return itens[m]
+
+    filhos = [arvore_de(sorted(e[3], key=lambda i: (len(entradas[i][0]), entradas[i][0].upper()))) for e in entradas]
+    diretorio = bytearray()
+    for i, (nome, tipo, _d, _f) in enumerate(entradas):
+        b = (nome + "\0").encode("utf-16-le")
+        diretorio += b.ljust(64, b"\0") + struct.pack("<HBBIII", len(b), tipo, 1, esq.get(i, _LIVRE), dir_.get(i, _LIVRE), filhos[i])
+        diretorio += bytes(36) + struct.pack("<IQ", *onde.get(i, (0, 0)))
+    while len(diretorio) % 512:
+        diretorio += bytes(64) + struct.pack("<HBBIII", 0, 0, 0, _LIVRE, _LIVRE, _LIVRE) + bytes(48)
+    primeiro_dir = em_setores(bytes(diretorio))
+    primeiro_fat, n_fat = len(fat), 1
+    while -(-(len(fat) + n_fat) // 128) > n_fat:
+        n_fat += 1
+    fat += [_SETOR_FAT] * n_fat
+    fat += [_LIVRE] * (n_fat * 128 - len(fat))
+    cab = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(16) + struct.pack("<HHHHH", 0x3E, 3, 0xFFFE, 9, 6) + bytes(6)
+    cab += struct.pack("<IIIIIIIII", 0, n_fat, primeiro_dir, 0, 4096, inicio_mini, n_mini, _FIM, 0)
+    difat = [primeiro_fat + i for i in range(n_fat)]
+    return cab + struct.pack("<109I", *difat, *[_LIVRE] * (109 - n_fat)) + bytes(corpo) + struct.pack(f"<{len(fat)}I", *fat)
+
+
+def _mapi(cabecalho: int, textos: dict[int, str] | None = None, binarios: dict[int, bytes] | None = None, inteiros: dict[int, int] | None = None,
+          datas: dict[int, int] | None = None) -> dict:
+    """Os fluxos de uma pasta MAPI: um por texto ou binário, e a tabela dos valores de tamanho fixo (inteiros e datas em FILETIME)."""
+    pasta = {f"__substg1.0_{n:04X}001F": v.encode("utf-16-le") for n, v in (textos or {}).items()}
+    pasta |= {f"__substg1.0_{n:04X}0102": v for n, v in (binarios or {}).items()}
+    tabela = bytes(cabecalho)
+    for n, v in (inteiros or {}).items():
+        tabela += struct.pack("<IIQ", n << 16 | 0x0003, 6, v)
+    for n, v in (datas or {}).items():
+        tabela += struct.pack("<IIQ", n << 16 | 0x0040, 6, v)
+    pasta["__properties_version1.0"] = tabela
+    return pasta
+
+
+def msg(assunto: str = "Proposta", texto: str | None = "Segue a proposta.", *, html: str | bytes | None = None, remetente: tuple[str, str] = ("", ""),
+        destinatarios: tuple[tuple[int, str, str], ...] = (), cabecalhos: str = "", enviada: int = 0, identificador: str = "",
+        anexos: tuple[dict, ...] = (), rtf: bytes | None = None, codigos: dict[int, int] | None = None) -> bytes:
+    """Mensagem do Outlook como o programa a grava. `destinatarios`: (1 Para, 2 Cc ou 3 Cco, nome, endereço). Cada anexo: {"nome", "dados",
+    "cid"?, "tipo"?}, ou {"mensagem": assunto} para uma mensagem anexada à outra. `codigos`: a página de código do HTML (0x3FDE) e a da mensagem (0x3FFD)."""
+    textos = {0x001A: "IPM.Note", 0x0037: assunto}
+    for numero, valor in ((0x1000, texto), (0x0C1A, remetente[0]), (0x5D01, remetente[1]), (0x007D, cabecalhos), (0x1035, identificador)):
+        if valor:
+            textos[numero] = valor
+    binarios = {}
+    if html is not None:
+        binarios[0x1013] = html if isinstance(html, bytes) else html.encode("utf-8")
+    if rtf is not None:
+        binarios[0x1009] = rtf
+    datas = {0x3007: enviada or 134_100_000_000_000_000} | ({0x0039: enviada} if enviada else {})   # criação: o programa sempre grava
+    raiz = _mapi(32, textos, binarios, {0x3FDE: 65001} if codigos is None else codigos, datas)
+    for i, (tipo, nome, email) in enumerate(destinatarios):
+        raiz[f"__recip_version1.0_#{i:08X}"] = _mapi(8, {0x3001: nome, 0x39FE: email}, inteiros={0x0C15: tipo})
+    for i, a in enumerate(anexos):
+        if "mensagem" in a:
+            pasta = _mapi(8, {0x3001: a["mensagem"]}, inteiros={0x3705: 5})
+            pasta["__substg1.0_3701000D"] = _mapi(24, {0x0037: a["mensagem"], 0x1000: "Mensagem de dentro."})
+        else:
+            escritos = {0x3707: a["nome"]} | ({0x3712: a["cid"]} if "cid" in a else {}) | ({0x370E: a["tipo"]} if "tipo" in a else {})
+            pasta = _mapi(8, escritos, {0x3701: a["dados"]}, {0x3705: 1})
+        raiz[f"__attach_version1.0_#{i:08X}"] = pasta
+    raiz["__nameid_version1.0"] = {"__substg1.0_00020102": b"", "__substg1.0_00030102": b"", "__substg1.0_00040102": b""}
+    return composto(raiz)
+
+
 def doc_antigo(*paragrafos: str, fluxos: dict[str, bytes] | None = None, pastas: tuple[str, ...] = (), cifrado: bool = False) -> bytes:
     """Word 97-2003 mínimo: FIB, texto em UTF-16, propriedades vazias, folha de estilos com "Normal" e uma fonte."""
     texto = "\r".join(paragrafos) + "\r"

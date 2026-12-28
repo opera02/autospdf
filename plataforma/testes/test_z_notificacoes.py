@@ -20,8 +20,9 @@ CAMPOS = ("smtp_servidor", "smtp_porta", "smtp_seguranca", "smtp_usuario", "smtp
 
 
 @pytest.fixture()
-def correio(app, estado):
+def correio(app, estado, executor):
     """Servidor de e-mail simulado, ligado só durante o teste, com a fila vazia."""
+    executor.executar_pendentes()   # o trabalho que outro teste deixou na fila avisaria no meio deste
     cfg = estado.config
     antes = {k: getattr(cfg, k) for k in CAMPOS}
     s = SmtpSimulado().iniciar()

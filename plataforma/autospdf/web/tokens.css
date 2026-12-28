@@ -127,6 +127,8 @@
   --mark-success: color-mix(in srgb, var(--p-green-600) 55%, transparent);
   --mark-note: var(--p-amber-700);
   --mark-note-soft: color-mix(in srgb, var(--p-amber-400) 24%, transparent);
+  --mark-found: color-mix(in srgb, var(--p-amber-400) 45%, transparent);
+  --mark-found-current: color-mix(in srgb, var(--p-blue-600) 38%, transparent);
   --mark-ink: #111111;
   --mark-ink-soft: color-mix(in srgb, #111111 60%, transparent);
   --mark-outside: color-mix(in srgb, #111111 45%, transparent);

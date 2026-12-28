@@ -1,7 +1,8 @@
-// Página aberta pelo QR Code no celular (INT-04): sem login; o token do endereço é a credencial e só permite enviar
-// arquivos para a sessão aberta no computador. Nada de terceiros é carregado.
+// Página aberta pelo QR Code no celular (INT-04): sem login; o token do endereço é a credencial e só permite enviar o que a
+// sessão aberta no computador pediu: arquivos ou uma assinatura. Nada de terceiros é carregado.
 
 import { enviarEmPartes, podeIrEmPartes } from "./partes.js";
+import { MAX_BYTES, TINTAS, bytesDe, exportarRecortado, quadroDeDesenho } from "./quadro.js";
 
 const token = decodeURIComponent(location.pathname.split("/")[2] || "");
 const base = `/api/v1/celular/${encodeURIComponent(token)}`;
@@ -146,10 +147,96 @@ $("#pdfs").addEventListener("change", async (ev) => {
   if (arquivos.length) await enviar(arquivos, "");
 });
 
+// ---- assinatura: o desenho com o dedo (PNG) ou a foto do papel (JPEG). O computador busca e a imagem some do servidor.
+const MAX_FOTO = 20 * 1024 * 1024, MAX_PONTOS = 60e6, LADO_FOTO = 1600;
+const ENVIADA = "Assinatura enviada. Volte ao computador para conferir e executar.";
+
+function assinar() {
+  const canvas = $("#quadro");
+  let tinta = TINTAS[0][0], foto = "", mandando = false, vez = 0;
+  const arrumar = () => {
+    const vazio = quadro.vazio();
+    for (const id of ["#enviar-assinatura", "#desfazer", "#limpar-quadro"]) $(id).disabled = vazio;
+  };
+  const quadro = quadroDeDesenho(canvas, { largura: 600, altura: 300, traco: () => ({ tinta, espessura: 3.2 }), aoMudar: arrumar });
+  const largarFoto = () => { vez++; foto = ""; $("#conferir-foto").hidden = true; $("#foto-previa").removeAttribute("src"); };
+  async function mandar(imagem) {
+    if (mandando || !imagem) return;
+    mandando = true;
+    situacao(ENVIANDO);
+    try {
+      await chamar("POST", `${base}/assinatura`, { imagem });
+      quadro.limpar(); arrumar(); largarFoto();
+      $("#assinatura").hidden = true;
+      situacao(ENVIADA);
+    } catch (e) {
+      situacao(e.message, true);
+      if (e.status === 404 || e.status === 409) $("#assinatura").hidden = true;
+    } finally { mandando = false; }
+  }
+  $("#tinta-preta").addEventListener("change", () => { tinta = TINTAS[0][0]; });
+  $("#tinta-azul").addEventListener("change", () => { tinta = TINTAS[1][0]; });
+  $("#desfazer").addEventListener("click", () => quadro.desfazer());
+  $("#limpar-quadro").addEventListener("click", () => { quadro.limpar(); arrumar(); });
+  $("#enviar-assinatura").addEventListener("click", () => mandar(quadro.vazio() ? "" : exportarRecortado(canvas)));
+  $("#foto-assinatura").addEventListener("change", async (ev) => {
+    const arquivo = ev.target.files[0];
+    ev.target.value = "";
+    if (!arquivo) return;
+    largarFoto();
+    const minha = vez;
+    if (arquivo.size > MAX_FOTO) return situacao("A foto passa de 20 MB. Use uma foto menor.", true);
+    try {
+      const reduzida = await reduzir(arquivo);
+      if (minha !== vez) return;
+      foto = reduzida;
+      $("#foto-previa").src = foto;
+      $("#conferir-foto").hidden = false;
+      situacao("Confira a foto e envie.");
+    } catch (e) { situacao(e.message, true); }
+  });
+  $("#enviar-foto").addEventListener("click", () => mandar(foto));
+  $("#descartar-foto").addEventListener("click", largarFoto);
+  arrumar();
+  $("#assinatura").hidden = false;
+}
+
+/** A foto é diminuída aqui, antes de subir: JPEG de no máximo 1600 pontos de lado e do tamanho que o servidor aceita. */
+async function reduzir(arquivo) {
+  const endereco = URL.createObjectURL(arquivo);
+  try {
+    const img = await new Promise((resolver, rejeitar) => {
+      const i = new Image();
+      i.addEventListener("load", () => resolver(i), { once: true });
+      i.addEventListener("error", () => rejeitar(new Error("Não foi possível ler a foto. Use JPEG ou PNG.")), { once: true });
+      i.src = endereco;
+    });
+    if (img.naturalWidth * img.naturalHeight > MAX_PONTOS) throw new Error("A foto é grande demais para este celular. Use uma foto menor.");
+    for (let lado = LADO_FOTO; ; lado = Math.round(lado * 0.8)) {
+      const escala = Math.min(1, lado / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.naturalWidth * escala)); c.height = Math.max(1, Math.round(img.naturalHeight * escala));
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "white"; ctx.fillRect(0, 0, c.width, c.height);   // o que era transparente viraria preto no JPEG
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const url = c.toDataURL("image/jpeg", 0.85);
+      if (bytesDe(url) <= MAX_BYTES || lado < 200) return url;
+    }
+  } finally { URL.revokeObjectURL(endereco); }
+}
+
 (async () => {
   if (!token) { situacao("Endereço incompleto. Leia o QR Code de novo.", true); return; }
   try {
     limites = await chamar("GET", base);
+    if (limites.finalidade === "assinatura") {
+      texto($("#titulo"), "Assinar pelo celular");
+      document.title = "Assinar pelo celular · AutosPDF";
+      document.body.classList.add("assinando");
+      $("#secao-enviados").hidden = true;
+      if (limites.enviada) return situacao("Esta assinatura já foi enviada. Volte ao computador.");
+      situacao(`Este QR Code vale até ${horario(limites.expira_em)} e envia uma assinatura só.`);
+      return assinar();
+    }
     situacao(`Pronto. Este QR Code vale até ${horario(limites.expira_em)}. Até ${podeIrEmPartes() ? limites.max_arquivo_mb : limites.max_mb} MB por envio.`);
     $("#envio").hidden = false;
   } catch (e) {

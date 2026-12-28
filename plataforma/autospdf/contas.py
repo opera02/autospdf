@@ -162,9 +162,10 @@ def acesso_vigente(c, p) -> bool:
     pela porta, e o que nascesse depois da revogação continuaria valendo."""
     travar(c, p.usuario_id)
     if p.chave_id is not None:
-        credencial, sql = p.chave_id, "SELECT 1 FROM chaves_api WHERE id = %s AND usuario_id = u.id AND revogada_em IS NULL AND (expira_em IS NULL OR expira_em > now())"
+        credencial, sql = p.chave_id, """SELECT 1 FROM chaves_api WHERE id = %s AND usuario_id = u.id AND revogada_em IS NULL
+                                       AND (expira_em IS NULL OR expira_em > statement_timestamp())"""
     else:
-        credencial, sql = p.sessao_id, "SELECT 1 FROM sessoes WHERE id = %s AND usuario_id = u.id AND revogada_em IS NULL AND expira_em > now()"
+        credencial, sql = p.sessao_id, "SELECT 1 FROM sessoes WHERE id = %s AND usuario_id = u.id AND revogada_em IS NULL AND expira_em > statement_timestamp()"
     return c.execute(f"SELECT 1 FROM usuarios u WHERE u.id = %s AND u.ativo AND u.papel = %s AND EXISTS ({sql})",
                      (p.usuario_id, p.papel, credencial)).fetchone() is not None
 
@@ -215,6 +216,7 @@ def encerrar_sessoes(c, usuario_id: uuid.UUID, exceto_token: str | None = None) 
     """Revoga as sessões abertas da conta (menos a do token informado) e devolve quantas eram. Os envios pelo celular
     abertos também terminam: o endereço do QR Code vale como credencial."""
     c.execute("UPDATE envios_celular SET encerrado_em = now() WHERE usuario_id = %s AND encerrado_em IS NULL", (usuario_id,))
+    c.execute("DELETE FROM assinaturas_do_celular a USING envios_celular e WHERE e.id = a.envio_id AND e.usuario_id = %s", (usuario_id,))
     return c.execute("UPDATE sessoes SET revogada_em = now() WHERE usuario_id = %s AND revogada_em IS NULL AND expira_em > now() AND token_hash <> %s",
                      (usuario_id, seguranca.hash_token(exceto_token or ""))).rowcount
 

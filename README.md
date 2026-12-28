@@ -5,7 +5,7 @@ português do Brasil. Os documentos não saem da sua rede, a menos que você lig
 
 [![Licença: AGPL-3.0](https://img.shields.io/badge/licen%C3%A7a-AGPL--3.0-blue)](LICENSE)
 
-![Tela principal do AutosPDF, com a lista de ferramentas à esquerda e os arquivos à direita](relatorios/interface/49-ferramentas-e-selecao.jpg)
+![Tela principal do AutosPDF, com a lista de ferramentas à esquerda e os arquivos à direita](relatorios/interface/66-tela-principal.jpg)
 
 O AutosPDF junta a parte de código aberto do [Stirling-PDF](https://github.com/Stirling-Tools/Stirling-PDF) (MIT), que faz as
 operações de PDF, e o [PdfCraft](https://github.com/storytold/pdfcraft) (MIT/Apache-2.0), que verifica tarjas e trata texto. Em
@@ -17,27 +17,35 @@ assinaturas e automações.
 
 ## O que faz
 
-São 97 operações na interface, cada uma com uma explicação de uso; quase todas também na API:
+São 98 operações na interface, cada uma com uma explicação de uso; quase todas também na API:
 
 | Área | Recursos |
 |---|---|
-| **Organizar** | Unir, dividir, girar, reordenar e extrair páginas; marcadores, anexos e portfólios; numeração Bates em sequência por vários arquivos |
-| **Converter** | De Word, Excel e PowerPoint (também os de 97-2003), OpenDocument, HTML, e-mail, imagens, EPUB e páginas da web para PDF; de PDF para PDF/A, Word, Excel, CSV, texto, imagens e outros |
+| **Organizar** | Unir (com índice), dividir, girar, reordenar, recortar e extrair páginas; livreto e várias páginas por folha; marcadores, anexos e portfólios; numeração Bates em sequência por vários arquivos |
+| **Comprimir** | Por qualidade ou até caber num tamanho em MB ou KB, em cores, tons de cinza ou preto e branco |
+| **Ler e imprimir** | Procurar, selecionar e copiar o texto, zoom, duas páginas lado a lado; imprimir, compartilhar e baixar, do arquivo ou do visualizador |
+| **Converter** | De Word, Excel e PowerPoint (também os de 97-2003), OpenDocument, HTML, e-mail (também o .msg do Outlook), imagens, EPUB e páginas da web para PDF; de PDF para PDF/A, Word, Excel, CSV, texto, imagens e outros |
 | **OCR** | Reconhecimento de texto, com revisão palavra a palavra sobre a imagem |
-| **Tarjar** | Por termo ou por área, com **verificação automática** de texto que continua recuperável sob a tarja |
+| **Tarjar** | Por termo, por tipo de dado (CPF, CNPJ, telefone, processo e outros), por área ou pelo texto selecionado na página, com **verificação automática** de texto que continua recuperável sob a tarja |
 | **Editar** | Texto e parágrafos na própria página, anotações, desenho à mão livre, setas, carimbos em português, formulários, cabeçalho e rodapé |
-| **Assinar** | Certificado A1, token A3 ligado ao servidor, imagem da assinatura, carimbo de tempo e pedidos de assinatura a várias pessoas |
-| **Conferir** | Comparar versões, validar assinaturas, achar informação oculta, JavaScript, revisões antigas e problemas de acessibilidade |
+| **Assinar** | Certificado A1, token A3 ligado ao servidor, imagem da assinatura (desenhada, fotografada ou feita no celular), carimbo de tempo e pedidos de assinatura a várias pessoas |
+| **Conferir** | Comparar versões pelo texto ou pela aparência, validar assinaturas, achar informação oculta, JavaScript, revisões antigas e problemas de acessibilidade |
+| **Conferir o que foi recebido** | Achar **ordens escondidas para IA** (letra branca, camadas, metadados, caracteres invisíveis) em PDF, Word, HTML ou texto colado, e comparar as súmulas, os temas e as leis citados com tabelas oficiais que vêm no programa; com a consulta à internet ligada, também acórdãos do STJ e números de processo |
 | **Trabalhar em equipe** | Equipes, papéis por arquivo, comentários, links com prazo, envio de fotos pelo celular com QR Code |
-| **Automatizar** | Sequências de operações, lotes, pastas monitoradas, políticas obrigatórias, API REST e servidor MCP |
+| **Automatizar** | Sequências de operações, com modelos prontos e que podem ser levadas a outra instalação num arquivo, sem senhas; lotes, pastas monitoradas, políticas obrigatórias, API REST e servidor MCP |
 | **Administrar** | Auditoria encadeada, login único (OIDC e SAML), SCIM, organizações isoladas, S3, vários servidores, métricas e backup |
 
 Integrações opcionais, todas **desligadas por padrão**: Nextcloud, Google Drive, OneDrive/SharePoint, página da web em PDF,
-notificações por e-mail e assistente de IA (modelo na sua rede ou provedor externo), que também sugere campos de formulário.
+consulta a fontes oficiais de leis e jurisprudência, notificações por e-mail e assistente de IA (modelo na sua rede ou provedor externo),
+que também sugere campos de formulário.
 
 <table>
 <tr>
-<td width="50%"><img src="relatorios/interface/15-tarja-por-area-verificada.jpg" alt="Tarja aplicada e verificada, sem indícios de texto recuperável"><br><sub>Tarja aplicada e conferida em seguida</sub></td>
+<td width="50%"><img src="relatorios/interface/63-tarjar-por-tipo-de-dado.jpg" alt="Página com CPF, telefone e e-mail tarjados, e o aviso de que a conferência não achou texto recuperável"><br><sub>Tarja por tipo de dado, conferida em seguida</sub></td>
+<td width="50%"><img src="relatorios/interface/67-selecionar-texto-na-pagina.jpg" alt="Texto selecionado na página, com os botões de copiar, tarjar, destacar e pôr link"><br><sub>Texto selecionado na página, com o que fazer com ele</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="relatorios/interface/59-comprimir-ate-um-tamanho.jpg" alt="Compressão que levou um PDF de 886 KB a 131 KB, com o limite de 300 KB"><br><sub>Comprimir até caber num tamanho</sub></td>
 <td width="50%"><img src="relatorios/interface/39-token-assinado-conferido.jpg" alt="Documento de teste assinado com token e conferência da assinatura ao lado"><br><sub>Assinatura com token (de teste) e conferência</sub></td>
 </tr>
 </table>
@@ -71,6 +79,7 @@ O [guia de instalação](docs/instalacao.md) trata de TLS, backup, instalação 
 - Os conversores rodam em contêineres sem privilégios, sem internet e com limites de memória e tempo.
 - Arquivo do Office com macro e JavaScript de PDF são recusados. A pessoa pode liberar um arquivo de cada vez, depois de ler os riscos e
   declarar que os aceita; a macro nunca é executada, e o JavaScript roda isolado. A administração pode proibir.
+- O assistente de IA não lê texto escondido sem a pessoa ver o aviso e confirmar, traga ele uma ordem ou não.
 - PDF com assinatura digital não é alterado sem a pessoa confirmar. Numa pasta monitorada, ela precisa ligar a opção e aceitar os riscos, e o
   resultado sai em arquivo novo.
 - Só o proxy publica porta. Os logs e as métricas não levam nomes de arquivos, pessoas ou conteúdo.
@@ -86,8 +95,9 @@ não abra uma issue pública.
 - **Validade jurídica.** A plataforma assina e confere a integridade, mas não garante validade jurídica. A conferência ICP-Brasil é técnica, foi testada com as raízes do ITI, mas só com assinaturas sintéticas, e exige que a administração instale as raízes do ITI ([como](docs/instalacao.md#438-conferência-icp-brasil)). O resultado oficial é o do VALIDAR, do ITI.
 - **Conformidade com a LGPD.** Ela depende de como o escritório usa e administra o sistema.
 - **Tarja infalível.** A verificação reduz o risco, mas não substitui a conferência humana.
-- **Paridade total com os planos pagos do Stirling-PDF.** De 107 itens acompanhados, 95 estão validados por teste, 11 parciais e 1 fora do
-  escopo (aplicativo de desktop). Veja a [matriz](docs/paridade.csv) e as [lacunas](docs/lacunas.md).
+- **Paridade total com os planos pagos do Stirling-PDF.** De 113 itens acompanhados, 101 estão validados por teste, 11 parciais e 1 fora do
+  escopo (aplicativo de desktop). As opções de cada ferramenta foram comparadas uma a uma com as da parte aberta. Veja a [matriz](docs/paridade.csv)
+  e as [lacunas](docs/lacunas.md), com o que ficou de fora e o motivo.
 
 Entre os itens parciais: Google Drive, Microsoft, IA e notificações por e-mail foram testados só com simuladores; a assinatura com token A3 funcionou com um token
 físico no Windows, mas falta repetir num servidor Linux; a conferência ICP-Brasil ainda não viu

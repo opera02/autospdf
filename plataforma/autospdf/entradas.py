@@ -1,4 +1,4 @@
-"""HTML, Markdown, e-mail (EML), SVG, EPUB e CBZ → PDF (PDF-25).
+"""HTML, Markdown, e-mail (EML e MSG), SVG, EPUB e CBZ → PDF (PDF-25).
 
 São entradas não confiáveis. O núcleo converte sem rede e sem ler o disco; aqui cada formato é conferido, medido e limpo
 antes. Três conversões do núcleo não serviam (medido em 2026-12-20): no e-mail, ele omite o endereço de quem tem nome,
@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import base64
 import codecs
+import mimetypes
 import re
+import unicodedata
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from email import message_from_bytes, policy
 from email.message import EmailMessage
+from email.parser import HeaderParser
 from html import escape
 from html import unescape as _unescape
 from io import BytesIO
@@ -21,13 +25,14 @@ from pathlib import PurePosixPath
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
-from . import imagens, office
+from . import anexos as regras_de_anexo, imagens, msg, office
 from .adaptadores.stirling import ErroNucleo, Stirling
 from .ferramentas_pdf import info_paginas
 from .pdf_util import chave_natural
 
 EntradaInvalida = office.OfficeInvalido
-FORMATOS = ("html", "htm", "md", "markdown", "eml", "svg", "epub", "cbz")
+FORMATOS = ("html", "htm", "md", "markdown", "eml", "msg", "svg", "epub", "cbz")
+ANEXOS_DE_EMAIL = ("listar", "guardar", "salvar")   # só listar no fim; guardar dentro do PDF; cada PDF como um documento ao lado
 MAX_IMAGENS = 500
 MAX_PONTOS = 14_400  # leitores comuns não abrem páginas maiores
 MAX_HTML_EMAIL = 150 * 1024 * 1024  # página montada, com as imagens em base64: cabe o maior e-mail que o envio aceita
@@ -53,25 +58,31 @@ class Preparado:
     arquivos: tuple[tuple[str, bytes, str], ...]  # nome neutro, conteúdo, tipo
     avisos: tuple[str, ...] = ()
     paginas: int | None = None  # quantas o PDF precisa ter, quando dá para saber
+    anexos: tuple[tuple[str, bytes], ...] = ()  # os do e-mail que quem chama vai guardar no PDF ou salvar ao lado
 
 
-def preparar(nome: str, dados: bytes, *, max_expandido: int = office.MAX_EXPANDIDO) -> Preparado:
+def preparar(nome: str, dados: bytes, *, max_expandido: int = office.MAX_EXPANDIDO, tamanho_conteudo: int = 100,
+             anexos: str = "listar", recusa: Callable[[bytes], str | None] | None = None) -> Preparado:
+    """`tamanho_conteudo`: de 10 a 300%, o tamanho do conteúdo na folha; só as páginas HTML têm essa escolha.
+    `anexos` (um de ANEXOS_DE_EMAIL) vale para e-mail; `recusa` diz por que um PDF anexado não pode ser guardado."""
     ext = PurePosixPath((nome or "").replace("\\", "/")).suffix.lower().lstrip(".")
-    if ext == "msg":
-        raise EntradaInvalida("O formato .msg do Outlook não é aceito. Salve a mensagem como .eml e envie de novo.")
     if ext not in FORMATOS:
         raise EntradaInvalida("Formatos aceitos: " + ", ".join(FORMATOS) + ".")
     if not dados:
         raise EntradaInvalida("O arquivo está vazio.")
+    if anexos != "listar" and ext not in ("eml", "msg"):
+        raise EntradaInvalida("A escolha do que fazer com os anexos vale só para e-mail.")
     if ext in ("html", "htm"):
-        return _html(_texto_html(dados))
+        return _html(_texto_html(dados), tamanho_conteudo)
+    if tamanho_conteudo != 100:
+        raise EntradaInvalida("O tamanho do conteúdo vale só para página HTML.")
+    if ext in ("eml", "msg"):
+        pagina, avisos, escolhidos = (_do_eml if ext == "eml" else _do_outlook)(dados).montar(anexos, recusa)
+        return _pagina(ext, pagina, avisos, anexos=escolhidos)
     if ext in ("md", "markdown"):
         texto = office._texto(dados)
         fora = _IMAGEM_MD.search(texto.decode()) or _pede_fora(texto.decode())
         return Preparado("md", "/api/v1/convert/markdown/pdf", (), (("entrada.md", texto, "text/markdown"),), (_DE_FORA,) if fora else ())
-    if ext == "eml":
-        pagina, avisos = html_do_email(dados)
-        return _pagina("eml", pagina, avisos)
     if ext == "svg":
         limpo, avisos = _limpar_svg(dados)
         return Preparado("svg", "/api/v1/convert/svg/pdf", (("combineIntoSinglePdf", "false"),), (("entrada.svg", limpo, "image/svg+xml"),),
@@ -123,12 +134,13 @@ def _pede_fora(texto: str) -> bool:
     return any(_BUSCA_FORA.search(m.group(0)) for m in _ETIQUETA_QUE_BUSCA.finditer(texto))
 
 
-def _html(texto: str) -> Preparado:
-    return _pagina("html", b"\xef\xbb\xbf" + texto.encode("utf-8"), (_DE_FORA,) if _pede_fora(texto) else ())
+def _html(texto: str, tamanho_conteudo: int = 100) -> Preparado:
+    return _pagina("html", b"\xef\xbb\xbf" + texto.encode("utf-8"), (_DE_FORA,) if _pede_fora(texto) else (), tamanho_conteudo)
 
 
-def _pagina(formato: str, conteudo: bytes, avisos: tuple[str, ...]) -> Preparado:
-    return Preparado(formato, "/api/v1/convert/html/pdf", (("zoom", "1"),), (("entrada.html", conteudo, "text/html"),), avisos)
+def _pagina(formato: str, conteudo: bytes, avisos: tuple[str, ...], tamanho_conteudo: int = 100, anexos: tuple = ()) -> Preparado:
+    return Preparado(formato, "/api/v1/convert/html/pdf", (("zoom", f"{tamanho_conteudo / 100:g}"),), (("entrada.html", conteudo, "text/html"),), avisos,
+                     anexos=anexos)
 
 
 # ---------------------------------------------------------------------------- e-mail
@@ -303,23 +315,28 @@ def _conteudo(parte) -> bytes:
         return b""
 
 
-def _bytes_da_mensagem(m) -> int:
+def _bytes_da_mensagem(m) -> tuple[int, bytes | None]:
+    """Tamanho e conteúdo do e-mail anexado a outro."""
     # Dobrar de novo um cabeçalho enorme leva tempo quadrático: com eles, a mensagem é medida como veio.
     enorme = sum(len(str(v)) ** 2 for p in m.walk() for _, v in p.raw_items()) > MAX_CABECALHO ** 2
     try:
-        return len(m.as_bytes(policy=m.policy.clone(refold_source="none") if enorme else None))
+        dados = m.as_bytes(policy=m.policy.clone(refold_source="none") if enorme else None)
     except Exception:
-        return sum(len(_conteudo(p)) for p in m.walk())
+        return sum(len(_conteudo(p)) for p in m.walk()), None
+    return len(dados), dados
 
 
-def _texto_da_parte(parte) -> str:
-    dados = _conteudo(parte)
-    for codificacao in (parte.get_content_charset(), "utf-8"):
+def _ler_texto(dados: bytes, *codificacoes: str | None) -> str:
+    for codificacao in codificacoes:
         try:
             return _decodificar(dados, codificacao or "utf-8")
         except (LookupError, UnicodeError):
             continue
     return dados.decode("cp1252", "replace")
+
+
+def _texto_da_parte(parte) -> str:
+    return _ler_texto(_conteudo(parte), parte.get_content_charset(), "utf-8")
 
 
 MAX_CABECALHO, MAX_PARTES_EMAIL = 20_000, 500
@@ -333,14 +350,18 @@ def _estrutura_enorme(dados: bytes) -> bool:
     return sum((m.end() - m.start()) ** 2 for m in _ESTRUTURA.finditer(dados)) > MAX_CABECALHO ** 2
 
 
+def _limpo(texto: str) -> str:
+    """Uma linha, sem caracteres de controle, para o cabeçalho que a plataforma escreve."""
+    return "".join(c for c in " ".join(texto.split()) if c.isprintable())[:5000]
+
+
 def _cabecalho(m, nome: str) -> str:
     brutos = [str(v) for k, v in m.raw_items() if k.lower() == nome.lower()]
     try:  # a biblioteca leva tempo quadrático em cabeçalhos enormes: esses ficam como vieram
         valores = [str(v) for v in m.get_all(nome) or ()] if sum(map(len, brutos)) <= MAX_CABECALHO else brutos
     except Exception:
         valores = brutos
-    texto = " ".join("; ".join(valores).split())
-    return "".join(c for c in texto if c.isprintable())[:5000]
+    return _limpo("; ".join(valores))
 
 
 def _data(m) -> str:
@@ -359,9 +380,118 @@ def _tamanho(n: int) -> str:
     return f"{n} bytes" if n < 1024 else f"{round(n / 1024)} KB" if n < 1024 ** 2 else f"{n / 1024 ** 2:.1f} MB".replace(".", ",")
 
 
-def html_do_email(dados: bytes) -> tuple[bytes, tuple[str, ...]]:
+@dataclass(frozen=True)
+class _Anexo:
+    rotulo: str           # como aparece na lista do fim
+    arquivo: str          # com que nome é guardado
+    tamanho: int | None
+    dados: bytes | None   # None: não é um arquivo que se possa guardar
+    cid: str = ""
+
+
+@dataclass(frozen=True)
+class _Email:
+    """O que os dois formatos de mensagem têm em comum; a página é montada a partir daqui."""
+    assunto: str
+    campos: tuple[tuple[str, str], ...]
+    corpo: str | None
+    html: bool
+    coladas: dict[str, imagens.Imagem]
+    anexos: tuple[_Anexo, ...]
+    avisos: tuple[str, ...] = ()
+
+    def montar(self, destino: str, recusa: Callable[[bytes], str | None] | None) -> tuple[bytes, tuple[str, ...], tuple[tuple[str, bytes], ...]]:
+        """Página com o cabeçalho (endereços completos e a hora), o corpo limpo e a lista de anexos; e os anexos que o `destino` pede."""
+        avisos, usadas = list(self.avisos), set()
+        if self.corpo is None:
+            texto = b"<p><i>(mensagem sem texto)</i></p>"
+        elif self.html:
+            limpo = _Corpo(self.coladas)
+            texto, usadas = limpo.ler(self.corpo), limpo.usadas
+            if limpo.externas:
+                avisos.append("1 imagem externa do e-mail não foi carregada." if limpo.externas == 1 else f"{limpo.externas} imagens externas do e-mail não foram carregadas.")
+            if limpo.ilegiveis:
+                avisos.append("1 imagem do e-mail não pôde ser lida." if limpo.ilegiveis == 1 else f"{limpo.ilegiveis} imagens do e-mail não puderam ser lidas.")
+            if limpo.oculto:
+                avisos.append("O e-mail tem trechos que estavam ocultos no original e aparecem no PDF.")
+        else:
+            texto = _Corpo(self.coladas).ler_simples(self.corpo)
+        anexos = [a for a in self.anexos if not (a.cid and a.cid in usadas)]
+        situacoes, escolhidos = _destinar(anexos, destino, recusa)
+        if destino != "listar":
+            fora = len(anexos) - len(escolhidos)
+            if not anexos:
+                avisos.append("O e-mail não tem anexos.")
+            elif fora:
+                um, varios = ("guardado", "guardados") if destino == "guardar" else ("salvo como documento", "salvos como documentos")
+                avisos.append(f"{fora} {'anexo não foi ' + um if fora == 1 else 'anexos não foram ' + varios}. O motivo está na lista no fim do PDF.")
+        lista = "".join(f"<li>{escape(a.rotulo)}" + ("" if a.tamanho is None else f" ({_tamanho(a.tamanho)})") + (f": {escape(s)}" if s else "") + "</li>"
+                        for a, s in list(zip(anexos, situacoes))[:200])
+        nota = "<p><i>Os anexos não fazem parte deste PDF.</i></p>" if destino == "listar" else ""
+        antes = ("\ufeff<!doctype html><html><head><title>E-mail</title></head><body style=\"font-family:Arial,sans-serif;font-size:11pt\">"
+                 f"<h1 style=\"font-size:16pt\">{escape(self.assunto or '(sem assunto)')}</h1>"
+                 + "".join(f"<p style=\"margin:0\"><b>{n}:</b> {escape(v)}</p>" for n, v in self.campos if v) + "<hr><div>")
+        depois = ("</div>" + (f"<hr><h2 style=\"font-size:12pt\">Anexos ({len(anexos)})</h2><ul>{lista}</ul>{nota}" if anexos else "") + "</body></html>")
+        return b"".join((antes.encode("utf-8"), texto, depois.encode("utf-8"))), tuple(avisos), tuple(escolhidos)
+
+
+def _destinar(anexos: list[_Anexo], destino: str, recusa) -> tuple[list[str], list[tuple[str, bytes]]]:
+    """O que acontece com cada anexo (escrito na lista) e quais vão para o PDF ou para documentos. Anexo de e-mail é arquivo de
+    fora como outro qualquer: tem limite de quantidade e de tamanho, e programa não é guardado."""
+    if destino == "listar":
+        return [""] * len(anexos), []
+    situacoes, escolhidos, usados, total = [], [], set(), 0
+    for a in anexos:
+        nome = _nome_de_arquivo(a.arquivo)
+        motivo = None
+        if a.dados is None:
+            motivo = "não é um arquivo que dê para separar da mensagem"
+        elif not a.dados:
+            motivo = "está vazio"
+        elif len(escolhidos) >= regras_de_anexo.MAX_ARQUIVOS:
+            motivo = f"o limite é de {regras_de_anexo.MAX_ARQUIVOS} anexos"
+        elif destino == "salvar":
+            if b"%PDF-" not in a.dados[:1024]:
+                motivo = "não é PDF"
+            elif recusa is not None:
+                motivo = recusa(a.dados)
+        else:
+            try:
+                regras_de_anexo.validar_nome(nome)
+            except regras_de_anexo.PedidoInvalido:
+                motivo = "programas, scripts e arquivos com macros não são guardados"
+            if motivo is None and recusa is not None and b"%PDF-" in a.dados[:1024]:   # a regra de entrada vale também para o que vai dentro
+                motivo = recusa(a.dados)
+            if motivo is None and total + len(a.dados) > regras_de_anexo.MAX_TOTAL:
+                motivo = f"os anexos guardados somam no máximo {regras_de_anexo.MAX_TOTAL // (1024 * 1024)} MB"
+        if motivo:
+            situacoes.append(("não guardado: " if destino == "guardar" else "não salvo: ") + motivo.rstrip("."))
+            continue
+        base, ponto, ext = nome.rpartition(".")
+        n = 2
+        while nome.casefold() in usados:
+            nome = f"{base or ext} ({n}){ponto + ext if base else ''}"
+            n += 1
+        usados.add(nome.casefold())
+        total += len(a.dados)
+        escolhidos.append((nome, a.dados))
+        situacoes.append("guardado dentro deste PDF" if destino == "guardar" else "salvo como documento à parte")
+    return situacoes, escolhidos
+
+
+def _nome_de_arquivo(nome: str) -> str:
+    """O nome veio do remetente: sem caminho, sem caracteres invisíveis ou reservados, com até 150 caracteres."""
+    nome = "".join("_" if c in '/\\:*?"<>|' else c for c in unicodedata.normalize("NFC", nome) if not unicodedata.category(c).startswith("C"))
+    nome = nome.strip(" .")
+    if len(nome) > 140:
+        base, ponto, ext = nome.rpartition(".")
+        nome = base[:130] + ponto + ext[:9] if ponto else nome[:140]
+    return nome or "anexo"
+
+
+def _do_eml(dados: bytes) -> _Email:
     try:
-        return _html_do_email(dados)
+        return _ler_eml(dados)
     except RecursionError:
         raise EntradaInvalida("O e-mail tem níveis demais, um dentro do outro.") from None
 
@@ -380,8 +510,7 @@ def _ler_mensagem(dados: bytes) -> EmailMessage:
     return message_from_bytes(dados, nova, policy=policy.default)
 
 
-def _html_do_email(dados: bytes) -> tuple[bytes, tuple[str, ...]]:
-    """Página com o cabeçalho (endereços completos e a hora com o fuso de quem enviou), o corpo limpo e a lista de anexos."""
+def _ler_eml(dados: bytes) -> _Email:
     if b"\x00" in dados[:4096]:
         raise EntradaInvalida("O arquivo não é uma mensagem de e-mail (.eml).")
     if dados.count(b"boundary=") > MAX_PARTES_EMAIL or _estrutura_enorme(dados):
@@ -411,39 +540,73 @@ def _html_do_email(dados: bytes) -> tuple[bytes, tuple[str, ...]]:
                 coladas[cid] = _imagem_confiavel(_conteudo(p))
             except imagens.ImagemInvalida:
                 pass
-    avisos, usadas = [], set()
-    if corpo is None:
-        texto = b"<p><i>(mensagem sem texto)</i></p>"
-    elif corpo.get_content_type() == "text/html":
-        limpo = _Corpo(coladas)
-        texto, usadas = limpo.ler(_texto_da_parte(corpo)), limpo.usadas
-        if limpo.externas:
-            avisos.append("1 imagem externa do e-mail não foi carregada." if limpo.externas == 1 else f"{limpo.externas} imagens externas do e-mail não foram carregadas.")
-        if limpo.ilegiveis:
-            avisos.append("1 imagem do e-mail não pôde ser lida." if limpo.ilegiveis == 1 else f"{limpo.ilegiveis} imagens do e-mail não puderam ser lidas.")
-        if limpo.oculto:
-            avisos.append("O e-mail tem trechos que estavam ocultos no original e aparecem no PDF.")
-    else:
-        texto = _Corpo(coladas).ler_simples(_texto_da_parte(corpo))
     anexados = []
     for p in partes:
         anexo = p.get_content_disposition() == "attachment" or p.get_filename() or p.get_content_type() == "message/rfc822"
-        if p is corpo or str(p.get("Content-ID", "")).strip().strip("<>") in usadas or (not anexo and p.get_content_maintype() == "text"):
+        if p is corpo or (not anexo and p.get_content_maintype() == "text"):
             continue
+        cid = str(p.get("Content-ID", "")).strip().strip("<>")
         if p.get_content_type() == "message/rfc822":
             interna = p.get_payload(0) if p.is_multipart() else p
-            anexados.append(("E-mail anexado: " + (_cabecalho(interna, "Subject") or "sem assunto"), _bytes_da_mensagem(interna)))
+            assunto = _cabecalho(interna, "Subject")
+            tamanho, conteudo = _bytes_da_mensagem(interna)
+            anexados.append(_Anexo("E-mail anexado: " + (assunto or "sem assunto"), p.get_filename() or f"{assunto[:100] or 'mensagem'}.eml",
+                                   tamanho, conteudo, cid))
         else:
-            anexados.append((" ".join((p.get_filename() or "sem nome").split())[:200], len(_conteudo(p))))
-    campos = [("De", _cabecalho(m, "From")), ("Responder a", _cabecalho(m, "Reply-To")), ("Para", _cabecalho(m, "To")), ("Cc", _cabecalho(m, "Cc")),
-              ("Cco", _cabecalho(m, "Bcc")), ("Data", _data(m)), ("Identificador", _cabecalho(m, "Message-ID"))]
-    lista = "".join(f"<li>{escape(n)} ({_tamanho(t)})</li>" for n, t in anexados[:200])
-    antes = ("\ufeff<!doctype html><html><head><title>E-mail</title></head><body style=\"font-family:Arial,sans-serif;font-size:11pt\">"
-             f"<h1 style=\"font-size:16pt\">{escape(_cabecalho(m, 'Subject') or '(sem assunto)')}</h1>"
-             + "".join(f"<p style=\"margin:0\"><b>{n}:</b> {escape(v)}</p>" for n, v in campos if v) + "<hr><div>")
-    depois = ("</div>" + (f"<hr><h2 style=\"font-size:12pt\">Anexos ({len(anexados)})</h2><ul>{lista}</ul><p><i>Os anexos não fazem parte deste PDF.</i></p>" if anexados else "")
-              + "</body></html>")
-    return b"".join((antes.encode("utf-8"), texto, depois.encode("utf-8"))), tuple(avisos)
+            nome = " ".join((p.get_filename() or "sem nome").split())[:200]
+            conteudo = _conteudo(p)
+            arquivo = p.get_filename() or "anexo" + (mimetypes.guess_extension(p.get_content_type()) or "")
+            anexados.append(_Anexo(nome, arquivo, len(conteudo), conteudo, cid))
+    campos = (("De", _cabecalho(m, "From")), ("Responder a", _cabecalho(m, "Reply-To")), ("Para", _cabecalho(m, "To")), ("Cc", _cabecalho(m, "Cc")),
+              ("Cco", _cabecalho(m, "Bcc")), ("Data", _data(m)), ("Identificador", _cabecalho(m, "Message-ID")))
+    return _Email(_cabecalho(m, "Subject"), campos, None if corpo is None else _texto_da_parte(corpo),
+                  corpo is not None and corpo.get_content_type() == "text/html", coladas, tuple(anexados))
+
+
+_INICIO_DE_CABECALHO = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,60}:", re.M)
+
+
+def _cabecalhos_do_transporte(texto: str) -> EmailMessage:
+    """Os cabeçalhos guardados dentro do .msg; o Outlook às vezes põe uma linha de título antes deles."""
+    inicio = _INICIO_DE_CABECALHO.search(texto, 0, 2000)
+    texto = texto[inicio.start():] if inicio and len(texto) <= 200_000 else ""
+    if _estrutura_enorme(texto.encode("utf-8", "replace")):
+        texto = ""
+    return HeaderParser(EmailMessage, policy=policy.default).parsestr(texto)
+
+
+def _do_outlook(dados: bytes) -> _Email:
+    try:
+        m = msg.ler(dados)
+    except msg.MsgInvalida as ex:
+        raise EntradaInvalida(str(ex)) from None
+    h = _cabecalhos_do_transporte(m.cabecalhos)
+    avisos = []
+    corpo, html = m.texto, False
+    if m.html is not None:
+        declarada = _CHARSET.search(m.html[:4096])
+        # O código gravado na mensagem falta ou erra mais que o próprio texto: letra acentuada que forma UTF-8 válido é UTF-8
+        certo = [] if m.html.isascii() else ["utf-8"]
+        corpo, html = _ler_texto(m.html, *certo, msg.nome_de_codigo(m.pagina_codigo), declarada and declarada.group(1).decode("ascii"), "utf-8"), True
+    elif m.rtf and m.texto:
+        avisos.append("Se a mensagem tinha formatação, ela não aparece: o Outlook a guardou num formato que não é lido.")
+    elif m.rtf:
+        raise EntradaInvalida("O texto desta mensagem está só num formato do Outlook que não é lido. Abra no Outlook e salve como HTML, "
+                              "ou imprima em PDF.")
+    coladas = {}
+    for a in m.anexos:
+        if a.cid and a.dados:
+            try:
+                coladas[a.cid] = _imagem_confiavel(a.dados)
+            except imagens.ImagemInvalida:
+                pass
+    data = _data(h) if _cabecalho(h, "Date") else f"{m.enviada:%d/%m/%Y %H:%M:%S} (UTC+00:00)" if m.enviada else "não informada"
+    campos = (("De", _cabecalho(h, "From") or _limpo(m.remetente)), ("Responder a", _cabecalho(h, "Reply-To")),
+              ("Para", _cabecalho(h, "To") or _limpo("; ".join(m.para))), ("Cc", _cabecalho(h, "Cc") or _limpo("; ".join(m.cc))),
+              ("Cco", _cabecalho(h, "Bcc") or _limpo("; ".join(m.cco))), ("Data", data),
+              ("Identificador", _cabecalho(h, "Message-ID") or _limpo(m.identificador)))
+    anexados = tuple(_Anexo(_limpo(a.nome)[:200] or "sem nome", a.nome, None if a.dados is None else len(a.dados), a.dados, a.cid) for a in m.anexos)
+    return _Email(_limpo(m.assunto) or _cabecalho(h, "Subject"), campos, corpo, html, coladas, anexados, tuple(avisos))
 
 
 # ---------------------------------------------------------------------------- SVG

@@ -245,7 +245,7 @@ def _usos_em_cascata() -> str:
 
 
 @pytest.mark.parametrize("nome, dados, trecho", [
-    ("a.exe", b"MZ", "Formatos aceitos"), ("a.msg", b"\xd0\xcf\x11\xe0", ".eml"), ("a.html", b"", "vazio"), ("a.html", b"\x00\x01\x02", "não é texto"),
+    ("a.exe", b"MZ", "Formatos aceitos"), ("a.msg", b"\xd0\xcf\x11\xe0", "Outlook"), ("a.html", b"", "vazio"), ("a.html", b"\x00\x01\x02", "não é texto"),
     ("a.eml", b"isto nao e um e-mail", "não é uma mensagem"), ("a.svg", b"<html/>", "não é SVG"), ("a.svg", b"<svg", "não é SVG"),
     ("a.svg", b'<!DOCTYPE svg [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]>' + SVG.format("<text>&b;</text>").encode(), "entidades"),
     ("a.svg", _usos_em_cascata().encode(), "repetições"), ("a.svg", SVG.format("<g>" * 500 + "</g>" * 500).encode(), "níveis"),
