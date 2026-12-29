@@ -45,7 +45,8 @@ COPY plataforma/pyproject.toml plataforma/restricoes.txt plataforma/
 COPY plataforma/autospdf plataforma/autospdf
 # Extra "ia": SDK oficial da Anthropic (Apache-2.0), usado só se a administração ligar o provedor externo.
 # Extra "token": PKCS#11 (MIT) do serviço assinador do token A3 (ADR 65); a biblioteca do fabricante não vem na imagem.
-RUN pip wheel --no-cache-dir --wheel-dir /w/wheels -c plataforma/restricoes.txt "./plataforma[ia,token]"
+# Extra "navegador": httpcloak (MIT), que só o serviço de consultas usa, para o TJMSP (ADR 110).
+RUN pip wheel --no-cache-dir --wheel-dir /w/wheels -c plataforma/restricoes.txt "./plataforma[ia,token,navegador]"
 
 ############################ 3. execução ############################
 FROM ${PYTHON_IMAGE} AS runtime
@@ -58,7 +59,7 @@ RUN --mount=type=bind,from=wheels,source=/w/wheels,target=/tmp/wheels \
     apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-por tesseract-ocr-eng tesseract-ocr-spa libpcsclite1 qpdf; \
     qpdf --version; \
     rm -rf /var/lib/apt/lists/*; \
-    pip install --no-index --find-links /tmp/wheels "autospdf[ia,token]"; \
+    pip install --no-index --find-links /tmp/wheels "autospdf[ia,token,navegador]"; \
     groupadd -g 10001 autospdf; \
     useradd -u 10001 -g 10001 -M -d /nonexistent -s /usr/sbin/nologin autospdf; \
     # /estado: volume do assinador (marca do PIN recusado); /consultas: o que o serviço de consultas já baixou das fontes oficiais.

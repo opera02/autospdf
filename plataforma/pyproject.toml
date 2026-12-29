@@ -28,6 +28,9 @@ teste = ["pytest>=8", "pgserver>=0.1.4"]
 ia = ["anthropic>=2.23"]
 # Serviço assinador do token A3 (ADR 65): PKCS#11 (MIT). Só o contêiner do assinador usa.
 token = ["python-pkcs11>=0.10"]
+# Consulta ao TJMSP (ADR 110): o site só responde a quem abre a conexão como um navegador. httpcloak (MIT), biblioteca nativa que só o serviço de consultas
+# carrega, e só para esse site. Sem este extra, o processo de lá é procurado só no diário do CNJ.
+navegador = ["httpcloak>=1.7.4"]
 
 [project.scripts]
 autospdf = "autospdf.__main__:main"

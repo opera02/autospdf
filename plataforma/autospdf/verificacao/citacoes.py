@@ -879,7 +879,7 @@ _ORGAOS = {
     "banco central": "BCB", "bacen": "BCB", "conselho monetario nacional": "CMN", "receita federal do brasil": "RFB", "receita federal": "RFB",
         "ministerio do trabalho e emprego": "MTE",
     "ministerio do trabalho e previdencia": "MTP", "ministerio do trabalho": "MTE", "ministerio da saude": "MS", "ministerio da fazenda": "MF",
-        "ministerio da cultura": "MinC", "minc": "MinC",
+        "ministerio da cultura": "MinC", "minc": "MinC", "gm/ms": "MS", "gm/mte": "MTE", "gm/mtp": "MTP",
     **{s: s.upper() for s in ("cnj", "cjf", "csjt", "cnmp", "oab", "cfm", "cff", "cofen", "coffito", "bcb", "cmn", "cvm", "ans", "anvisa", "anatel",
         "aneel", "anac", "antt", "ana", "anp", "anpd", "rfb", "srf",
                               "pgfn", "inss", "mte", "mtp", "mtb", "susep", "cnsp", "conama", "ibama", "contran", "denatran", "carf", "cade", "coaf",
@@ -890,6 +890,8 @@ _ESPECIES = {
     "resolucao normativa": ("resolucao normativa", "Resolução Normativa"), "rn": ("resolucao normativa", "Resolução Normativa"),
     "in": ("instrucao normativa", "Instrução Normativa"), "resolucao conjunta": ("resolucao conjunta", "Resolução Conjunta"),
         "resolucao": ("resolucao", "Resolução"),
+    "resolucao rdc": ("resolucao", "Resolução RDC"), "resolucao da diretoria colegiada rdc": ("resolucao", "Resolução RDC"),
+        "resolucao da diretoria colegiada - rdc": ("resolucao", "Resolução RDC"), "rdc": ("resolucao", "Resolução RDC"),
     "provimento conjunto": ("provimento conjunto", "Provimento Conjunto"), "provimento": ("provimento", "Provimento"),
         "portaria conjunta": ("portaria conjunta", "Portaria Conjunta"),
     "portaria interministerial": ("portaria interministerial", "Portaria Interministerial"), "portaria": ("portaria", "Portaria"),
@@ -902,20 +904,20 @@ _ESPECIES = {
 _DATA_LEI = rf"(?: ?/ ?(?P<ano>[0-9]{{4}}|(?:19|20) [0-9]{{2}}(?=[.,;:)\n]|$)|[0-9]{{2}})(?![0-9])|,? de (?P<data>{_DATA})|,? de (?P<so>[12][0-9]{{3}})(?![0-9]))"
 _ATO = re.compile(
     r"(?<![a-z0-9])(?P<especie>" + "|".join(_ESPECIES) + rf")(?:[ /-](?:d[oa] )?(?P<orgao>{_ORGAO_ATO}|"
-    rf"{_TRIBUNAL})(?:/[a-z]{{2,6}}(?![a-z]))?)?(?: cg[jn]?)?{_NO}(?P<numero>{_NUM})(?![0-9%]|[.,][0-9])" + _DATA_LEI + "?"
+    rf"{_TRIBUNAL})(?:/[a-z]{{2,6}}(?![a-z]))?)?(?: cg[jn]?| rdc)?{_NO}(?P<numero>{_NUM})(?![0-9%]|[.,][0-9])" + _DATA_LEI + "?"
     rf"(?:[ ,/(-]*(?:d[oa] )?{_HONRA}(?P<orgao2>{_ORGAO_ATO}|{_TRIBUNAL}))?")
 
 
 def _atos(t: _Texto) -> list[_Lei]:
     achados = []
     for m in _ATO.finditer(t.baixo):
-        if len(m["especie"]) == 2 and not t.caixa[m.start():m.start() + 2].isupper():
+        if len(m["especie"]) < 4 and not t.caixa[m.start():m.start() + len(m["especie"])].isupper():
             continue
         orgao, dito = m["orgao"] or m["orgao2"] or "", _ano_dito(m)
         if not orgao and not dito:
             continue
         base = orgao.split("/")[0] if orgao.split("/")[0] in _ORGAOS else orgao
-        sigla = _ORGAOS.get(base) or (_sigla_tribunal(orgao) if orgao else "")
+        sigla = _ORGAOS.get(base) or (_sigla_tribunal(orgao) if orgao else "ANVISA" if m["especie"].endswith("rdc") else "")
         especie, nome = _ESPECIES[m["especie"]]
         ato = _ato(m.start(), m.end(), especie, nome, sigla, _inteiro(m["numero"]), dito)
         t.contar()

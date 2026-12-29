@@ -24,7 +24,7 @@ SENADO, NORMAS = "legis.senado.leg.br", "normas.leg.br"
 AMOSTRAS = Path(__file__).parent / "dados" / "verificacao" / "fontes"
 # Os processos inventados das amostras, pelo tribunal que os conhece.
 PROCESSOS = {"tjdft": "0700777-64.2026.8.07.0000", "tjpr": "0001234-22.2025.8.16.0001", "eproc": "4000777-97.2026.8.26.0100",
-             "cjpg": "1009999-14.2024.8.26.0100", "djen": "0800123-54.2023.8.19.0001"}
+             "cjpg": "1009999-14.2024.8.26.0100", "djen": "0800123-22.2023.8.13.0001"}
 
 
 @dataclass(frozen=True)
@@ -264,6 +264,91 @@ def oficiais(internet: Internet) -> None:
     internet.rota("POST", eproc, "/eproc/externo_controlador.php", do("eproc", ler("eproc.html").decode(), "<div>0 documentos encontrados</div>"))
     internet.rota("GET", esaj, "/cjpg/", "<html></html>")
     internet.rota("GET", esaj, "/cjpg/pesquisar.do", do("cjpg", ler("cjpg.html").decode(), nada))
+    outros_tribunais(internet)
+    stf_e_atos(internet)
+
+
+# O formulário do TJPE, com os nomes que o site inventa a cada versão: os dos campos e o do botão são lidos da página.
+TJPE_INICIO = ('<form id="formPesquisaJurisprudencia"><input type="hidden" name="formPesquisaJurisprudencia" value="formPesquisaJurisprudencia">'
+               '<input type="text" name="formPesquisaJurisprudencia:livre"><input type="text" name="formPesquisaJurisprudencia:j_id71"><input type="checkbox" checked name="acordaos">'
+               '<input type="checkbox" name="desmarcada"><select name="classe"><option value="">Todas</option></select><input type="hidden" name="javax.faces.ViewState" value="estado">'
+               "<a onclick=\"jsfcljs(document.getElementById('formPesquisaJurisprudencia'),{'formPesquisaJurisprudencia:j_id72':'x'},'');\">Pesquisar</a></form>")
+
+
+def tjpe_escolha(acordaos: int = 0, decisoes: int = 0) -> str:
+    """A página em que o TJPE conta o que achou, antes de mostrar."""
+    def linha(nome: str, quantos: int, i: int) -> str:
+        ligacao = f"<a onclick=\"jsfcljs(document.getElementById('resultadoForm'),{{'resultadoForm:j_id{i}':'resultadoForm:j_id{i}'}},'');\">{quantos} documento encontrado</a>"
+        return f"<tr><td>{nome}</td><td>{ligacao if quantos else 'Nenhum documento encontrado'}</td></tr>"
+    return ('<form id="resultadoForm"><table>' + linha("Acórdãos", acordaos, 81) + linha("Decisões Monocráticas", decisoes, 82)
+            + '</table><input type="hidden" name="javax.faces.ViewState" value="estado2"></form>')
+
+
+def outros_tribunais(internet: Internet) -> None:
+    """As pesquisas que não têm amostra: todas dizem, cada uma do seu jeito, que não acharam o processo."""
+    inicio, nada = "<html></html>", "<p>Não foi encontrado nenhum resultado</p>"
+    for host, pasta in (("eproc2g.tjrj.jus.br", "eproc"), ("eprocwebcon.tjsc.jus.br", "consulta2g"), ("eproc.trf2.jus.br", "eproc"), ("jurisprudencia.trf4.jus.br", "eproc2trf4"),
+                        ("eproc2g.trf6.jus.br", "eproc"), ("eproctnu.cjf.jus.br", "eproc")):
+        internet.rota("GET", host, f"/{pasta}/externo_controlador.php", inicio)
+        internet.rota("POST", host, f"/{pasta}/externo_controlador.php", "<div>0 documentos encontrados</div>")
+    for host in ("esaj.tjac.jus.br", "consultasaj.tjam.jus.br", "esaj.tjms.jus.br"):
+        internet.rota("GET", host, "/cjsg/consultaCompleta.do", inicio)
+        internet.rota("POST", host, "/cjsg/resultadoCompleta.do", '<input id="totalResultadoAba-A" value="0"><input id="totalResultadoAba-D" value="0">')
+    abas = "<ul role='tablist'><li>ACÓRDÃOS (0)</li><li>DECISÃO MONOCRÁTICA (0)</li></ul>"
+    for metodo, host, caminho, resposta in (
+            ("GET", "esaj.tjms.jus.br", "/cjpg/", inicio), ("GET", "esaj.tjms.jus.br", "/cjpg/pesquisar.do", nada),
+            ("GET", "jurisprudencia.jt.jus.br", "/jurisprudencia-nacional-backend/api/no-auth/pesquisa", {"documentos": [], "quantidadeTotal": 0}),
+            ("POST", "jurisprudencia.tjap.jus.br", "/api/busca-elastic", {"total": 0, "resultados": []}),
+            ("POST", "api-jurisprudencia.tjmsp.jus.br", "/v1/jurisprudencia/retornaPesquisaAberta", []),
+            ("POST", "jurisprudencia-backend.tst.jus.br", "/rest/pesquisa-textual/1/10", {"totalRegistros": 0, "registros": []}),
+            ("POST", "jurisprudencia.cjf.jus.br", "/api/jurisprudencia/pesquisar", {"results": {"total": {"value": 0}, "hits": []}}),
+            ("GET", "jurisprudencia.stm.jus.br", "/consulta.php", Pronta(b"", "text/html", 302, (("Location", "index.php?search_filter_option=jurisprudencia&search_filter=numero"),))),
+            ("GET", "pje-jurisprudencia.tjpb.jus.br", "/", "<meta name='_token' content='x'>"), ("POST", "pje-jurisprudencia.tjpb.jus.br", "/api/jurisprudencia/pesquisar", {"total": 0, "hits": []}),
+            ("GET", "www.tjpe.jus.br", "/consultajurisprudenciaweb/xhtml/consulta/consulta.xhtml", TJPE_INICIO),
+            ("POST", "www.tjpe.jus.br", "/consultajurisprudenciaweb/xhtml/consulta/consulta.xhtml", tjpe_escolha()),
+            ("POST", "juris-back.tjro.jus.br", "/search/varios_parametros/", {"hits": {"total": {"value": 0}, "hits": []}}),
+            ("POST", "www.tjrs.jus.br", "/buscas/jurisprudencia/ajax.php", {"response": {"numFound": 0, "docs": []}}),
+            ("GET", "web.trf3.jus.br", "/jurisprudencia/", inicio), ("POST", "web.trf3.jus.br", "/jurisprudencia/Home/ResultadoTotais", inicio),
+            ("GET", "web.trf3.jus.br", "/jurisprudencia/Home/ListaResumida/1", "<p>Nenhum Resultado Encontrado</p>"),
+            ("GET", "juliapesquisa.trf5.jus.br", "/julia-pesquisa/api/v1/documento:dt/G2", {"recordsTotal": 0, "data": []}),
+            ("POST", "jurisprudenciaws.tjba.jus.br", "/graphql", {"data": {"filter": {"decisoes": [], "itemCount": 0}}}),
+            ("GET", "sistemas.tjes.jus.br", "/consulta-jurisprudencia/api/search", {"docs": [], "total": 0}),
+            ("POST", "jurisprudencia.tjpa.jus.br", "/bff/api/decisoes/buscar-por-numero-processo", {"data": {"content": [], "totalElements": 0}}),
+            ("POST", "jurisprudencia.tjrn.jus.br", "/api/pesquisar", {"hits": {"total": 0, "hits": []}}),
+            ("GET", "jurisprudencia.tjrr.jus.br", "/", "<form id='menuinicial'><input name='javax.faces.ViewState' value='x'><button type='submit' name='b'></button></form>"),
+            ("POST", "jurisprudencia.tjrr.jus.br", "/index.xhtml", abas),
+            ("GET", "busca.tjsc.jus.br", "/jurisprudencia/buscaajax.do", "<p>o sistema não encontrou resultados</p>"),
+            ("GET", "jurisprudencia.tjto.jus.br", "/consulta.php", "<ul class='nav-tabs'><li>Acórdãos (0)</li><li>Decisões Monocráticas (0)</li><li>Sentenças (0)</li></ul><p>Nenhum documento encontrado.</p>")):
+        internet.rota(metodo, host, caminho, resposta)
+
+
+def stf_e_atos(internet: Internet) -> None:
+    """O STF tem um habeas corpus inventado; o CNJ, uma resolução; o LexML responde a qualquer lei que se peça; o Diário Oficial tem uma portaria; o Banco
+    Central e a ANS não têm nada."""
+    p = "processo_classe_processual_unificada_"
+    hc = {"base": "acordaos", "processo_numero": "900001", f"{p}classe_sigla": "HC", "relator_processo_nome": "BELTRANA INVENTADA", "orgao_julgador": "Segunda Turma",
+          "julgamento_data": "2025-12-16", "publicacao_data": "2025-12-19", "ementa_texto": "HABEAS CORPUS. EXEMPLO DE EMENTA.", "procedencia_geografica_uf_sigla": "SP"}
+
+    def do_stf(pedido: Pedido) -> object:
+        achados = [{"_source": hc}] if b'"900001"' in pedido.corpo else []
+        return {"result": {"hits": {"total": {"value": len(achados)}, "hits": achados}}}
+
+    def do_lexml(pedido: Pedido) -> object:
+        lugar, _, numero = pedido.caminho.removeprefix("/urn/").rpartition(";")
+        linhas = {"Título": f"Lei nº {numero}, de 18/12/{lugar[-4:]}", "Data": f"18/12/{lugar[-4:]}", "Ementa": "Lei inventada.", "Nome Uniforme": f"{lugar}-12-18;{numero}"}
+        return "".join(f'<div class="row"><div>{a}</div><div>{b}</div></div>' for a, b in linhas.items())
+    internet.rota("POST", "jurisprudencia.stf.jus.br", "/api/search/search", do_stf)
+    internet.rota("GET", "atos.cnj.jus.br", "/atos", lambda p: "<table><tr><th>Tipo</th><th>Número</th><th>Data</th><th>Origem</th><th>Situação</th><th>Ementa</th></tr>" + (
+        "<tr><td>Resolução</td><td>9001</td><td>18/12/2025</td><td>Presidência</td><td>Vigente</td><td><a href='atos/detalhar/77'>Resolução inventada.</a></td></tr>"
+        if p.consulta["numero"] == ["9001"] else "") + "</table>")
+    internet.rota("GET", "www.in.gov.br", "/consulta/-/buscar/dou", lambda p: "<script id='x_BuscaDouPortlet_params'>" + json.dumps(
+        {"jsonArray": [{"title": "PORTARIA MTE Nº 3.665, DE 13 DE NOVEMBRO DE 2023", "hierarchyStr": "Ministério do Trabalho e Emprego/Gabinete do Ministro", "pubDate": "14/11/2023"}]
+         if "3.665" in p.consulta["q"][0] else []}) + "</script>")
+    internet.rota("GET", "componentes-portal.ans.gov.br", "/pages/pt_BR/Legislacao/Legislacao_Overview_Gov.page.xml", '{"entity":"Legislacao.Legislacao","queryId":"codigoInventado01"}')
+    internet.rota("POST", "componentes-portal.ans.gov.br", "/xas/", {"csrftoken": "chave-inventada", "count": 0, "partialObjects": []})
+    internet.rota("GET", "www.bcb.gov.br", "/api/conteudo/app/normativos/exibenormativo", {"conteudo": []})
+    internet.rota("GET", "www.lexml.gov.br", "/urn/urn:lex:br;sao.paulo:estadual:lei:2008;13296", do_lexml)
+
 
 def documentos() -> dict[str, bytes]:
     """Peças inventadas que mostram cada resultado do relatório."""

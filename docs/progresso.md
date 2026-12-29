@@ -4,7 +4,7 @@
 > Estados válidos: pendente · em implementação · parcial · bloqueado · validado. "Validado" só com teste reproduzível.
 > A paridade com as funções pagas do Stirling **não** é integral; a matriz em [`paridade.csv`](paridade.csv) registra item a item.
 
-Última atualização: 2026-12-28 (relatório da verificação em PDF e em `.md`, seção 3.32; as opções de cada ferramenta, imprimir e compartilhar, seção 3.31; verificação de prompts, jurisprudência e leis, seção 3.30).
+Última atualização: 2026-12-28 (jurisprudência dos tribunais e atos oficiais, seção 3.33; relatório da verificação em PDF e em `.md`, seção 3.32; as opções de cada ferramenta, imprimir e compartilhar, seção 3.31; verificação de prompts, jurisprudência e leis, seção 3.30).
 
 ## 1. Revisões fixadas
 
@@ -178,6 +178,21 @@ Fonte única: [`upstream.lock`](../upstream.lock). Para baixar: `./scripts/obter
 - **Achado no Docker:** no SVG, o núcleo desenha as letras como traços. O texto aparece, mas a busca e a tarja por termo não o encontram até passar pelo OCR. Agora a tela avisa, e o verificador confere pelo OCR ([`verificacao-funcoes-20261220T184328Z.json`](../relatorios/testes/verificacao-funcoes-20261220T184328Z.json), antes do ajuste).
 - **Achado na conferência final:** ao gerar EPUB, o núcleo retira os cabeçalhos e rodapés que se repetem nas páginas. O corpo fica inteiro e a conferência apontava as palavras que faltavam, mas a ferramenta não avisava antes. Agora avisa. Nas outras conversões para texto e documento, nada some.
 - **Testes:** [`test_o_divisao.py`](../plataforma/testes/test_o_divisao.py), [`test_p_entradas.py`](../plataforma/testes/test_p_entradas.py), [`test_q_exportacoes.py`](../plataforma/testes/test_q_exportacoes.py) e [`test_r_pdfcraft.py`](../plataforma/testes/test_r_pdfcraft.py). Limites em [`lacunas.md`](lacunas.md), seção 5.
+
+### 3.33 Jurisprudência dos tribunais e atos oficiais (2026-12-28)
+
+Amplia a seção 3.30 (VER-01, ADR 110; endereços e motivos em [`instalacao.md`](instalacao.md), seção 4.8.3). O pedido era conferir nos sites dos tribunais que têm captcha ou Cloudflare.
+
+- **O que mudou para quem usa:** com a internet ligada, o relatório passa a conferir as ações de controle concentrado e os paradigmas de tema na pesquisa do STF, as resoluções e os provimentos do CNJ, as normas do Banco Central e do CMN e leis estaduais. Com a opção de processos marcada, confere os outros julgados do STF pela classe e pelo número e procura o número na pesquisa do próprio tribunal em 19 tribunais de justiça (eram 3), nos seis TRFs, na TNU, no TST, nos TRTs, no STM e no TJMSP. Nos outros, cuja pesquisa pede captcha, mostra e compara a ementa do acórdão publicado no diário do CNJ. Confere também os atos da ANS e, no Diário Oficial da União, portarias de ministérios e atos de agências e conselhos, inclusive os citados como “Portaria GM/MS” e “RDC”, que antes não eram reconhecidos. Quando o site não serve a um programa, o relatório leva à página da pesquisa de cada tribunal, e não mais à página inicial dele.
+- **Nenhum captcha é contornado.** Os sites que o pedem ficaram de fora, e o diário do CNJ responde por eles.
+- **A regra da ADR 92 mudou no mesmo dia,** por decisão de quem mantém o projeto: o robots.txt e a recusa ao nome de programa deixaram de excluir uma fonte. Entraram o STM, o TST, o TRF1 (pelo CJF), o TJPE, o TJRS e o TJRO, e também o TJPB, que aceita programas. A lista dos que pedem para não ser consultados está em `instalacao.md`.
+- **Sites de verdade**, em 2026-12-28, pela rede do próprio serviço, com processos públicos: as pesquisas de 18 tribunais, com até três processos que existem e um que não existe em cada uma. Acharam os que existem e não acharam os outros. No TJTO, depois de algumas consultas seguidas, o site pediu um desafio e o programa parou; após o intervalo, o leitor final achou o acórdão. Também o STF (6 perguntas), o CNJ, o Banco Central e o LexML (16). A prova achou e corrigiu: ementa de processo em segredo que saía (TJRR), processo só com decisão de um relator dado como inexistente (TJRR e TJTO), turma recursal lida como 1º grau e conexão instável no TJAC.
+- **As sete fontes da segunda leva** também foram ao site em 2026-12-28, cada uma com um a três processos que existem e um que não existe, com o resultado certo. No TJRO foi um só de cada: antes, 18 pedidos rápidos fizeram o site bloquear este endereço de internet por um tempo. Repetida a mesma pergunta com intervalos, ele respondeu a 13 de 14 pedidos, e o motivo da falha não ficou registrado. A leitura de decisão de um só relator no TJPE só foi testada com resposta inventada.
+- **A terceira leva** (TJAP, TJMSP, ANS, Diário Oficial e a ementa do diário do CNJ) também foi aos sites em 2026-12-28. O diário deu a ementa de um acórdão recente de TJMG, TJGO, TJMA, TJSE, TJCE, TJAL, TJMMG, TJSP, TJPI e TJMT. Em 21 amostras de publicações, com 776 ementas lidas, nenhuma saiu com nome de envolvido listado pelo diário ou pelo cabeçalho do acórdão. O TJMSP foi provado também num contêiner Linux, com as travas do serviço `consultas`. O Diário Oficial achou 13 dos 16 atos procurados; os outros três são de 1997, 2010 e 2012.
+- **O teste achou um vazamento antes da entrega:** numa ementa que contém a palavra "ementa", o corte passava do ponto e levava o nome da parte.
+- **Testes** em `test_z_verificacao_tribunais.py`, com respostas inventadas na forma de cada site. Suíte completa sem o núcleo local: 6.381 passed, 1.715 skipped e 35 failed; as mesmas 35 falham no `main` sem esta mudança, porque nesta máquina faltam o núcleo Stirling e o PdfCraft.
+- **Depois da segunda leva,** as suítes de verificação, da interface e de segurança: 4.709 passed, 21 skipped, 0 failed.
+- **Falta:** rodar o leitor do Falcão no site, depois que a cota do dia voltar (pendência 25), e as fontes novas no servidor.
 
 ### 3.32 O relatório da verificação em PDF e em `.md` (2026-12-28)
 
@@ -911,6 +926,7 @@ Pedido: "fechar os pendentes das etapas 1 e 2 e o AUT-03". Oito operações nova
 23. **Consulta às fontes oficiais no servidor** (opcional): seguir [`instalacao.md`](instalacao.md), seção 4.8.3, ligar em Admin › Configurações e usar **Testar** nas fontes que têm o botão. O que se quer saber é se alguma recusa o endereço do servidor. Com a chave própria do DataJud, conferir também essa fonte, que só foi testada contra simulação.
 
 24. **Num aparelho e numa impressora de verdade** (feita por uma pessoa): imprimir pelo celular; assinar no celular, lendo o QR Code com a câmera; selecionar texto com toque longo; imprimir um livreto em frente e verso e outro em impressora de um lado só; abrir uma mensagem .msg gravada pelo Outlook, sem dado de cliente, e um ZIP feito no macOS.
+25. **Falcão no site de verdade:** a cota de consultas do dia acabou durante o desenvolvimento, e a versão final do leitor só foi testada com respostas verdadeiras guardadas. Em Administração › Configurações, use **Testar** na fonte “Tribunais e CNJ” e verifique um documento com um acórdão público de um TRT ou do TST.
 
 ## 5. Próximas etapas (ordem definida pelo usuário)
 

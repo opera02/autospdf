@@ -5,8 +5,8 @@
 # Antes, em instalação que já existia, rode ./scripts/gerar-segredos.sh de novo: ele cria só o que falta (consultas_token.txt).
 # Depois, ligue a consulta em Administração > Configurações: subir o serviço não basta.
 #
-# Este serviço pergunta às fontes oficiais (Senado, normas.leg.br, dados abertos do STJ, Banco Nacional de Precedentes do CNJ, TJDFT, TJPR,
-# TJSP e DJEN) se a lei, a súmula, o tema ou o julgado citado existe. Ele recebe só o identificador da citação, nunca o documento, e roda
+# Este serviço pergunta às fontes oficiais (Senado, normas.leg.br, LexML, CNJ, Banco Central, STF, dados abertos do STJ, as pesquisas de
+# jurisprudência dos tribunais que não pedem captcha e o DJEN) se a lei, o ato, a súmula, o tema ou o julgado citado existe. Ele recebe só o identificador da citação, nunca o documento, e roda
 # separado: sem banco, sem arquivos e sem os segredos dos outros. Só abre os endereços e caminhos dessas fontes, por https, e só ele fica
 # na rede "saida_consultas", com acesso à internet. O volume "consultas_dados" guarda o que já foi baixado das fontes (dado público); pode
 # ser apagado sem perda. No firewall do servidor, a saída só precisa de DNS e da porta 443; a lista dos endereços está em docs/instalacao.md.

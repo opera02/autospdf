@@ -300,12 +300,14 @@ def test_o_processo_paradigma_leva_ao_tema():
 
 # ------------------------------------------------------------------ a conferência das citações
 class Fonte:
-    """No lugar do serviço de consultas: só o banco responde, com o que `banco` tem, ou com a exceção dada."""
+    """No lugar do serviço de consultas: só o banco responde, com o que `banco` tem, ou com a exceção dada. A pesquisa do STF está fora do ar."""
 
     def __init__(self, *registros: dict, erro: Exception | None = None) -> None:
         self.registros, self.erro, self.pedidos = {(x["orgao"], x["tipo"], int(x["nr"])): x for x in registros}, erro, []
 
     def __call__(self, fonte: str, consulta: dict) -> dict:
+        if fonte == "acordao_stf":
+            raise Indisponivel("indisponivel", "a fonte não respondeu")
         assert fonte == "precedente", fonte
         self.pedidos.append(tuple(consulta.values()))
         if self.erro:

@@ -919,7 +919,7 @@ def test_lei_pelo_nome_com_o_ano_abreviado_certo(texto, chave):
 
 
 def test_ato_enunciado_e_lei_local_ficam_sem_conferir():
-    for texto in ("Resolução nº 615/2025 do CNJ", "Enunciado 23 da I Jornada de Direito Civil", "Lei Municipal nº 1.234/2010",
+    for texto in ("Provimento nº 615/2025 da OAB", "Enunciado 23 da I Jornada de Direito Civil", "Lei Municipal nº 1.234/2010",
         "art. 10 do Regimento Interno do STJ"):
         c = conferida(texto)
         assert c.situacao == "nao_conferida" and codigos(c) == ["sem_fonte"], texto
